@@ -91,7 +91,7 @@ export function CommandBox({ id, shell }: { id: string; shell: ShellScopeState }
       <div
         aria-label={t('command.label')}
         // `[y/N]` takes the warning colour here, in the line and its echoes, as the box's border and label do.
-        className='pointer-events-none fixed inset-x-0 top-[max(4.5rem,15dvh)] z-[calc(var(--z-modal)+1)] mx-auto flex w-[min(calc(100vw-2rem),clamp(36rem,40vw,60rem))] origin-top flex-col gap-1.5 font-[family-name:var(--font-data)] text-sm min-[120rem]:text-base transition-[opacity,scale,display] transition-discrete duration-150 ease-out starting:scale-98 starting:opacity-0 max-sm:top-4 [&[hidden]]:scale-98 [&[hidden]]:opacity-0 [&_span[data-prompt=confirm]]:text-[var(--color-warning-text)]'
+        className='pointer-events-none fixed inset-x-0 top-[max(4.5rem,15dvh)] z-[calc(var(--z-modal)+1)] mx-auto flex w-[min(calc(100vw-2rem),clamp(36rem,40vw,60rem))] origin-top flex-col gap-1.5 font-[family-name:var(--font-data)] text-sm min-[120rem]:text-base transition-[opacity,scale,display] transition-discrete duration-150 ease-out starting:scale-98 starting:opacity-0 max-sm:top-[20dvh] [&[hidden]]:scale-98 [&[hidden]]:opacity-0 [&_span[data-prompt=confirm]]:text-[var(--color-warning-text)]'
         hidden={!open}
         id={id}
         ref={boxRef}

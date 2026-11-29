@@ -22,18 +22,9 @@ import { Button } from '@shared/components/ui/button';
 import { Switch } from '@shared/components/ui/switch';
 import { Textarea } from '@shared/components/ui/textarea';
 import { toast } from '@shared/components/ui/toast-manager';
-import { createContext, isValidElement, use, useId } from 'react';
 // @rjsf/core's entry also loads its test registry, which imports the Ajv validator.
 import getDefaultRegistry from '@rjsf/core/lib/getDefaultRegistry.js';
-import {
-  ArrowDown,
-  ArrowUp,
-  Copy,
-  Dices,
-  Plus,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { createContext, isValidElement, use, useId, useState } from 'react';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
 import {
   Field,
@@ -42,6 +33,17 @@ import {
   FieldLabel,
   FieldLegend,
 } from '@shared/components/ui/field';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Copy,
+  Dices,
+  Lock,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   Select,
   SelectContent,
@@ -61,10 +63,14 @@ import {
   getSchemaType,
 } from '@rjsf/utils';
 
+import { IconAction } from '@/components/icon-action';
 import { ErrorNotice } from '@/components/error-notice';
 import { ServerPathInput } from '@/components/server-path-input';
 
+import type { FormReview } from '../configuration-review';
+
 import { resolvedSchema } from '../schema-ui';
+import { pointerOf } from '../configuration-review';
 import { SchemaFieldHelp } from './schema-field-help';
 import { SchemaDialogContext } from './schema-dialog-context';
 import { readConfigurationPathMode } from '../configuration-path-fields';
@@ -75,6 +81,14 @@ import './rjsf-shadcn-theme.css';
 
 const SchemaChoiceContext = createContext<{ id: string; label?: string } | null>(null);
 const ShadowsocksMethodContext = createContext<string | undefined>(undefined);
+/** The pointer of the field row a union's inner fields belong to, so only the row is marked. */
+const FieldRowContext = createContext<string | undefined>(undefined);
+/** Whether the field around a widget shows a problem, which its control marks with the danger hairline. */
+const FieldProblemContext = createContext(false);
+
+function formReview(registry: Registry): FormReview | undefined {
+  return (registry.formContext as { review?: FormReview } | undefined)?.review;
+}
 
 interface PanelMetadata {
   order?: number;
@@ -104,6 +118,8 @@ function PanelFieldTemplate(props: FieldTemplateProps) {
     children, disabled, displayLabel, fieldPathId, hidden, id,
     label, rawDescription, rawErrors, required, schema,
   } = props;
+  const review = formReview(props.registry);
+  const row = use(FieldRowContext);
   if (hidden) return children;
   if (ADDITIONAL_PROPERTY_FLAG in schema) {
     return (
@@ -129,13 +145,21 @@ function PanelFieldTemplate(props: FieldTemplateProps) {
   const resolvedLabel = localizedLabel(schema, label, i18n.language, t);
   const booleanField = schemaType === 'boolean';
   const labelTarget = id;
-  return (
+  // A union's inner field shares its row's pointer; only the outer row carries the marks.
+  const pointer = review === undefined ? undefined : pointerOf(review.basePointer, fieldPathId.path);
+  const own = review !== undefined && pointer !== undefined && pointer !== row;
+  const problem = own ? review.problemAt(pointer) : undefined;
+  const field = (
     <Field
       className={`schema-form__field${schema.oneOf || schema.anyOf ? ' schema-form__field--union' : ''}`}
       data-unlabelled={(displayLabel === false && !booleanField) || undefined}
       orientation={booleanField ? 'horizontal' : 'vertical'}
       data-disabled={disabled || undefined}
-      data-invalid={rawErrors !== undefined && rawErrors.length > 0 ? true : undefined}
+      data-invalid={problem !== undefined || (rawErrors !== undefined && rawErrors.length > 0) ? true : undefined}
+      data-changed={(own && review.changedAt(pointer)) || undefined}
+      data-pointer={own ? pointer : undefined}
+      // A problem shows once its field is left.
+      onBlur={own ? () => review.touch(pointer) : undefined}
     >
       {displayLabel === false && !booleanField && !discriminator
         ? null
@@ -148,10 +172,13 @@ function PanelFieldTemplate(props: FieldTemplateProps) {
               <SchemaFieldHelp schema={schema} label={resolvedLabel} description={rawDescription} />
             </div>
           )}
-      <div className='schema-form__control'>{children}</div>
+      <div className='schema-form__control'>
+        <FieldProblemContext value={problem !== undefined}>{children}</FieldProblemContext>
+      </div>
       {rawErrors !== undefined && rawErrors.length > 0 ? <ErrorNotice error={rawErrors.join('; ')} title={label} /> : null}
     </Field>
   );
+  return own ? <FieldRowContext value={pointer}>{field}</FieldRowContext> : field;
 }
 
 function PanelObjectFieldTemplate(props: ObjectFieldTemplateProps) {
@@ -169,13 +196,38 @@ function PanelObjectFieldTemplate(props: ObjectFieldTemplateProps) {
     'netns', 'network_strategy', 'network_type', 'protect_path', 'reuse_addr', 'routing_mark',
     'tcp_fast_open', 'tcp_keep_alive', 'tcp_keep_alive_interval', 'tcp_multi_path', 'udp_fragment',
   ]);
-  const connection = visible.filter((property) => connectionFields.has(property.name));
+  // An object with an enabled switch shows its other fields only while it is on.
+  // Values it opened with stay in view; clearing a field never folds it away.
+  const gate = visible.find((property) => property.name === 'enabled'
+    && typeof schema.properties?.enabled === 'object'
+    && resolvedSchema(schema.properties.enabled, props.registry.rootSchema).type === 'boolean');
+  const [held] = useState(() => visible.some((property) =>
+    property.name !== 'enabled' && props.formData?.[property.name] !== undefined));
+  const folded = gate !== undefined && visible.length > 1 && props.formData?.enabled !== true && !held;
+  const connection = folded ? [] : visible.filter((property) => connectionFields.has(property.name));
   const commonRuleFields = new Set(['type', 'inbound', 'domain', 'domain_suffix', 'ip_cidr', 'ip_is_private', 'network', 'protocol', 'port', 'rule_set', 'invert']);
   const rule = visible.some((property) => property.name === 'domain') && visible.some((property) => property.name === 'ip_cidr');
-  const matching = rule
+  const matching = rule && !folded
     ? visible.filter((property) => !commonRuleFields.has(property.name) && !connectionFields.has(property.name))
     : [];
-  const main = visible.filter((property) => !connectionFields.has(property.name) && !matching.includes(property));
+  const main = folded && gate !== undefined
+    ? [gate]
+    : visible.filter((property) => !connectionFields.has(property.name) && !matching.includes(property));
+  const disclosure = (label: string, group: typeof visible) => {
+    const set = group.filter((property) => props.formData?.[property.name] !== undefined).length;
+    return (
+      <details className='schema-form__details'>
+        <summary>
+          <ChevronRight aria-hidden className='schema-form__chevron' />
+          {label}
+          {set > 0 ? <span className='schema-form__set-count'>{t('configuration.general.setCount', { count: set })}</span> : null}
+        </summary>
+        <FieldGroup className='schema-form__grid'>
+          {group.map((property) => <div key={property.name}>{property.content}</div>)}
+        </FieldGroup>
+      </details>
+    );
+  };
   const root = fieldPathId.path.length === 0 || typeof fieldPathId.path.at(-1) === 'number';
   const map = visible.length > 0 && visible.every((property) => {
     const child = schema.properties?.[property.name];
@@ -242,7 +294,7 @@ function PanelObjectFieldTemplate(props: ObjectFieldTemplateProps) {
       <FieldGroup className='schema-form__grid'>
         {main.map((property) => <div key={property.name}>{property.content}</div>)}
       </FieldGroup>
-      {canExpand(schema, props.uiSchema, props.formData)
+      {canExpand(schema, props.uiSchema, props.formData) && !folded
         ? (
             <Button className='schema-form__add-property' disabled={props.disabled || props.readonly} onClick={props.onAddProperty}
               size='sm' type='button' variant='outline'>
@@ -251,26 +303,8 @@ function PanelObjectFieldTemplate(props: ObjectFieldTemplateProps) {
             </Button>
           )
         : null}
-      {matching.length > 0
-        ? (
-            <details className='schema-form__details'>
-              <summary>{t('configuration.general.moreConditions')}</summary>
-              <FieldGroup className='schema-form__grid'>
-                {matching.map((property) => <div key={property.name}>{property.content}</div>)}
-              </FieldGroup>
-            </details>
-          )
-        : null}
-      {connection.length > 0
-        ? (
-            <details className='schema-form__details'>
-              <summary>{t('configuration.general.connection')}</summary>
-              <FieldGroup className='schema-form__grid'>
-                {connection.map((property) => <div key={property.name}>{property.content}</div>)}
-              </FieldGroup>
-            </details>
-          )
-        : null}
+      {matching.length > 0 ? disclosure(t('configuration.general.moreConditions'), matching) : null}
+      {connection.length > 0 ? disclosure(t('configuration.general.connection'), connection) : null}
     </fieldset>
   );
 }
@@ -393,10 +427,12 @@ export const panelRJSFFields = { ArrayField: PanelArrayField, ObjectField: Panel
 function PanelBaseInputTemplate(props: BaseInputTemplateProps) {
   const { i18n, t } = useTranslation();
   const method = use(ShadowsocksMethodContext);
+  const problem = use(FieldProblemContext);
   const {
     autofocus, disabled, htmlName, id, onBlur, onChange, onChangeOverride, onFocus,
     options, readonly, schema, type, value,
   } = props;
+  const invalid = problem || (props.rawErrors !== undefined && props.rawErrors.length > 0) ? true : undefined;
   const inputProps = getInputProps(schema, type, options);
   const inputValue = value === undefined || value === null ? '' : String(value);
   const pathMode = readConfigurationPathMode(schema);
@@ -405,7 +441,7 @@ function PanelBaseInputTemplate(props: BaseInputTemplateProps) {
       <ServerPathInput
         mode={pathMode} value={inputValue}
         aria-label={localizedLabel(schema, props.label, i18n.language, t)}
-        aria-invalid={props.rawErrors !== undefined && props.rawErrors.length > 0 ? true : undefined}
+        aria-invalid={invalid}
         autoFocus={autofocus} disabled={disabled} readOnly={readonly} id={id} name={htmlName ?? id}
         onBlur={event => onBlur(id, event.currentTarget.value)}
         onFocus={event => onFocus(id, event.currentTarget.value)}
@@ -416,12 +452,13 @@ function PanelBaseInputTemplate(props: BaseInputTemplateProps) {
   const generator = credentialGenerator(schema, method);
   // A number with a unit shows it inside the field, its label naming the value alone.
   const unit = inputProps.type === 'number' ? configurationFieldUnit(schema) : undefined;
-  const InputComponent = generator || unit ? InputGroupInput : Input;
+  const InputComponent = generator || unit || readonly ? InputGroupInput : Input;
   const input = (
     <InputComponent
       {...inputProps}
       aria-label={localizedLabel(schema, props.label, i18n.language, t)}
-      aria-invalid={props.rawErrors !== undefined && props.rawErrors.length > 0 ? true : undefined}
+      aria-invalid={invalid}
+      className={readonly ? 'cursor-default text-[var(--color-text-secondary)]' : undefined}
       autoFocus={autofocus}
       disabled={disabled}
       id={id}
@@ -437,6 +474,15 @@ function PanelBaseInputTemplate(props: BaseInputTemplateProps) {
       spellCheck={generator ? false : undefined}
     />
   );
+  if (readonly) {
+    // A value that cannot change reads as text on the raised surface, not as a field.
+    return (
+      <InputGroup className='border-transparent bg-[var(--color-surface-raised)] has-[[data-slot=input-group-control]:focus-visible]:border-transparent'>
+        {input}
+        <InputGroupAddon align='inline-end' className='text-[var(--color-text-faint)]'><Lock aria-hidden /></InputGroupAddon>
+      </InputGroup>
+    );
+  }
   if (unit) {
     return (
       <InputGroup>
@@ -484,6 +530,7 @@ function PanelCheckboxWidget(props: WidgetProps) {
 function PanelSelectWidget(props: WidgetProps) {
   const { i18n, t } = useTranslation();
   const choice = use(SchemaChoiceContext);
+  const problem = use(FieldProblemContext);
   const enumOptions = props.options.enumOptions ?? [];
   const variantSelector = props.name?.endsWith('__oneof_select') || props.name?.endsWith('__anyof_select');
   const optionValueFormat = getOptionValueFormat(props.options);
@@ -508,6 +555,7 @@ function PanelSelectWidget(props: WidgetProps) {
       value={String(selected ?? '')}
     >
       <SelectTrigger
+        aria-invalid={(problem && !variantSelector) || undefined}
         aria-label={localizedLabel(props.schema, choice?.label ?? props.label, i18n.language, t)}
         className={variantSelector ? 'schema-form__variant-select w-full' : 'w-full'}
         id={variantSelector ? `${choice?.id ?? props.id}-variant` : props.id}
@@ -527,8 +575,10 @@ function PanelSelectWidget(props: WidgetProps) {
 
 function PanelTextareaWidget(props: WidgetProps) {
   const { i18n, t } = useTranslation();
+  const problem = use(FieldProblemContext);
   return (
     <Textarea
+      aria-invalid={problem || undefined}
       aria-label={localizedLabel(props.schema, props.label, i18n.language, t)}
       disabled={props.disabled}
       id={props.id}
@@ -551,20 +601,14 @@ function iconButton(
   destructive = false,
 ) {
   return function PanelIconButton({
-    icon: _icon, registry: _registry, uiSchema: _uiSchema, ...props
+    'aria-label': label, icon: _icon, iconType: _iconType, registry: _registry, title: _title, uiSchema: _uiSchema, ...props
   }: IconButtonProps) {
     const { t } = useTranslation();
+    // Named by its tooltip, so no native title follows the pointer.
     return (
-      <Button
-        {...props}
-        aria-label={props['aria-label'] ?? t(labelKey)}
-        size='icon-sm'
-        type='button'
-        className={destructive ? 'schema-form__remove' : undefined}
-        variant='ghost'
-      >
+      <IconAction {...props} className={destructive ? 'schema-form__remove' : undefined} label={label ?? t(labelKey)}>
         <Icon aria-hidden data-icon='inline-start' />
-      </Button>
+      </IconAction>
     );
   };
 }

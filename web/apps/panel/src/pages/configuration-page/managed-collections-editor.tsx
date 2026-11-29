@@ -6,9 +6,9 @@ import { useMemo, useRef, useState } from 'react';
 import { Badge } from '@shared/components/ui/badge';
 import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
+import { toast } from '@shared/components/ui/toast-manager';
 import {
   CircleAlert,
-  Plus,
   Trash2,
   Wrench,
 } from 'lucide-react';
@@ -46,6 +46,7 @@ import {
 
 import type { JsonObject } from '@/api/api-client';
 
+import { IconAction } from '@/components/icon-action';
 import { RegionState } from '@/components/region-state';
 import { SortContext, SortOverlay } from '@/components/sortable';
 
@@ -56,6 +57,9 @@ import { SchemaDialogLayout } from './rjsf-shadcn-theme';
 import { SchemaSectionForm } from './schema-section-form';
 import { encodeCanonicalValue } from './use-canonical-configuration';
 import { ConfigurationJsonPreview } from './configuration-json-preview';
+import { schemaProblems, summarizeProblems } from './configuration-problems';
+import { formReviewFrom, useConfigurationReview, useScopeReveal } from './configuration-review';
+import { ConfigurationSectionBar, ConfigurationSectionLayout } from './configuration-section-layout';
 import {
   collectionItemSchema,
   panelMetadata,
@@ -63,7 +67,7 @@ import {
   schemaProperties,
   uiSchemaFromPanel,
 } from './schema-ui';
-import { ConfigurationList, ConfigurationListActions, ConfigurationListAddButton, ConfigurationListAddRow, ConfigurationListCell, ConfigurationListSummary, ConfigurationListText, SortableConfigurationListRow } from './configuration-list';
+import { ConfigurationAddAction, ConfigurationList, ConfigurationListActions, ConfigurationListCell, ConfigurationListEmpty, ConfigurationListRow, ConfigurationListTitle } from './configuration-list';
 
 type ManagedCollection = 'endpoints' | 'inbounds' | 'outbounds' | 'services';
 
@@ -188,7 +192,11 @@ function nextIdentifier(
 interface EntryRowProps {
   /** The entry's place, which the sort context knows it by. */
   id: string;
+  /** The entry's place in the document, where a refused save finds it. */
+  pointer: string;
+  changed: boolean;
   entry: EntryView;
+  invalid: boolean;
   disabled: boolean;
   onEdit: () => void;
   onDelete: () => void;
@@ -197,45 +205,42 @@ interface EntryRowProps {
 }
 
 function EntryRow({
+  changed,
   disabled,
   entry,
   collection,
   id,
+  invalid,
   onDelete,
   onEdit,
   onRepair,
+  pointer,
 }: EntryRowProps) {
   const { t } = useTranslation();
-  const details = entryDetails(entry.value, collection);
+  const details = entryDetails(entry.value, collection).join(' · ');
   return (
-    <SortableConfigurationListRow disabled={disabled} id={id} name={entry.tag}>
-      <ConfigurationListCell>
-        <ConfigurationListText title={entry.tag}>{entry.tag}</ConfigurationListText>
-      </ConfigurationListCell>
-      <ConfigurationListCell secondary><ConfigurationListText>{entry.type === 'untyped' ? t('configuration.managed.untyped') : entry.type}</ConfigurationListText></ConfigurationListCell>
-      <ConfigurationListCell secondary>
-        <ConfigurationListSummary>
-          {!entry.valid
-            ? (
+    <ConfigurationListRow
+      changed={changed} disabled={disabled} id={id} name={entry.tag} onOpen={onEdit} pointer={pointer}
+    >
+      <ConfigurationListTitle disabled={disabled} invalid={invalid} onOpen={onEdit}>{entry.tag}</ConfigurationListTitle>
+      <ConfigurationListCell>{entry.type === 'untyped' ? t('configuration.managed.untyped') : entry.type}</ConfigurationListCell>
+      <ConfigurationListCell optional>
+        {entry.valid
+          ? details || '—'
+          : (
+              <span className='flex min-w-0 items-center gap-2'>
                 <Badge variant='destructive'>{t('configuration.managed.needsRepair')}</Badge>
-              )
-            : null}
-          {details.map((badge) => (
-            <ConfigurationListText key={badge} title={badge}>{badge}</ConfigurationListText>
-          ))}
-          {entry.valid && details.length === 0 ? '—' : null}
-        </ConfigurationListSummary>
+                <span className='truncate'>{details}</span>
+              </span>
+            )}
       </ConfigurationListCell>
-      <ConfigurationListCell>
-        <ConfigurationListActions>
-          <Button disabled={disabled} onClick={onEdit} size='sm' type='button' variant='ghost'>{t('common.edit')}</Button>
-          {!entry.valid && (
-            <Button aria-label={t('configuration.managed.repair')} title={t('configuration.managed.repair')} disabled={disabled} onClick={onRepair} size='icon-sm' type='button' variant='ghost'><Wrench aria-hidden='true' /></Button>
-          )}
-          <Button aria-label={t('common.delete')} title={t('common.delete')} className='text-[var(--color-danger)]' disabled={disabled} onClick={onDelete} size='icon-sm' type='button' variant='ghost'><Trash2 aria-hidden='true' /></Button>
-        </ConfigurationListActions>
-      </ConfigurationListCell>
-    </SortableConfigurationListRow>
+      <ConfigurationListActions>
+        {!entry.valid && (
+          <IconAction disabled={disabled} label={t('configuration.managed.repair')} onClick={onRepair}><Wrench aria-hidden='true' /></IconAction>
+        )}
+        <IconAction className='text-[var(--color-danger)]' disabled={disabled} label={t('common.delete')} onClick={onDelete}><Trash2 aria-hidden='true' /></IconAction>
+      </ConfigurationListActions>
+    </ConfigurationListRow>
   );
 }
 
@@ -286,6 +291,28 @@ export function ManagedCollectionsEditor({
   const newTypeValid = types.includes(newType);
   const usedIDs = useMemo(() => new Set(views.map((entry) => entry.id)), [views]);
   const newIDValid = newID !== '' && newID.trim() === newID && !usedIDs.has(newID);
+  const page = useConfigurationReview();
+  const pageReview = page === null ? null : formReviewFrom(page, '');
+  // A problem the editor shows brings its entry's row into view.
+  useScopeReveal(`/${activeCollection}`);
+  // Refused applies of the open dialog; each opening starts with none.
+  const [refusals, setRefusals] = useState(0);
+  const dialogPointer = `/${activeCollection}/0`;
+  const editedEntry = editing === null ? undefined : entries(editing.draft[activeCollection])[0];
+  const pendingValue = pendingEntry === null ? undefined : entries(pendingEntry[activeCollection])[0];
+  const dialogProblems = useMemo(() => {
+    const value = editOpen ? editedEntry : createOpen ? pendingValue : undefined;
+    if (itemSchema === null || value === undefined) return [];
+    return schemaProblems(itemSchema, resolution.schema, value, dialogPointer);
+  }, [createOpen, dialogPointer, editOpen, editedEntry, itemSchema, pendingValue, resolution.schema]);
+
+  /** Whether the open dialog may apply its entry; one that breaks its schema's limits stays on its first problem. */
+  function applicable(): boolean {
+    if (dialogProblems.length === 0) return true;
+    setRefusals((current) => current + 1);
+    toast.add({ title: t('configuration.problem.notApplied'), description: summarizeProblems(dialogProblems, t, i18n.language), type: 'error' });
+    return false;
+  }
 
   function replace(next: JsonObject[]) {
     if (disabled) return;
@@ -333,6 +360,7 @@ export function ManagedCollectionsEditor({
     );
     setNewType(defaultProtocolType(types));
     setPendingEntry(null);
+    setRefusals(0);
     setCreateOpen(true);
   }
 
@@ -358,72 +386,81 @@ export function ManagedCollectionsEditor({
     </Field>
   );
 
+  const listed = activeSchema !== undefined && itemSchema !== null;
+  // The same words name the header's action and the dialog it opens.
+  const addLabel = t(`configuration.managed.add.${activeCollection}`);
+  const add = (
+    <ConfigurationAddAction disabled={disabled || types.length === 0} label={addLabel} onClick={openCreate} />
+  );
   return (
-    <div className='flex min-w-0 flex-col gap-2'>
-      {selectedCollection === undefined && (
-        <div className='mr-auto flex min-w-0 items-center gap-2 overflow-x-auto [scrollbar-width:none] *:whitespace-nowrap' role='tablist' aria-label={t('configuration.managed.collections')}>
-          {collectionSchemas.map(([name, schema]) => (
-            <Button
-              aria-selected={name === activeCollection} key={name}
-              onClick={() => setChosenCollection(name)} role='tab' size='sm' type='button'
-              variant={name === activeCollection ? 'secondary' : 'ghost'}
-            >
-              {schemaLabel(schema, i18n.language, t(`configuration.managed.collection.${name}`))}
-            </Button>
-          ))}
-        </div>
-      )}
-      {activeSchema === undefined || itemSchema === null
-        ? (
-            <RegionState icon={CircleAlert} title={t('configuration.schema.noManagedFields')} />
-          )
-        : (
-            <ConfigurationList
-              aria-label={t(`configuration.managed.collection.${activeCollection}`)}
-              sortable
-              labels={[
-                t('configuration.fields.tag'),
-                t('configuration.fields.type'),
-                t(activeCollection === 'inbounds' ? 'configuration.managed.listenAddress' : activeCollection === 'outbounds' ? 'configuration.managed.serverAddress' : 'configuration.general.summary'),
-                t('common.actions'),
-              ]}
-            >
-              <SortContext
-                ended={t('common.orderUpdated')}
-                instructions={t('common.reorderInstructions')}
-                items={views.map((entry, index) => ({ id: String(index), label: entry.tag }))}
-                onMove={(active, over) => move(Number(active), Number(over))}
-                renderOverlay={(id) => {
-                  const entry = views[Number(id)];
-                  return entry ? <SortOverlay detail={entry.type === 'untyped' ? undefined : entry.type} name={entry.tag} /> : null;
-                }}
-                strategy={verticalListSortingStrategy}
-              >
-                {views.map((entry, index) => (
-                  <EntryRow
-                    disabled={disabled} entry={entry} collection={activeCollection}
-                    id={String(index)}
-                    key={`${entry.id}:${encodeCanonicalValue(entry.value)}`}
-                    onDelete={() => setDeletingIndex(index)}
-                    onEdit={() => {
-                      setEditing({ index, draft: { [activeCollection]: [items[index]] } });
-                      setEditOpen(true);
-                    }}
-                    onRepair={() => repair(index)}
-                  />
-                ))}
-              </SortContext>
-              <ConfigurationListAddRow>
-                <ConfigurationListAddButton
-                  aria-label={t('configuration.managed.add')}
-                  disabled={disabled || types.length === 0} onClick={openCreate}
+    <>
+      <ConfigurationSectionLayout
+        bar={selectedCollection === undefined && (
+          <ConfigurationSectionBar>
+            <div className='mr-auto flex min-w-0 items-center gap-2 overflow-x-auto [scrollbar-width:none] *:whitespace-nowrap' role='tablist' aria-label={t('configuration.managed.collections')}>
+              {collectionSchemas.map(([name, schema]) => (
+                <Button
+                  aria-selected={name === activeCollection} key={name}
+                  onClick={() => setChosenCollection(name)} role='tab' size='sm' type='button'
+                  variant={name === activeCollection ? 'secondary' : 'ghost'}
                 >
-                  <Plus aria-hidden='true' data-icon='inline-start' />
-                  {t('common.add')}
-                </ConfigurationListAddButton>
-              </ConfigurationListAddRow>
-            </ConfigurationList>
-          )}
+                  {schemaLabel(schema, i18n.language, t(`configuration.managed.collection.${name}`))}
+                </Button>
+              ))}
+            </div>
+          </ConfigurationSectionBar>
+        )}
+      >
+        {!listed
+          ? (
+              <RegionState icon={CircleAlert} title={t('configuration.schema.noManagedFields')} />
+            )
+          : (
+              <>
+                <ConfigurationList
+                  add={add}
+                  label={t(`configuration.managed.collection.${activeCollection}`)}
+                  sortable
+                  columns={[
+                    { label: t('configuration.fields.tag') },
+                    { label: t('configuration.fields.type'), className: 'w-40 max-sm:w-auto' },
+                    { label: t(activeCollection === 'inbounds' ? 'configuration.managed.listenAddress' : activeCollection === 'outbounds' ? 'configuration.managed.serverAddress' : 'configuration.general.summary'), optional: true },
+                  ]}
+                >
+                  <SortContext
+                    ended={t('common.orderUpdated')}
+                    instructions={t('common.reorderInstructions')}
+                    items={views.map((entry, index) => ({ id: String(index), label: entry.tag }))}
+                    onMove={(active, over) => move(Number(active), Number(over))}
+                    renderOverlay={(id) => {
+                      const entry = views[Number(id)];
+                      return entry ? <SortOverlay detail={entry.type === 'untyped' ? undefined : entry.type} name={entry.tag} /> : null;
+                    }}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {views.map((entry, index) => (
+                      <EntryRow
+                        disabled={disabled} entry={entry} collection={activeCollection}
+                        id={String(index)}
+                        pointer={`/${activeCollection}/${index}`}
+                        changed={pageReview?.entryChanged(`/${activeCollection}`, index, items[index]) ?? false}
+                        invalid={pageReview?.problemWithin(`/${activeCollection}/${index}`) ?? false}
+                        key={`${entry.id}:${encodeCanonicalValue(entry.value)}`}
+                        onDelete={() => setDeletingIndex(index)}
+                        onEdit={() => {
+                          setEditing({ index, draft: { [activeCollection]: [items[index]] } });
+                          setRefusals(0);
+                          setEditOpen(true);
+                        }}
+                        onRepair={() => repair(index)}
+                      />
+                    ))}
+                  </SortContext>
+                </ConfigurationList>
+                {views.length === 0 ? <ConfigurationListEmpty className='flex-1' /> : null}
+              </>
+            )}
+      </ConfigurationSectionLayout>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen} onOpenChangeComplete={(open) => {
         if (!open) setEditing(null);
@@ -443,9 +480,11 @@ export function ManagedCollectionsEditor({
                         value={encodeCanonicalValue(entries(editing.draft[activeCollection])[0], 2)}
                       />
                     )}
-                    basePointer={`/${activeCollection}/0`}
+                    basePointer={dialogPointer}
                     data={entries(editing.draft[activeCollection])[0]}
                     disabled={disabled || !views[editing.index].valid}
+                    revealNonce={refusals}
+                    showProblems={refusals > 0}
                     onChange={(change) => setEditing((current) => current === null
                       ? null
                       : { ...current, draft: change(current.draft) })}
@@ -464,7 +503,7 @@ export function ManagedCollectionsEditor({
           <DialogFooter>
             <DialogClose render={<Button type='button' variant='outline' />}>{t('common.cancel')}</DialogClose>
             <Button disabled={disabled || editing === null || !views[editing.index]?.valid} type='button' onClick={() => {
-              if (editing === null) return;
+              if (editing === null || !applicable()) return;
               const updated = entries(editing.draft[activeCollection])[0];
               replace(items.map((item, index) => index === editing.index ? updated : item));
               setEditOpen(false);
@@ -486,7 +525,7 @@ export function ManagedCollectionsEditor({
       >
         <DialogContent className='configuration-entry-dialog'>
           <DialogHeader>
-            <DialogTitle>{t('configuration.managed.createTitle')}</DialogTitle>
+            <DialogTitle>{addLabel}</DialogTitle>
             <DialogDescription className='sr-only'>{t('configuration.managed.createDescription')}</DialogDescription>
           </DialogHeader>
           <div className='configuration-entry-dialog__body'>
@@ -541,9 +580,11 @@ export function ManagedCollectionsEditor({
                           {identityField}
                         </FieldGroup>
                       ) }}
-                      basePointer={`/${activeCollection}/0`}
+                      basePointer={dialogPointer}
                       data={entries(pendingEntry[activeCollection])[0]}
                       disabled={disabled}
+                      revealNonce={refusals}
+                      showProblems={refusals > 0}
                       onChange={(change) => setPendingEntry((current) => current === null ? null : change(current))}
                       protectedPaths={[`/${activeCollection}/0/type`, `/${activeCollection}/0/tag`]}
                       resolution={resolution}
@@ -568,6 +609,7 @@ export function ManagedCollectionsEditor({
                   create();
                   return;
                 }
+                if (!applicable()) return;
                 replace([...items, { ...entries(pendingEntry[activeCollection])[0], tag: newID }]);
                 setCreateOpen(false);
               }}
@@ -607,6 +649,6 @@ export function ManagedCollectionsEditor({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }

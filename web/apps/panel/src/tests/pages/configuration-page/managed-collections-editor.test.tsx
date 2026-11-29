@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
+import { toast } from '@shared/components/ui/toast-manager';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import type { CanonicalDraft } from '@/pages/configuration-page/use-canonical-configuration';
@@ -46,7 +47,7 @@ describe('managedCollectionsEditor', () => {
     const user = userEvent.setup();
     const inbound = { type: 'hysteria2', tag: 'hy2', listen: '127.0.0.1', listen_port: 18053, ...(obfs === undefined ? {} : { obfs }) };
     render(<Harness initial={{ inbounds: [inbound] }} selectedCollection='inbounds' />);
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'hy2' }));
     let dialog = within(screen.getByRole('dialog'));
     await user.click(dialog.getByRole('tab', { name: 'Transport' }));
     if (obfs !== undefined) expect(dialog.getByRole('textbox', { name: 'Password' })).toHaveValue(obfs.password);
@@ -57,7 +58,7 @@ describe('managedCollectionsEditor', () => {
     await user.click(dialog.getByRole('button', { name: 'Save changes' }));
     const saved = JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}');
     expect(saved.inbounds[0].obfs).toEqual({ type: obfs?.type ?? 'salamander', password: 'new-obfs-password' });
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'hy2' }));
     dialog = within(screen.getByRole('dialog'));
     await user.click(dialog.getByRole('tab', { name: 'Transport' }));
     expect(dialog.getByRole('textbox', { name: 'Password' })).toHaveValue('new-obfs-password');
@@ -66,7 +67,7 @@ describe('managedCollectionsEditor', () => {
   it('does not enable obfuscation when browsing tabs or editing an unrelated field', async () => {
     const user = userEvent.setup();
     render(<Harness initial={{ inbounds: [{ type: 'hysteria2', tag: 'hy2' }] }} selectedCollection='inbounds' />);
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'hy2' }));
     const dialog = within(screen.getByRole('dialog'));
     await user.click(dialog.getByRole('tab', { name: 'Transport' }));
     await user.click(dialog.getByRole('tab', { name: 'Basic settings' }));
@@ -84,7 +85,7 @@ describe('managedCollectionsEditor', () => {
         obfs: { type: 'gecko', password: 'saved-obfs-password', min_packet_size: 100, max_packet_size: 1200 },
       }] }} selectedCollection='inbounds' />,
     );
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'hy2' }));
     const dialog = within(screen.getByRole('dialog'));
     await user.click(dialog.getByRole('tab', { name: 'Transport' }));
     await user.click(dialog.getByRole('combobox', { name: 'Type' }));
@@ -94,20 +95,18 @@ describe('managedCollectionsEditor', () => {
     expect(saved.inbounds[0].obfs).toEqual({ type: 'salamander', password: 'saved-obfs-password' });
   });
 
-  it('opens existing entries only through Edit and commits dialog changes only on confirmation', async () => {
+  it('opens an entry from anywhere on its row and commits dialog changes only on confirmation', async () => {
     const user = userEvent.setup();
     const initial = { inbounds: [{ type: 'mixed', tag: 'local', listen_port: 2080, future: { keep: true } }] };
     render(<Harness initial={initial} />);
     await user.click(screen.getByRole('tab', { name: 'Inbounds' }));
-    await user.click(screen.getByText('local'));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByText('mixed'));
     let dialog = screen.getByRole('dialog', { name: 'Edit entry' });
     fireEvent.change(within(dialog).getByLabelText('Listen port'), { target: { value: '3080' } });
     expect(JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}')).toEqual(initial);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}')).toEqual(initial);
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'local' }));
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByLabelText('Listen port')).toHaveValue(2080);
     fireEvent.change(within(dialog).getByLabelText('Listen port'), { target: { value: '4080' } });
@@ -115,6 +114,28 @@ describe('managedCollectionsEditor', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}')).toEqual({
       inbounds: [{ ...initial.inbounds[0], listen_port: 4080 }],
+    });
+  });
+
+  it('keeps the dialog open on an entry that breaks its schema limits', async () => {
+    const user = userEvent.setup();
+    const add = vi.spyOn(toast, 'add');
+    const initial = { inbounds: [{ type: 'mixed', tag: 'local', listen_port: 2080 }] };
+    render(<Harness initial={initial} selectedCollection='inbounds' />);
+    await user.click(screen.getByRole('button', { name: 'local' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit entry' }));
+    fireEvent.change(dialog.getByLabelText('Listen port'), { target: { value: '70000' } });
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Changes not applied', description: 'Listen port must be between 0 and 65535', type: 'error',
+    }));
+    expect(dialog.getByLabelText('Listen port')).toHaveAttribute('aria-invalid', 'true');
+    expect(JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}')).toEqual(initial);
+    fireEvent.change(dialog.getByLabelText('Listen port'), { target: { value: '7000' } });
+    await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}')).toEqual({
+      inbounds: [{ ...initial.inbounds[0], listen_port: 7000 }],
     });
   });
 
@@ -133,14 +154,14 @@ describe('managedCollectionsEditor', () => {
     const user = userEvent.setup();
     render(<Harness initial={{ inbounds: [] }} />);
     await user.click(screen.getByRole('tab', { name: /Inbounds/ }));
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Listen port'), { target: { value: '2080' } });
     expect(screen.getByLabelText('Canonical draft')).toHaveTextContent('{"inbounds":[]}');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.getByLabelText('Canonical draft')).toHaveTextContent('{"inbounds":[]}');
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     const reopened = screen.getByRole('dialog');
     expect(within(reopened).getByLabelText('Listen port')).not.toHaveValue(2080);
@@ -155,7 +176,7 @@ describe('managedCollectionsEditor', () => {
     const user = userEvent.setup();
     render(<Harness initial={{ inbounds: [] }} />);
     await user.click(screen.getByRole('tab', { name: /Inbounds/ }));
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     await user.click(screen.getByRole('button', { name: 'Choose protocol' }));
     await user.click(await screen.findByRole('option', { name: 'anytls' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -171,7 +192,7 @@ describe('managedCollectionsEditor', () => {
     render(<Harness initial={{ inbounds: [] }} />);
 
     await user.click(screen.getByRole('tab', { name: /Inbounds/ }));
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     await user.click(screen.getByRole('button', { name: 'Choose protocol' }));
 
     expect(await screen.findByRole('option', { name: 'anytls' })).toBeInTheDocument();
@@ -181,7 +202,7 @@ describe('managedCollectionsEditor', () => {
   it('filters protocols and completes the highlighted choice with the keyboard', async () => {
     const user = userEvent.setup();
     render(<Harness initial={{ inbounds: [] }} selectedCollection='inbounds' />);
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     const input = screen.getByRole('combobox', { name: 'Protocol' });
     const continueButton = screen.getByRole('button', { name: 'Continue' });
     await user.click(screen.getByRole('textbox', { name: 'Tag' }));
@@ -212,7 +233,7 @@ describe('managedCollectionsEditor', () => {
   it('rejects an unknown protocol and opens the full list from the dropdown button', async () => {
     const user = userEvent.setup();
     render(<Harness initial={{ outbounds: [] }} selectedCollection='outbounds' />);
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add outbound' }));
     const input = screen.getByRole('combobox', { name: 'Protocol' });
     const continueButton = screen.getByRole('button', { name: 'Continue' });
     await user.clear(input);
@@ -224,7 +245,8 @@ describe('managedCollectionsEditor', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     await user.type(input, 'unknown-protocol');
     await user.keyboard('{Escape}');
-    expect(screen.getByRole('dialog', { name: 'Create node' })).toBeInTheDocument();
+    // The dialog takes the name of the action that opened it.
+    expect(screen.getByRole('dialog', { name: 'Add outbound' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Choose protocol' }));
     await user.click(await screen.findByRole('option', { name: 'direct' }));
     expect(input).toHaveValue('direct');
@@ -238,7 +260,7 @@ describe('managedCollectionsEditor', () => {
     render(<Harness initial={{ inbounds: [] }} />);
 
     await user.click(screen.getByRole('tab', { name: /Inbounds/ }));
-    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByLabelText('Canonical draft')).not.toHaveTextContent('inbound-1');
     await user.click(await screen.findByRole('button', { name: 'Create' }));
@@ -275,9 +297,10 @@ describe('managedCollectionsEditor', () => {
     const user = userEvent.setup();
     render(<Harness initial={{ [collection]: [] }} selectedCollection={collection} />);
     const table = screen.getByRole('table');
-    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(within(table).getAllByRole('row')).toHaveLength(1);
+    expect(screen.getByText('No entries yet')).toBeInTheDocument();
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-    const add = within(table).getByRole('button', { name: 'Add node' });
+    const add = screen.getByRole('button', { name: `Add ${collection.slice(0, -1)}` });
     add.focus();
     await user.keyboard('{Enter}');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -285,11 +308,11 @@ describe('managedCollectionsEditor', () => {
     await user.click(add);
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Continue' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Create' }));
-    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
     const entryRow = within(table).getAllByRole('row')[1];
-    // The row drags by its grip; no action moves it.
+    // The row drags by its grip and opens by its title; no action moves it.
     expect(within(entryRow).getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
-      expect.stringMatching(/^Reorder .+$/), 'Edit', 'Delete',
+      expect.stringMatching(/^Reorder .+$/), `${collection.slice(0, -1)}-1`, 'Delete',
     ]);
   });
 
@@ -308,7 +331,7 @@ describe('managedCollectionsEditor', () => {
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('first');
     await keyboardReorder(screen.getByRole('button', { name: 'Reorder first' }), { position: 2, row: 'tr', steps: 1 });
     const movedRow = within(table).getAllByRole('row')[2];
-    await user.click(within(movedRow).getByRole('button', { name: 'Edit' }));
+    await user.click(within(movedRow).getByRole('button', { name: 'first' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByLabelText('Listen port')).toHaveValue(2080);
     fireEvent.change(within(dialog).getByLabelText('Listen port'), { target: { value: '4080' } });
@@ -353,7 +376,7 @@ describe('managedCollectionsEditor', () => {
   it('copies the current unsaved entry JSON without changing large numeric values', async () => {
     const user = userEvent.setup();
     render(<Harness selectedCollection='inbounds' initial={parseCanonicalDraft('{"inbounds":[{"type":"mixed","tag":"copy","listen":"::","listen_port":2080,"future":900719925474099312345}]}')} />);
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'copy' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Listen port'), { target: { value: '3080' } });
     await user.click(within(dialog).getByRole('tab', { name: 'JSON' }));

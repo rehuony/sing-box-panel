@@ -1,123 +1,171 @@
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
-import { CSS } from '@dnd-kit/utilities';
+import { Inbox, Plus } from 'lucide-react';
 import { createContext, use } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSortable } from '@dnd-kit/sortable';
 import { Button } from '@shared/components/ui/button';
-import { ScrollArea } from '@shared/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 
-import { dropSlot, SortGrip } from '@/components/sortable';
-import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
+import { RegionState } from '@/components/region-state';
+import { SortableTableHead, SortableTableRow } from '@/components/sortable';
 
-// Tag, type, summary and actions; every collection row shares these columns,
-// a sortable collection's after the grip that orders it.
-const columns = 'grid grid-cols-[minmax(100px,1fr)_minmax(80px,0.65fr)_minmax(80px,1.2fr)_200px] items-center gap-4 px-3 py-2';
-const sortableColumns = 'grid grid-cols-[1.75rem_minmax(100px,1fr)_minmax(80px,0.65fr)_minmax(80px,1.2fr)_200px] items-center gap-4 py-2 ps-1 pe-3';
-const rowClass = 'min-h-15 border-b transition-colors hover:bg-[var(--color-hover)] has-aria-expanded:bg-[var(--color-hover)] [&:has(+[data-add-row])]:border-b-0';
 const SortableListContext = createContext(false);
 
+export interface ConfigurationListColumn {
+  label: string;
+  className?: string;
+  /** A secondary reading, which a phone leaves out before the table would scroll sideways. */
+  optional?: boolean;
+}
+
 /**
- * A standalone collection: a header row, one row per entry and an add row.
- * It is an editor's list of entries laid out on a grid, not a data table, so
- * it keeps table semantics with markup of its own and scrolls sideways in its
- * own region when narrow.
+ * A collection's entries as the data table: its header kept in view, one row
+ * an entry that opens it from anywhere on it and its actions at the end; a
+ * sortable collection's rows start with the grip that drags them into their
+ * order. The header's last cell holds the action that adds an entry, above the
+ * rows' own actions, so it stays in view however far the list scrolls.
  */
-export function ConfigurationList({ className, labels, children, sortable = false, ...props }: ComponentProps<'table'> & {
-  labels: string[];
+export function ConfigurationList({ add, children, className, columns, label, sortable = false }: {
+  columns: ConfigurationListColumn[];
+  /** The action that adds an entry, at the end of the header. */
+  add?: ReactNode;
+  label?: string;
   /** Whether each row starts with the grip that drags it into its order. */
   sortable?: boolean;
+  className?: string;
+  children: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
-    // Narrow, the list scrolls sideways; its scrollbar then takes a strip of its own below the rows.
-    <ScrollArea className='w-full' viewportClassName='data-has-overflow-x:pb-2.5'>
-      <table className={cn('mt-4 block w-full min-w-160 text-sm', className)} {...props}>
-        <thead className='block'>
-          <tr className={cn(sortable ? sortableColumns : columns, 'min-h-9 rounded-[var(--radius-control)] bg-[var(--color-surface-raised)]')}>
-            {sortable ? <th scope='col'><span className='sr-only'>{t('common.order')}</span></th> : null}
-            {labels.map(label => (
-              <th className='min-w-0 text-center align-middle text-xs font-medium whitespace-nowrap text-muted-foreground' key={label} scope='col'>
-                {label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className='block'><SortableListContext value={sortable}>{children}</SortableListContext></tbody>
-      </table>
-    </ScrollArea>
+    <Table aria-label={label} className={className}>
+      <TableHeader>
+        <TableRow>
+          {sortable ? <SortableTableHead /> : null}
+          {columns.map(column => (
+            <TableHead className={cn(column.optional && 'max-sm:hidden', column.className)} key={column.label}>{column.label}</TableHead>
+          ))}
+          <TableHead className='w-26 text-end max-sm:w-22'>{add ?? <span className='sr-only'>{t('common.actions')}</span>}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody><SortableListContext value={sortable}>{children}</SortableListContext></TableBody>
+    </Table>
   );
 }
 
-export function ConfigurationListRow({ children }: { children: ReactNode }) {
-  return <tr className={cn(use(SortableListContext) ? sortableColumns : columns, rowClass)}>{children}</tr>;
-}
-
 /**
- * A row of a sortable collection, which drags into its place by the grip at
- * its start, its slot showing where it lands while a copy follows the pointer.
+ * An entry's row. It opens the entry from anywhere on it, its buttons doing
+ * their own work; a sortable collection's row drags by the grip at its start.
  */
-export function SortableConfigurationListRow({ children, disabled = false, id, name }: {
+export function ConfigurationListRow({ changed = false, children, disabled = false, id, name, onOpen, pointer }: {
   /** The row's place in the collection, as the sort context knows it. */
   id: string;
   /** The entry's name, which names its grip. */
   name: string;
+  /** Where the entry is in the document, so a problem inside it can be shown from afar. */
+  pointer?: string;
+  /** Whether the entry is new or edited since the save; its start edge then takes the accent. */
+  changed?: boolean;
   disabled?: boolean;
+  onOpen?: () => void;
   children: ReactNode;
 }) {
+  const sortable = use(SortableListContext);
+  const interactive = onOpen !== undefined && !disabled;
+  const props: ComponentProps<typeof TableRow> & { 'data-pointer'?: string } = {
+    'className': changed ? '[&>td:first-child]:shadow-[inset_2px_0_var(--primary)]' : undefined,
+    'data-pointer': pointer,
+    interactive,
+    'onClick': interactive
+      ? (event: MouseEvent<HTMLTableRowElement>) => {
+          // Floating layers opened from the row bubble here through React; only its own cells open it.
+          const target = event.target as Element;
+          if (!event.currentTarget.contains(target) || target.closest('button, a, input')) return;
+          onOpen();
+        }
+      : undefined,
+  };
+  return sortable
+    ? <SortableTableRow {...props} id={id} label={name} sortable={!disabled}>{children}</SortableTableRow>
+    : <TableRow {...props}>{children}</TableRow>;
+}
+
+/** The entry's name: the button that opens it from the keyboard, marked when a problem lies inside. */
+/** A dot after a name: unsaved changes in the accent, problems to fix in the danger colour. */
+export function ConfigurationMark({ kind }: { kind: 'changed' | 'problem' }) {
   const { t } = useTranslation();
-  const reducedMotion = usePrefersReducedMotion();
-  const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition }
-    = useSortable({ id, disabled });
   return (
-    <tr
-      className={cn(sortableColumns, rowClass, isDragging && dropSlot)}
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition: reducedMotion ? undefined : transition }}
-    >
-      <td className='flex justify-center'>
-        <SortGrip activatorRef={setActivatorNodeRef} attributes={attributes} disabled={disabled} label={t('common.reorderItem', { name })} listeners={listeners} />
-      </td>
-      {children}
-    </tr>
+    <span
+      aria-label={t(kind === 'problem' ? 'configuration.problem.marked' : 'configuration.unsaved')}
+      className={cn('size-1.5 flex-none rounded-full', kind === 'problem' ? 'bg-[var(--color-danger)]' : 'bg-primary')}
+      role='img'
+    />
   );
 }
 
-export function ConfigurationListCell({ children, secondary = false }: { children: ReactNode; secondary?: boolean }) {
-  return <td className={cn('min-w-0 text-center align-middle whitespace-nowrap', secondary && 'text-muted-foreground')}>{children}</td>;
+export function ConfigurationListTitle({ children, disabled, invalid = false, onOpen }: {
+  children: string;
+  disabled?: boolean;
+  invalid?: boolean;
+  onOpen?: () => void;
+}) {
+  const mark = invalid ? <ConfigurationMark kind='problem' /> : null;
+  return (
+    <TableCell>
+      {onOpen
+        ? (
+            <button className='flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-start font-medium outline-none disabled:cursor-default' data-row-title='' disabled={disabled} onClick={onOpen} type='button'>
+              <span className='min-w-0 truncate'>{children}</span>
+              {mark}
+            </button>
+          )
+        : (
+            <span className='flex min-w-0 items-center gap-1.5 font-medium'>
+              <span className='min-w-0 truncate'>{children}</span>
+              {mark}
+            </span>
+          )}
+    </TableCell>
+  );
 }
 
-export function ConfigurationListText({ children, title }: { children: ReactNode; title?: string }) {
-  return <span className='block truncate' title={title}>{children}</span>;
+/** A reading of the entry, in the data face. */
+export function ConfigurationListCell({ children, className, optional = false }: {
+  children: ReactNode;
+  className?: string;
+  optional?: boolean;
+}) {
+  return <TableCell className={cn(optional && 'max-sm:hidden', className)} kind='data'>{children}</TableCell>;
 }
 
-export function ConfigurationListSummary({ children }: { children: ReactNode }) {
-  return <div className='flex flex-wrap items-center justify-center gap-1 *:max-w-full'>{children}</div>;
+/** Credentials, which may take more than one line. */
+export function ConfigurationListLines({ children }: { children: ReactNode }) {
+  return <TableCell className='py-3 font-[family-name:var(--font-data)] text-compact whitespace-pre-wrap text-[var(--color-text-secondary)] wrap-anywhere' kind='wrap'>{children}</TableCell>;
 }
 
 export function ConfigurationListActions({ children }: { children: ReactNode }) {
-  return <div className='flex items-center justify-center gap-0.5 *:data-[slot=button]:font-normal'>{children}</div>;
+  return <TableCell kind='actions'>{children}</TableCell>;
 }
 
-/** The last row: one wide dashed action that adds an entry. */
-export function ConfigurationListAddRow({ children }: { children: ReactNode }) {
-  return (
-    <tr className='block pt-2' data-add-row>
-      <td className='block' colSpan={use(SortableListContext) ? 5 : 4}>{children}</td>
-    </tr>
-  );
+/** What a collection with no entries shows below its header, centred in the room the section leaves it. */
+export function ConfigurationListEmpty({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  return <RegionState className={className} icon={Inbox} title={t('configuration.general.empty')} />;
 }
 
-/** The add action inside ConfigurationListAddRow. */
-export function ConfigurationListAddButton({ className, ...props }: ComponentProps<typeof Button>) {
+/** The header action that adds an entry, named in full by its tooltip, such as Add inbound. */
+export function ConfigurationAddAction({ label, ...props }: Omit<ComponentProps<typeof Button>, 'aria-label' | 'children'> & {
+  label: string;
+}) {
+  const { t } = useTranslation();
   return (
-    <Button
-      className={cn('min-h-15 w-full rounded-[var(--radius-control)] border-dashed', className)}
-      size='content'
-      type='button'
-      variant='outline'
-      {...props}
-    />
+    <Tooltip>
+      <TooltipTrigger render={<Button {...props} aria-label={label} className='px-2' size='sm' type='button' variant='flat' />}>
+        <Plus aria-hidden='true' data-icon='inline-start' />
+        {t('common.add')}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }

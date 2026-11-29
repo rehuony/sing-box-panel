@@ -91,6 +91,54 @@ describe('configurationPage', () => {
     expect(JSON.parse(client.saveConfigurationFile.mock.calls[0][0].content)).toEqual({ log: { level: 'debug' } });
   });
 
+  it('keeps a visual draft that breaks a schema limit unsaved and opens the problem', async () => {
+    const user = userEvent.setup();
+    const client = await createStructuredClient({
+      getConfigurationFile: vi.fn().mockResolvedValue({
+        ...savedFile,
+        content: '{"log":{"level":"info"},"inbounds":[{"type":"mixed","tag":"local","listen_port":70000}]}',
+      }),
+    });
+    await renderReadyPage(client);
+    await user.click(screen.getByRole('combobox', { name: 'Log level' }));
+    await user.click(await screen.findByRole('option', { name: 'debug' }));
+    expect(screen.getByText('1 unsaved change')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Save and validate' }));
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+    expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Configuration was not saved', description: 'Listen port must be between 0 and 65535', type: 'error',
+    }));
+    // The refusal opens the inbound that holds the problem, which the status keeps in reach.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^local/ })).toHaveFocus());
+    expect(screen.getByRole('button', { name: 'Listen port must be between 0 and 65535' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(screen.queryByText('1 unsaved change')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revert' })).not.toBeInTheDocument();
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+  });
+
+  it('copies another node\'s saved configuration into the draft after showing what changes', async () => {
+    const user = userEvent.setup();
+    const other = { ...testNode, id: 'node_tokyo', name: 'jp-tokyo', hostname: 'tyo.example.net' };
+    const client = await createStructuredClient({
+      getConfigurationFile: vi.fn().mockResolvedValue({ ...savedFile, content: '{"log":{"level":"info"}}' }),
+      listFleetNodes: vi.fn().mockResolvedValue({ items: [testNode, other] }),
+    });
+    const source = vi.fn().mockResolvedValue({ ...savedFile, content: '{"log":{"level":"warn"}}' });
+    client.forNode.mockImplementation(id => ({
+      ...client, getConfigurationFile: id === other.id ? source : client.getConfigurationFile,
+    }));
+    await renderReadyPage(client);
+    await user.click(screen.getByRole('button', { name: 'Copy from node' }));
+    await user.click(await screen.findByRole('option', { name: /jp-tokyo/ }));
+    expect(await screen.findByText('Lines added: 1, removed: 1', {}, { timeout: 5000 })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Replace draft' }));
+    expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'Draft replaced with the configuration of jp-tokyo' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('1 unsaved change')).toBeVisible();
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+  });
+
   it('says no core is installed without blocking Advanced JSON', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({

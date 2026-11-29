@@ -1,10 +1,18 @@
-import { json } from '@codemirror/lang-json';
-import { EditorState } from '@codemirror/state';
-import { useLayoutEffect, useRef } from 'react';
-import { unifiedMergeView } from '@codemirror/merge';
-import { EditorView, lineNumbers } from '@codemirror/view';
+import type { ReactNode } from 'react';
+import type { StateCommand } from '@codemirror/state';
 
+import { json } from '@codemirror/lang-json';
+import { useTranslation } from 'react-i18next';
+import { EditorState, Text } from '@codemirror/state';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
+import { EditorView, lineNumbers } from '@codemirror/view';
+import { Chunk, goToNextChunk, goToPreviousChunk, unifiedMergeView } from '@codemirror/merge';
+
+import { IconAction } from '@/components/icon-action';
 import { editorTheme } from '@/components/code-editor';
+
+import { ConfigurationDiffPanel } from './configuration-diff-panel';
 
 /** Removed and added lines in the state colours, so a difference reads the same in both themes. */
 const diffTheme = EditorView.theme({
@@ -15,12 +23,35 @@ const diffTheme = EditorView.theme({
   '.cm-insertedLine': { backgroundColor: 'var(--color-success-soft)' },
 });
 
+/** The lines a chunk covers in one document, none when it is empty there. */
+function chunkLines(document: Text, from: number, to: number, end: number): number {
+  return from === to ? 0 : document.lineAt(end).number - document.lineAt(from).number + 1;
+}
+
+/** How many lines replacing `original` with `next` adds and removes. */
+function lineCounts(original: string, next: string): { added: number; removed: number } {
+  const before = Text.of(original.split('\n'));
+  const after = Text.of(next.split('\n'));
+  return Chunk.build(before, after).reduce((counts, chunk) => ({
+    added: counts.added + chunkLines(after, chunk.fromB, chunk.toB, chunk.endB),
+    removed: counts.removed + chunkLines(before, chunk.fromA, chunk.toA, chunk.endA),
+  }), { added: 0, removed: 0 });
+}
+
 /**
  * What replacing `original` with `next` changes, as one read-only document:
- * the next text with the removed lines shown where they were.
+ * the next text with the removed lines shown where they were, under a bar
+ * counting the lines added and removed and moving between the changes.
  */
-export function ConfigurationDiffView({ next, original }: { next: string; original: string }) {
+export function ConfigurationDiffView({ next, original, source }: {
+  next: string;
+  original: string;
+  source: ReactNode;
+}) {
+  const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const counts = useMemo(() => lineCounts(original, next), [next, original]);
   useLayoutEffect(() => {
     if (!hostRef.current) return;
     const view = new EditorView({
@@ -39,7 +70,37 @@ export function ConfigurationDiffView({ next, original }: { next: string; origin
         ],
       }),
     });
-    return () => view.destroy();
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
   }, [next, original]);
-  return <div className='h-full min-h-0 overflow-hidden rounded-[var(--radius-control)] border' ref={hostRef} />;
+  function move(command: StateCommand) {
+    if (viewRef.current) command(viewRef.current);
+  }
+  return (
+    <ConfigurationDiffPanel
+      end={(
+        <>
+          <span className='sr-only'>{t('configuration.copy.changes', counts)}</span>
+          <span aria-hidden='true' className='flex gap-2 font-[family-name:var(--font-data)] tabular-nums'>
+            <span className='text-[var(--color-success-text)]'>{`+${counts.added}`}</span>
+            <span className='text-[var(--color-danger-text)]'>{`−${counts.removed}`}</span>
+          </span>
+          <span className='flex'>
+            <IconAction label={t('configuration.copy.previousChange')} onClick={() => move(goToPreviousChunk)} size='icon-xs'>
+              <ChevronUp aria-hidden='true' />
+            </IconAction>
+            <IconAction label={t('configuration.copy.nextChange')} onClick={() => move(goToNextChunk)} size='icon-xs'>
+              <ChevronDown aria-hidden='true' />
+            </IconAction>
+          </span>
+        </>
+      )}
+      source={source}
+    >
+      <div className='min-h-0 flex-1 overflow-hidden' ref={hostRef} />
+    </ConfigurationDiffPanel>
+  );
 }

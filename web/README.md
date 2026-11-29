@@ -337,8 +337,8 @@ within the space above
 the status line, keeping their actions reachable.
 
 Ctrl or Cmd+K, `:` outside fields and dialogs, or the status line's prompt
-action opens the command line as a box floating near the window's top
-(`components/status-line`), leaving the status line as it is. It parses commands
+action opens the command line as a box floating near the window's top, on a
+phone a fifth of the way down (`components/status-line`), leaving the status line as it is. It parses commands
 in `utils/panel-commands.ts` (`help`, `clear`, `exit`, window numbers,
 `open`, `goto`, `filter`, `start`, `stop`, `restart` and `update` on a name,
 a glob, `tag:<tag>` or `all`, and `reboot`), completes the word under the caret
@@ -460,7 +460,12 @@ streams with bounded buffering and reconnect.
 The configuration UI combines version-scoped RJSF controls with a lossless
 sing-box JSON editor. It preserves unknown fields and unmodified large-number
 lexemes, and never adds panel metadata to executable configuration. A version
-the panel serves no schema for uses the Advanced editor only. The Web UI offers Save and Validate, with validation feedback in a Toast.
+the panel serves no schema for uses the Advanced editor only. The Web UI offers Save and Validate, with validation feedback in a Toast;
+while the draft differs from the saved file, the action bar counts its changes
+beside Revert and Validate saves first. The visual editor checks the limits the
+schema states (`configuration-problems`): a problem shows once its field is left
+or after a refused save, and a save or an entry dialog's apply with problems is
+refused, opening the first one's section, tab and field.
 Visual fields, Advanced JSON and visual module navigation share one in-memory
 draft for the authenticated session. Internal tab changes retain that draft;
 only leaving the configuration route or unloading the page invokes the
@@ -471,26 +476,29 @@ the editor has one current document with no historical selection or restoration.
 
 ### Modules and field help
 
-Configuration modules are edited individually, with optional object settings
-added on demand. Sections with child tabs keep collection actions in the toolbar
-beside those tabs.
-Standalone top-level collections show identifier, type, details and actions
-columns after a small top inset. Inbound and outbound tables replace details with listen and
-server addresses respectively, including configured ports and bracketed IPv6
-hosts. Port-hopping ranges are retained; missing address parts display a dash.
-A full-width dashed Add row is the final row
-inside the table, including empty lists. Rows start with a grip that drags them
-into their order; actions show Edit and Delete together, with identity repair
-available for malformed nodes. Node deletion retains its confirmation dialog.
-Narrow screens scroll these tables horizontally within the list. List cells are centered and entry names
-are display-only. Experimental tabs follow Clash API, V2Ray API, cache file and
-Debug order, showing only groups available in the selected Schema. The version
-selector contains its label and a compact empty-state value in the same control.
-The visual editor scrolls at the workspace edge, with an inset keeping controls
-clear of the scrollbar. The Add row has a small gap and its own dashed outline
-without a doubled divider. Scalar field descriptions appear in an information
-tooltip beside the label, available on hover or click/tap; validation
-errors remain visible beside the control.
+Configuration modules are listed in the section rail, each with its icon and a
+collection with its entry count; a phone picks them from a select. A section
+with groups shows them as tabs in a bar above it; optional object settings are
+added on demand.
+Collections, top-level or nested in an entry dialog, use the shared data table:
+identifier, type and details columns, the details left out on a phone. Inbound
+and outbound tables replace details with listen and server addresses
+respectively, including configured ports and bracketed IPv6 hosts. Port-hopping
+ranges are retained; missing address parts display a dash. The header's last
+cell holds Add, whose tooltip and dialog name what it adds, such as Add inbound;
+an empty collection keeps its header over an empty state centred in the room
+below. Rows start with a grip that drags them
+into their order and open their entry from anywhere on them, the name being the
+button that takes the keyboard; Delete sits at the row's end, with identity
+repair available for malformed nodes. Node deletion retains its confirmation
+dialog. Experimental tabs follow Clash API, V2Ray API, cache file and Debug
+order, showing only groups available in the selected Schema. The version
+selector contains its label, which a phone leaves out, and a compact
+empty-state value in the same control.
+A section scrolls below its toolbar; fields keep the card's inset while lists
+reach the section's edges. Scalar field descriptions appear in an information
+tooltip beside the label, available on hover or click/tap; a field with a
+problem takes the danger hairline and the action bar names the first problem.
 Chinese field names and help cover the 1.13 and 1.14 schemas, including
 list and optional-object headings. Help shows the description without a separate key heading and uses
 context-specific wording for DNS, routing and protocol options. See the

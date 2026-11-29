@@ -77,7 +77,7 @@ function CollectionHarness({ initial, disabled = false, schema = collectionSchem
   );
 }
 
-it('moves standalone records without losing unknown fields or numeric lexemes and keeps nested arrays in their existing layout', async () => {
+it('moves standalone records without losing unknown fields or numeric lexemes and lists nested records in the dialog', async () => {
   const user = userEvent.setup();
   render(<CollectionHarness initial='{"http_clients":[{"tag":"first","counter":900719925474099312345,"future":4.2000e+99,"users":[{"name":"nested"}]},{"tag":"second"}]}' />);
   const table = screen.getByRole('table');
@@ -87,10 +87,10 @@ it('moves standalone records without losing unknown fields or numeric lexemes an
   expect(screen.getByLabelText('Draft')).toHaveTextContent('"future":4.2000e+99');
   await keyboardReorder(screen.getByRole('button', { name: 'Reorder first' }), { position: 1, row: 'tr', steps: -1 });
   expect(within(table).getAllByRole('row')[1]).toHaveTextContent('first');
-  await user.click(within(within(table).getAllByRole('row')[1]).getByRole('button', { name: 'Edit' }));
+  await user.click(within(within(table).getAllByRole('row')[1]).getByRole('button', { name: 'first' }));
   const dialog = screen.getByRole('dialog');
-  expect(within(dialog).queryByRole('table')).not.toBeInTheDocument();
-  expect(within(dialog).getByText('nested')).toBeInTheDocument();
+  // The nested list sits in a section the dialog has not opened yet.
+  expect(within(dialog).getByText('nested').closest('table')).not.toBeNull();
   fireEvent.change(within(dialog).getByRole('textbox', { name: 'Tag' }), { target: { value: 'renamed' } });
   await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
   expect(screen.getByLabelText('Draft')).toHaveTextContent('"tag":"renamed"');
@@ -104,5 +104,5 @@ it('respects locked arrays and schema limits in the standalone layout', () => {
   const { rerender } = render(<CollectionHarness disabled initial='{"http_clients":[{"tag":"first"},{"tag":"second"}]}' />);
   for (const button of within(screen.getByRole('table')).getAllByRole('button')) expect(button).toBeDisabled();
   rerender(<CollectionHarness initial='{}' schema={{ ...collectionSchema, maxItems: 2 }} />);
-  expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Add entry' })).not.toBeInTheDocument();
 });

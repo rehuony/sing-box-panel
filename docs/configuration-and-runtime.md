@@ -137,18 +137,21 @@ The selected configuration version and current unsaved document live in one
 authenticated browser-session store. Switching between visual modules or
 Advanced JSON retains the same draft. Navigation away from configuration and
 browser unload remain protected by the unsaved-change confirmation; refreshing
-or signing out starts a new selection session. Copy from node replaces the draft
-with another node's saved configuration after showing the difference; nothing is
-saved until Save configuration.
+or signing out starts a new selection session. Copy from node lists the fleet's
+other nodes with their state and host, shows what replacing the draft with the
+chosen node's saved configuration changes, then replaces the draft with it;
+nothing is saved until Save configuration.
 
 The served schema is the core's canonicalized output or the reviewed source
 definition, with the panel's optional `x-panel` presentation metadata such as
 section, order, widget, sensitivity, and bilingual labels. The metadata cannot add
 `_panel`, introduce a disabled-item union, fill cross-version fields, or change a
 sing-box constraint. References remain local to that one schema document. The
-browser renders the served schema and does not validate against it: the panel
-checks a configuration against the schema before sending it to a node, and the
-core's `sing-box check` is authoritative. The production UI ships no schema and
+visual editor checks the limits the served schema states (ranges, duration
+patterns, allowed values and required properties) and refuses to save a draft
+that breaks one, opening the first problem; the Advanced editor saves without
+that check. The panel checks a configuration against the whole schema before
+sending it to a node, and the core's `sing-box check` is authoritative. The production UI ships no schema and
 does not relax the Content Security Policy with `unsafe-eval`.
 
 Structured controls edit only fields the schema declares while preserving
@@ -279,8 +282,8 @@ omitted from listings. The existing local-file upload controls remain uploads.
 
 A check snapshots immutable configuration bytes and runs
 `sing-box check` against the selected binary without touching the live
-core. The configuration page offers Save configuration and Validate configuration;
-validation uses `POST /api/v1/nodes/{nodeId}/config/compile` and returns the completed artifact state.
+core. The configuration page offers Save configuration and Validate configuration,
+which saves the draft first while it has unsaved changes; validation uses `POST /api/v1/nodes/{nodeId}/config/compile` and returns the completed artifact state.
 Use Enable in version management to select a binary, then Start or Restart to load the current saved configuration.
 Those operations perform preflight in the serialized runtime controller before changing
 the running process. The Web UI uses

@@ -272,6 +272,56 @@ systemctl show sing-box-node -p User -p Group -p CapabilityBoundingSet -p Ambien
 
 Review customized units before replacement.
 
+## Node host network settings
+
+The node cannot change kernel settings: it runs sing-box as an unprivileged
+user without `CAP_NET_ADMIN`, and its system unit also sets
+`ProtectKernelTunables`. Set these host-wide values as root on each node host.
+They raise throughput and lower latency; they do not repair a configuration
+that cannot connect.
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| `net.core.rmem_max`, `net.core.wmem_max` | `8388608` | sing-box's QUIC protocols, such as Hysteria2 and TUIC, ask for 8 MiB UDP receive and send buffers. Without `CAP_NET_ADMIN` the kernel caps them at these limits, about 208 KiB by default, which holds back QUIC on fast or distant links. |
+| `net.core.default_qdisc`, `net.ipv4.tcp_congestion_control` | `fq`, `bbr` | BBR congestion control for TCP inbounds, such as AnyTLS, and for the node's TCP connections to destinations. QUIC protocols run their own congestion control. |
+| `net.ipv4.tcp_fastopen` | `3` | Needed only when an inbound sets `tcp_fast_open`. The default, `1`, enables Fast Open for outgoing connections only. |
+| `net.ipv4.tcp_mtu_probing` | `1` | Probes a smaller packet size when a path blocks the ICMP messages that report oversized packets, instead of stalling connections. |
+
+Save them in a file of their own, apply them, and restart the node so its core
+opens new sockets with the larger buffers. The restart briefly interrupts the
+proxy.
+
+```sh
+sudo tee /etc/sysctl.d/90-sing-box-node.conf >/dev/null <<'EOF'
+net.core.rmem_max = 8388608
+net.core.wmem_max = 8388608
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.ipv4.tcp_fastopen = 3
+net.ipv4.tcp_mtu_probing = 1
+EOF
+sudo sysctl --system
+sudo sing-box-node systemd restart
+```
+
+`fq` becomes the queueing discipline of interfaces set up after the change;
+reboot to use it on existing interfaces. Check the result with the commands
+below, using a QUIC inbound's port. `tcp_congestion_control` reads `bbr` only
+when the kernel provides it. `ss` shows the socket's buffers as `rb` and `tb`
+in its `skmem` field; the kernel reports twice the size it grants, so
+`16777216` means sing-box received the full 8 MiB.
+
+```sh
+sysctl net.ipv4.tcp_congestion_control net.core.rmem_max net.ipv4.tcp_fastopen
+ss -uamn 'sport = :443'
+```
+
+The file-descriptor limit needs no change, because Go raises its soft limit to
+the hard limit systemd sets. `net.ipv4.ip_forward` matters only for TUN and
+transparent proxying. Raise the connection-tracking table only when a host
+firewall tracks connections and the kernel log reports
+`nf_conntrack: table full`.
+
 ## Updates
 
 A system service runs as its dedicated account under `ProtectSystem=strict`, so

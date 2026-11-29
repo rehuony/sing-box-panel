@@ -11,15 +11,16 @@ import type { CanonicalDraft } from './use-canonical-configuration';
 import type { ConfigurationSchemaResolution } from './use-configuration-schema';
 import type { SchemaDialogGroup } from './rjsf-shadcn-theme/schema-dialog-groups';
 
+import { schemaProblems } from './configuration-problems';
 import { encodeCanonicalValue } from './use-canonical-configuration';
 import { documentWithoutValue, documentWithValue, valueAtPointer } from './canonical-document';
 import { panelRJSFFields, panelRJSFTemplates, panelRJSFWidgets, SchemaDialogLayout } from './rjsf-shadcn-theme';
+import { changedPointers, formReviewFrom, topKey, useConfigurationReview, useLocalReview } from './configuration-review';
 import {
   isByteArraySchema,
   mergeSchemaKnownData,
   projectSchemaKnownData,
   resolvedSchema,
-  schemaDataIdentity,
   selfContainedSchema,
   uiSchemaFromPanel,
 } from './schema-ui';
@@ -30,12 +31,14 @@ interface SchemaSectionFormProps {
   schema: RJSFSchema;
   basePointer: string;
   uiSchema?: UiSchema;
+  /** In a dialog, a count of refused applies; each new one opens the first problem. */
+  revealNonce?: number;
   dialogLayout?: boolean;
+  /** In a dialog, whether every problem shows, as after a refused apply. */
+  showProblems?: boolean;
   protectedPaths?: string[];
   dialogJsonPreview?: ReactNode;
   onTouched?: (paths: string[]) => void;
-  arrayLayout?: 'default' | 'standalone';
-  arrayActionContainer?: HTMLElement | null;
   resolution: ConfigurationSchemaResolution;
   dialogSectionContent?: Partial<Record<SchemaDialogGroup, ReactNode>>;
   onChange: (change: (draft: CanonicalDraft) => CanonicalDraft) => void;
@@ -43,56 +46,6 @@ interface SchemaSectionFormProps {
 
 function displayCopy(value: unknown): unknown {
   return value === undefined ? {} : JSON.parse(encodeCanonicalValue(value));
-}
-
-function escapePointerToken(token: string): string {
-  return token.replaceAll('~', '~0').replaceAll('/', '~1');
-}
-
-function sameJSON(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function arrayMembersChanged(before: unknown[], after: unknown[]): boolean {
-  const beforeIdentities = before.map(schemaDataIdentity);
-  const afterIdentities = after.map(schemaDataIdentity);
-  if (
-    beforeIdentities.some((identity) => identity !== undefined)
-    || afterIdentities.some((identity) => identity !== undefined)
-  ) {
-    return beforeIdentities.some((identity, index) => identity !== afterIdentities[index]);
-  }
-
-  const used = new Set<number>();
-  for (const [index, value] of after.entries()) {
-    const originalIndex = before.findIndex((candidate, candidateIndex) =>
-      !used.has(candidateIndex) && sameJSON(candidate, value));
-    if (originalIndex < 0) return false;
-    used.add(originalIndex);
-    if (originalIndex !== index) return true;
-  }
-  return false;
-}
-
-function changedPointers(before: unknown, after: unknown, pointer = ''): string[] {
-  if (sameJSON(before, after)) return [];
-  if (Array.isArray(before) && Array.isArray(after)) {
-    if (before.length !== after.length || arrayMembersChanged(before, after)) return [pointer];
-    return before.flatMap((value, index) => changedPointers(value, after[index], `${pointer}/${index}`));
-  }
-  if (
-    before !== null && after !== null
-    && typeof before === 'object' && typeof after === 'object'
-    && !Array.isArray(before) && !Array.isArray(after)
-  ) {
-    const left = before as Record<string, unknown>;
-    const right = after as Record<string, unknown>;
-    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-    return [...keys].flatMap((key) => changedPointers(
-      left[key], right[key], `${pointer}/${escapePointerToken(key)}`,
-    ));
-  }
-  return [pointer];
 }
 
 function joinPointer(base: string, relative: string): string {
@@ -161,8 +114,6 @@ const structuralValidator: ValidatorType<unknown> = {
 };
 
 export function SchemaSectionForm({
-  arrayActionContainer,
-  arrayLayout = 'default',
   basePointer,
   data,
   disabled = false,
@@ -174,9 +125,20 @@ export function SchemaSectionForm({
   protectedPaths = [],
   resolution,
   schema,
+  showProblems = false,
+  revealNonce = 0,
   uiSchema,
 }: SchemaSectionFormProps) {
   const formId = useId();
+  // The editor's own sections share the page's review; a dialog reviews the value it edits.
+  const page = useConfigurationReview();
+  const pageReview = page !== null && !dialogLayout;
+  const localProblems = useMemo(
+    () => pageReview ? [] : schemaProblems(schema, resolution.schema, data, basePointer),
+    [basePointer, data, pageReview, resolution.schema, schema],
+  );
+  const localReview = useLocalReview(localProblems, showProblems, basePointer);
+  const review = pageReview ? formReviewFrom(page, basePointer) : localReview;
   const formSchema = useMemo(
     () => selfContainedSchema(schema, resolution.schema, data, basePointer.split('/').filter(Boolean)),
     [basePointer, data, resolution.schema, schema],
@@ -231,8 +193,8 @@ export function SchemaSectionForm({
       disabled={disabled}
       experimental_defaultFormStateBehavior={{ emptyObjectFields: 'populateRequiredDefaults' }}
       fields={panelRJSFFields}
+      formContext={{ review }}
       formData={external}
-      formContext={{ arrayActionContainer, arrayLayout }}
       idPrefix={`schema-${formId}`}
       noHtml5Validate
       onChange={handleChange}
@@ -248,9 +210,15 @@ export function SchemaSectionForm({
       widgets={panelRJSFWidgets}
     />
   );
+  const first = review.shown[0];
+  const reveal = revealNonce > 0 && first
+    ? { key: topKey(first.pointer, basePointer), pointer: first.pointer, nonce: revealNonce }
+    : undefined;
   return dialogLayout
     ? (
         <SchemaDialogLayout schema={schema} root={resolution.schema} data={external}
+          problemKeys={review.shown.map((problem) => topKey(problem.pointer, basePointer))}
+          reveal={reveal}
           sectionContent={dialogSectionContent} jsonPreview={dialogJsonPreview}>
           {form}
         </SchemaDialogLayout>
