@@ -337,8 +337,8 @@ within the space above
 the status line, keeping their actions reachable.
 
 Ctrl or Cmd+K, `:` outside fields and dialogs, or the status line's prompt
-action opens the command line as a box floating near the window's top
-(`components/status-line`), leaving the status line as it is. It parses commands
+action opens the command line as a box floating near the window's top, on a
+phone a fifth of the way down (`components/status-line`), leaving the status line as it is. It parses commands
 in `utils/panel-commands.ts` (`help`, `clear`, `exit`, window numbers,
 `open`, `goto`, `filter`, `start`, `stop`, `restart` and `update` on a name,
 a glob, `tag:<tag>` or `all`, and `reboot`), completes the word under the caret

@@ -20,7 +20,7 @@ Properties that make the product recognisable:
 - The neutral scale is the terminal's greys and the saved accent touches only actions, selection and focus, so every palette keeps the same calm surfaces and accessible text; status colours never take the accent, so a state reads the same under every palette and in both themes.
 - A field of protocol glyphs sits behind every view, interactive at sign-in and calm once signed in, where it mixes in the product's own values; both services read as one product.
 - One radius parameter derives three corner steps, so a single setting reshapes every element in proportion.
-- Every view declares its scope: one status line below the workspace lists the scope's numbered windows, leads back to the fleet, in a node's windows also to the neighbouring nodes, and opens a command box floating near the window's top, and a node window's title strip carries the node's identity and state. The shell works like a terminal multiplexer: the panel's command line and the node console share one prompt, buffer and completion grammar, and nodes appear as terminal panes whose labelled readings follow the console's status output.
+- Every view declares its scope: one status line below the workspace lists the scope's numbered windows, leads back to the fleet, in a node's windows also to the neighbouring nodes, and opens a command box floating near the window's top, on a phone in its upper middle, and a node window's title strip carries the node's identity and state. The shell works like a terminal multiplexer: the panel's command line and the node console share one prompt, buffer and completion grammar, and nodes appear as terminal panes whose labelled readings follow the console's status output.
 
 ## 2. Colour
 
