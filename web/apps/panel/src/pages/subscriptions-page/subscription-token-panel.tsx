@@ -23,13 +23,12 @@ import { DateTimeField } from '@/components/date-time-field';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import { SortContext, SortOverlay } from '@/components/sortable';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
+import { SortableTableHead, SortableTableRow, SortContext, SortOverlay } from '@/components/sortable';
 
 import type { useSubscriptionTokens } from './use-subscription-tokens';
 
 import { SubscriptionContentState } from './subscription-content-state';
-import { SortableTableHead, SortableTableRow } from './sortable-table-row';
 
 type KeyAction = 'rotate' | 'delete';
 /** What a key action failed to do. */

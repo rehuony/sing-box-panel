@@ -91,6 +91,32 @@ describe('configurationPage', () => {
     expect(JSON.parse(client.saveConfigurationFile.mock.calls[0][0].content)).toEqual({ log: { level: 'debug' } });
   });
 
+  it('keeps a visual draft that breaks a schema limit unsaved and opens the problem', async () => {
+    const user = userEvent.setup();
+    const client = await createStructuredClient({
+      getConfigurationFile: vi.fn().mockResolvedValue({
+        ...savedFile,
+        content: '{"log":{"level":"info"},"inbounds":[{"type":"mixed","tag":"local","listen_port":70000}]}',
+      }),
+    });
+    await renderReadyPage(client);
+    await user.click(screen.getByRole('combobox', { name: 'Log level' }));
+    await user.click(await screen.findByRole('option', { name: 'debug' }));
+    expect(screen.getByText('1 unsaved change')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Save and validate' }));
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+    expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Configuration was not saved', description: 'Listen port must be between 0 and 65535', type: 'error',
+    }));
+    // The refusal opens the inbound that holds the problem, which the status keeps in reach.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^local/ })).toHaveFocus());
+    expect(screen.getByRole('button', { name: 'Listen port must be between 0 and 65535' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(screen.queryByText('1 unsaved change')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revert' })).not.toBeInTheDocument();
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+  });
+
   it('says no core is installed without blocking Advanced JSON', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({

@@ -232,7 +232,7 @@ describe('schemaSectionForm', () => {
   it('keeps nested unknown fields attached when same-length array members are reordered', async () => {
     render(<Harness />);
 
-    await keyboardReorder(screen.getByRole('button', { name: 'Reorder A' }), { position: 2, row: '.schema-form__list-row', steps: 1 });
+    await keyboardReorder(screen.getByRole('button', { name: 'Reorder A' }), { position: 2, row: 'tr', steps: 1 });
 
     const encoded = screen.getByLabelText('Canonical draft').textContent ?? '';
     const draft = JSON.parse(encoded) as CanonicalDraft;
@@ -283,11 +283,9 @@ it('only edits through the dialog and retains unknown fields across confirmed ty
   const user = userEvent.setup();
   render(<ServerHarness />);
   expect(screen.queryByRole('textbox', { name: 'Server' })).not.toBeInTheDocument();
-  await user.click(screen.getByText('dns-remote'));
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'dns-remote' })).not.toBeInTheDocument();
   const original = screen.getByLabelText('Server draft').textContent;
-  const edit = screen.getByRole('button', { name: 'Edit' });
+  // The entry's name opens it, as the whole row does.
+  const edit = screen.getByRole('button', { name: 'dns-remote' });
   await user.click(edit);
   expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent('https');
   expect(screen.queryByText(/Option \d/)).not.toBeInTheDocument();
@@ -316,7 +314,7 @@ it('stages new collection entries in a dialog and leaves the list unchanged on c
   const user = userEvent.setup();
   render(<ServerHarness />);
   const original = screen.getByLabelText('Server draft').textContent;
-  const add = screen.getByRole('button', { name: 'Add' });
+  const add = screen.getByRole('button', { name: 'Add entry' });
   await user.click(add);
   let dialog = screen.getByRole('dialog', { name: 'Add entry' });
   fireEvent.change(within(dialog).getByRole('textbox', { name: 'Tag' }), { target: { value: 'cancelled' } });
@@ -368,11 +366,11 @@ it('keeps nested additions inside the parent dialog until the parent is confirme
     );
   }
   render(<NestedHarness />);
-  await user.click(screen.getByRole('button', { name: 'Add' }));
+  await user.click(screen.getByRole('button', { name: 'Add entry' }));
   let parent = screen.getByRole('dialog');
   fireEvent.change(within(parent).getByRole('textbox', { name: 'Name' }), { target: { value: 'parent' } });
   await user.click(within(parent).getByRole('tab', { name: 'Authentication' }));
-  await user.click(within(parent).getAllByRole('button', { name: 'Add' })[0]);
+  await user.click(within(parent).getByRole('button', { name: 'Add entry' }));
   const child = screen.getByRole('dialog');
   fireEvent.change(within(child).getByRole('textbox', { name: 'Name' }), { target: { value: 'child' } });
   const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);

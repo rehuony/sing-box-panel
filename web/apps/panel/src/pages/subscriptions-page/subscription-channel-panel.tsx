@@ -36,10 +36,10 @@ import { usePageVisible } from '@/hooks/use-page-visible';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import { SortContext, SortOverlay } from '@/components/sortable';
 import { useUnsavedChangesContext } from '@/stores/unsaved-changes.store';
 import { StripAction, StripDivider, StripSearch } from '@/components/title-strip';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
+import { SortableTableHead, SortableTableRow, SortContext, SortOverlay } from '@/components/sortable';
 
 import { useSavedOrder } from './use-saved-order';
 import { BUILTIN_EXIT_NAMES } from './channel-exits';
@@ -48,7 +48,6 @@ import { ChannelWorkspace } from './channel-workspace';
 import { ChannelClientTag } from './channel-client-tag';
 import { ChannelLinkPopover } from './channel-link-popover';
 import { SubscriptionContentState } from './subscription-content-state';
-import { SortableTableHead, SortableTableRow } from './sortable-table-row';
 
 /** Where a channel sends what no exit rule matches: DIRECT or REJECT as clients write them, else a group or node. */
 function FinalExit({ exit }: { exit: SubscriptionChannelSummary['final_exit'] }) {

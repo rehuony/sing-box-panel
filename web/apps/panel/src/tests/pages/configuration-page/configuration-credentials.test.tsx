@@ -131,14 +131,14 @@ describe('credential inputs', () => {
     const user = userEvent.setup();
     render(<Harness initial={{ type: 'shadowsocks', method: '2022-blake3-aes-128-gcm', password: 'server-key', [collection]: [{ name: 'alice', password: 'original' }] }} />);
     const original = screen.getByLabelText('Credential draft').textContent;
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'alice' }));
     let dialog = within(screen.getByRole('dialog'));
     await user.click(dialog.getByRole('button', { name: 'Generate random Password' }));
     expect(atob((dialog.getByRole('textbox', { name: 'Password' }) as HTMLInputElement).value)).toHaveLength(16);
     expect(screen.getByLabelText('Credential draft').textContent).toBe(original);
     await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByLabelText('Credential draft').textContent).toBe(original);
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'alice' }));
     dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByRole('textbox', { name: 'Password' })).toHaveValue('original');
     await user.click(dialog.getByRole('button', { name: 'Generate random Password' }));
@@ -167,9 +167,16 @@ describe('credential inputs', () => {
     expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(255);
   });
 
-  it.each([{ disabled: true }, { readonly: true }])('respects non-editable state %j', state => {
-    render(<Harness collection='outbounds' initial={{ type: 'trojan', password: 'keep' }} {...state} />);
+  it('respects the disabled state', () => {
+    render(<Harness collection='outbounds' initial={{ type: 'trojan', password: 'keep' }} disabled />);
     expect(screen.getByRole('button', { name: 'Generate random Password' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Password' })).toHaveValue('keep');
+  });
+
+  it('offers no generator for a read-only credential', () => {
+    render(<Harness collection='outbounds' initial={{ type: 'trojan', password: 'keep' }} readonly />);
+    expect(screen.queryByRole('button', { name: 'Generate random Password' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Password' })).toHaveAttribute('readonly');
     expect(screen.getByRole('textbox', { name: 'Password' })).toHaveValue('keep');
   });
 

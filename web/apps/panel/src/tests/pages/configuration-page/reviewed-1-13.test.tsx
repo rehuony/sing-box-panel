@@ -91,11 +91,11 @@ describe('reviewed 1.13 editor', () => {
     const expected = JSON.parse(fixture.text);
     render(<CollectionHarness resolution={resolution} text={fixture.text} />);
     expect(JSON.parse(screen.getByLabelText('Reviewed draft').textContent ?? '{}')).toEqual(expected);
-    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await user.click(screen.getByRole('button', { name: 'Add entry' }));
     let dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(JSON.parse(screen.getByLabelText('Reviewed draft').textContent ?? '{}')).toEqual(expected);
-    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await user.click(screen.getByRole('button', { name: 'Add entry' }));
     dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('combobox', { name: 'Type' }));
     await user.click(await screen.findByRole('option', { name: /^direct$/i }));

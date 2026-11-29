@@ -8,8 +8,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/
 import type { CanonicalDraft } from './use-canonical-configuration';
 import type { ConfigurationSchemaResolution } from './use-configuration-schema';
 
+import { ConfigurationMark } from './configuration-list';
 import { SchemaSectionForm } from './schema-section-form';
 import { resolvedSchema, schemaProperties, uiSchemaFromPanel } from './schema-ui';
+import { formReviewFrom, useConfigurationReview, useScopeReveal, within } from './configuration-review';
+import { ConfigurationSectionBar, ConfigurationSectionFields, ConfigurationSectionLayout } from './configuration-section-layout';
 
 interface ConfigurationSectionEditorProps {
   name: string;
@@ -27,7 +30,6 @@ export function ConfigurationSectionEditor({
   name, schema, draft, disabled, resolution, onChange,
 }: ConfigurationSectionEditorProps) {
   const { t } = useTranslation();
-  const [actionContainer, setActionContainer] = useState<HTMLDivElement | null>(null);
   const properties = schemaProperties(schema, resolution.schema);
   const grouped = name === 'dns'
     ? ['servers', 'rules']
@@ -39,13 +41,29 @@ export function ConfigurationSectionEditor({
   const groups = grouped.filter((key) => properties[key] !== undefined);
   const remaining = Object.fromEntries(Object.entries(properties).filter(([key]) => !groups.includes(key)));
   const record = draft[name] !== null && typeof draft[name] === 'object' && !Array.isArray(draft[name]) ? draft[name] as Record<string, unknown> : {};
+  const list = (value: RJSFSchema) => getSchemaType(resolvedSchema(value, resolution.schema)) === 'array';
+  const tabs = Object.keys(remaining).length > 0 ? [...groups, 'settings'] : groups;
+  const [chosenTab, setChosenTab] = useState(tabs[0]);
+  const tab = tabs.includes(chosenTab) ? chosenTab : tabs[0];
+  const tabOf = (pointer: string) => groups.find((key) => within(pointer, `/${name}/${key}`)) ?? 'settings';
+  // A problem the editor shows opens the tab that holds it.
+  useScopeReveal(`/${name}`, (pointer) => setChosenTab(tabOf(pointer)));
+  const page = useConfigurationReview();
+  const review = page === null ? null : formReviewFrom(page, '');
+  function mark(key: string) {
+    if (review === null) return null;
+    const pointers = key === 'settings' ? Object.keys(remaining).map((field) => `/${name}/${field}`) : [`/${name}/${key}`];
+    if (pointers.some(review.problemWithin)) return <ConfigurationMark kind='problem' />;
+    return pointers.some(review.changedAt) ? <ConfigurationMark kind='changed' /> : null;
+  }
 
-  function form(value: RJSFSchema, data: unknown, pointer: string, arrayLayout: 'default' | 'standalone' = 'default') {
-    return <SchemaSectionForm arrayActionContainer={actionContainer} arrayLayout={arrayLayout} basePointer={pointer} data={data} disabled={disabled} onChange={onChange} resolution={resolution} schema={value} uiSchema={{ ...uiSchemaFromPanel(value, [], resolution.schema, data), 'ui:title': '', 'ui:description': '' }} />;
+  function form(value: RJSFSchema, data: unknown, pointer: string) {
+    const content = <SchemaSectionForm basePointer={pointer} data={data} disabled={disabled} onChange={onChange} resolution={resolution} schema={value} uiSchema={{ ...uiSchemaFromPanel(value, [], resolution.schema, data), 'ui:title': '', 'ui:description': '' }} />;
+    return list(value) ? content : <ConfigurationSectionFields>{content}</ConfigurationSectionFields>;
   }
   if (groups.length === 0) {
-    const arrayLayout = getSchemaType(resolvedSchema(schema, resolution.schema)) === 'array' ? 'standalone' : 'default';
-    return form(schema, draft[name], `/${name}`, arrayLayout);
+    // A list adds from its header, so a section without groups needs no bar.
+    return <ConfigurationSectionLayout>{form(schema, draft[name], `/${name}`)}</ConfigurationSectionLayout>;
   }
   const settingsSchema = {
     ...resolvedSchema(schema, resolution.schema),
@@ -53,16 +71,35 @@ export function ConfigurationSectionEditor({
     required: schema.required?.filter((key) => Object.hasOwn(remaining, key)),
   };
   return (
-    <Tabs className='flex min-w-0 flex-col gap-2' defaultValue={groups[0]}>
-      <div className='flex h-[65px] min-w-0 shrink-0 items-center justify-end gap-3 border-b'>
-        <TabsList aria-label={t(`configuration.general.labels.${name}`, { defaultValue: name })} className='min-w-0 flex-1 justify-start *:data-[slot=tabs-trigger]:flex-none @max-[40rem]:overflow-x-auto @max-[40rem]:[scrollbar-width:none]' variant='line'>
-          {groups.map((key) => <TabsTrigger key={key} value={key}>{t(name === 'dns' && key === 'rules' ? 'configuration.general.dnsRules' : `configuration.fields.${key}`, { defaultValue: key })}</TabsTrigger>)}
-          {Object.keys(remaining).length > 0 ? <TabsTrigger value='settings'>{t(`configuration.general.${name === 'dns' ? 'dnsSettings' : 'routeSettings'}`)}</TabsTrigger> : null}
-        </TabsList>
-        <div className='ml-auto flex shrink-0 items-center' ref={setActionContainer} />
-      </div>
-      {groups.map((key) => <TabsContent key={key} value={key}>{form(properties[key], record[key], `/${name}/${key}`)}</TabsContent>)}
-      {Object.keys(remaining).length > 0 ? <TabsContent value='settings'>{form(settingsSchema, record, `/${name}`)}</TabsContent> : null}
+    <Tabs className='h-full min-h-0 gap-0' onValueChange={(value) => setChosenTab(String(value))} value={tab}>
+      <ConfigurationSectionLayout
+        bar={(
+          <ConfigurationSectionBar>
+            {/* Narrow, the tabs scroll sideways in their own strip. */}
+            <div className='min-w-0 overflow-x-auto [scrollbar-width:none]'>
+              <TabsList aria-label={t(`configuration.general.labels.${name}`, { defaultValue: name })} className='flex-none' variant='pill'>
+                {groups.map((key) => (
+                  <TabsTrigger key={key} value={key}>
+                    {t(name === 'dns' && key === 'rules' ? 'configuration.general.dnsRules' : `configuration.fields.${key}`, { defaultValue: key })}
+                    {mark(key)}
+                  </TabsTrigger>
+                ))}
+                {Object.keys(remaining).length > 0
+                  ? (
+                      <TabsTrigger value='settings'>
+                        {t(`configuration.general.${name === 'dns' ? 'dnsSettings' : 'routeSettings'}`)}
+                        {mark('settings')}
+                      </TabsTrigger>
+                    )
+                  : null}
+              </TabsList>
+            </div>
+          </ConfigurationSectionBar>
+        )}
+      >
+        {groups.map((key) => <TabsContent className='flex flex-col' key={key} value={key}>{form(properties[key], record[key], `/${name}/${key}`)}</TabsContent>)}
+        {Object.keys(remaining).length > 0 ? <TabsContent value='settings'>{form(settingsSchema, record, `/${name}`)}</TabsContent> : null}
+      </ConfigurationSectionLayout>
     </Tabs>
   );
 }

@@ -4,13 +4,13 @@ import type { ArrayFieldItemButtonsTemplateProps, ArrayFieldItemTemplateProps, A
 
 import { cn } from '@shared/lib/utils';
 import { CSS } from '@dnd-kit/utilities';
-import { createPortal } from 'react-dom';
 import { getUiOptions } from '@rjsf/utils';
 import { useTranslation } from 'react-i18next';
 // @rjsf/core's entry also loads its test registry, which imports the Ajv validator.
 import Form from '@rjsf/core/lib/components/Form.js';
-import { createContext, use, useState } from 'react';
 import { Button } from '@shared/components/ui/button';
+import { toast } from '@shared/components/ui/toast-manager';
+import { createContext, use, useMemo, useState } from 'react';
 import { Copy, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
 import getDefaultRegistry from '@rjsf/core/lib/getDefaultRegistry.js';
 import { arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -20,9 +20,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
 import { dropSlot, SortContext, SortGrip, SortOverlay } from '@/components/sortable';
 
+import type { FormReview } from '../configuration-review';
+import type { ConfigurationListColumn } from '../configuration-list';
+
 import { SchemaDialogLayout } from './schema-dialog-layout';
+import { pointerOf, topKey, useLocalReview } from '../configuration-review';
+import { schemaProblems, summarizeProblems } from '../configuration-problems';
 import { resolvedSchema, schemaDiscriminatorValues, selfContainedSchema, uiSchemaFromPanel } from '../schema-ui';
-import { ConfigurationList, ConfigurationListActions, ConfigurationListAddButton, ConfigurationListAddRow, ConfigurationListCell, ConfigurationListRow, ConfigurationListText, SortableConfigurationListRow } from '../configuration-list';
+import { ConfigurationAddAction, ConfigurationList, ConfigurationListActions, ConfigurationListCell, ConfigurationListEmpty, ConfigurationListLines, ConfigurationListRow, ConfigurationListTitle } from '../configuration-list';
 
 const DefaultArrayField = getDefaultRegistry().fields.ArrayField;
 const ArrayFieldActionsContext = createContext<{
@@ -34,11 +39,19 @@ const ArrayFieldActionsContext = createContext<{
 
 /** Stage additions and edits locally, including entries in nested collections. */
 export function PanelArrayField(props: FieldProps) {
-  const { t } = useTranslation();
+  const { i18n, t } = useTranslation();
   const { disabled, readonly, schema, registry, formData, fieldPathId, onChange } = props;
   const [pending, setPending] = useState<{ value: unknown; index: number | null } | null>(null);
   const [open, setOpen] = useState(false);
+  // Each opening starts afresh: no field left, no refused apply.
+  const [opening, setOpening] = useState({ count: 0, refusals: 0 });
   const itemSchema = schema.items as RJSFSchema;
+  const problems = useMemo(
+    () => pending === null ? [] : schemaProblems(itemSchema, registry.rootSchema, pending.value, ''),
+    [itemSchema, pending, registry.rootSchema],
+  );
+  const review = useLocalReview(problems, opening.refusals > 0, '', opening.count);
+  const first = review.shown[0];
   function openCreate() {
     const value = registry.schemaUtils.getDefaultFormState(itemSchema) ?? {};
     const discriminator = resolvedSchema(itemSchema, registry.rootSchema).discriminator?.propertyName;
@@ -48,6 +61,7 @@ export function PanelArrayField(props: FieldProps) {
       if (first !== undefined) value[discriminator] = first;
     }
     setPending({ value, index: null });
+    setOpening((current) => ({ count: current.count + 1, refusals: 0 }));
     setOpen(true);
   }
   return (
@@ -55,6 +69,7 @@ export function PanelArrayField(props: FieldProps) {
       create: openCreate,
       edit: (index) => {
         setPending({ value: formData[index], index });
+        setOpening((current) => ({ count: current.count + 1, refusals: 0 }));
         setOpen(true);
       },
       reorder: (from, to) => {
@@ -76,9 +91,14 @@ export function PanelArrayField(props: FieldProps) {
           </DialogHeader>
           {pending !== null && (
             <div className='schema-form configuration-entry-dialog__body'>
-              <SchemaDialogLayout schema={itemSchema} root={registry.rootSchema} data={pending.value}>
+              <SchemaDialogLayout
+                schema={itemSchema} root={registry.rootSchema} data={pending.value}
+                problemKeys={review.shown.map((problem) => topKey(problem.pointer, ''))}
+                reveal={opening.refusals > 0 && first ? { key: topKey(first.pointer, ''), pointer: first.pointer, nonce: opening.refusals } : undefined}
+              >
                 <Form
                   tagName='div'
+                  formContext={{ review }}
                   disabled={disabled || readonly}
                   schema={selfContainedSchema(itemSchema, registry.rootSchema)}
                   formData={pending.value}
@@ -104,6 +124,12 @@ export function PanelArrayField(props: FieldProps) {
             <DialogClose render={<Button type='button' variant='outline' />}>{t('common.cancel')}</DialogClose>
             <Button disabled={disabled || readonly} type='button' onClick={() => {
               if (pending === null || disabled || readonly) return;
+              // An entry that breaks a limit of its schema stays open on its first problem.
+              if (problems.length > 0) {
+                setOpening((current) => ({ ...current, refusals: current.refusals + 1 }));
+                toast.add({ title: t('configuration.problem.notApplied'), description: summarizeProblems(problems, t, i18n.language), type: 'error' });
+                return;
+              }
               const next = [...(Array.isArray(formData) ? formData : [])];
               if (pending.index === null) next.push(pending.value);
               else next[pending.index] = pending.value;
@@ -121,9 +147,11 @@ export function PanelArrayField(props: FieldProps) {
 
 interface ArrayEditorState {
   locked: boolean;
+  /** Where the array is in the document, and what the form knows of its edits and problems. */
+  pointer?: string;
   /** Whether entries drag into their order by a grip, and whether that grip is off. */
   sortable: boolean;
-  standalone?: boolean;
+  review?: FormReview;
   edit: (index: number) => void;
   userCredentials?: typeof userCredentials;
   records: Record<string, unknown>[] | null;
@@ -172,10 +200,10 @@ export function PanelArrayFieldTemplate(props: ArrayFieldTemplateProps) {
     ? data as Record<string, unknown>[]
     : null;
   const { ArrayFieldTitleTemplate } = registry.templates;
-  const actionContainer = fieldPathId.path.length === 0
-    ? registry.formContext?.arrayActionContainer as HTMLElement | null | undefined
-    : null;
-  const standalone = records !== null && fieldPathId.path.length === 0 && registry.formContext?.arrayLayout === 'standalone';
+  // A section's own list, as opposed to one nested in an entry.
+  const top = fieldPathId.path.length === 0;
+  const review = (registry.formContext as { review?: FormReview } | undefined)?.review;
+  const arrayPointer = review === undefined ? undefined : pointerOf(review.basePointer, fieldPathId.path);
   const userList = records !== null && fieldPathId.path.at(-1) === 'users';
   const userFields = userList ? resolvedSchema(schema.items as RJSFSchema, registry.rootSchema).properties : undefined;
   const credentials = userList
@@ -208,72 +236,65 @@ export function PanelArrayFieldTemplate(props: ArrayFieldTemplateProps) {
         </SortContext>
       )
     : content;
-  const addButton = canAdd
-    ? (
-        standalone
-          ? (
-              <ConfigurationListAddButton
-                disabled={disabled || readonly}
-                onClick={actions !== null ? actions.create : onAddClick}
-              >
-                <Plus aria-hidden data-icon='inline-start' />
-                {t('common.add')}
-              </ConfigurationListAddButton>
-            )
-          : (
-              <Button disabled={disabled || readonly} onClick={records !== null && actions !== null ? actions.create : onAddClick} size='sm' type='button' variant={records === null ? 'ghost' : 'outline'}>
-                <Plus aria-hidden data-icon='inline-start' />
-                {t('common.add')}
-              </Button>
-            )
-      )
-    : null;
-  if (standalone) {
+  const create = records !== null && actions !== null ? actions.create : onAddClick;
+  const heading = (
+    <div className='schema-form__array-heading'>
+      <ArrayFieldTitleTemplate {...props} title={uiSchema?.['ui:title'] === '' ? '' : title} />
+    </div>
+  );
+  if (records === null) {
+    // A list of plain values adds below its lines.
     return (
-      <fieldset className='min-w-0 p-0' id={`${fieldPathId.$id}-group`}>
-        <ArrayEditorContext value={{ records, standalone, sortable, locked, edit: (index) => actions?.edit(index) }}>
-          <ConfigurationList labels={[t('configuration.fields.tag'), t('configuration.fields.type'), t('configuration.general.summary'), t('common.actions')]} sortable={sortable}>
-            {sortableItems(items)}
-            {addButton && <ConfigurationListAddRow>{addButton}</ConfigurationListAddRow>}
-          </ConfigurationList>
+      <fieldset className='schema-form__array schema-form__array--values' id={`${fieldPathId.$id}-group`}>
+        <div className='schema-form__array-toolbar'>
+          {heading}
+          {canAdd
+            ? (
+                <Button disabled={locked} onClick={create} size='sm' type='button' variant='ghost'>
+                  <Plus aria-hidden data-icon='inline-start' />
+                  {t('common.add')}
+                </Button>
+              )
+            : null}
+        </div>
+        <ArrayEditorContext value={{ records, sortable, locked, edit: (index) => actions?.edit(index) }}>
+          <div className='schema-form__array-items'>{sortableItems(items)}</div>
         </ArrayEditorContext>
       </fieldset>
     );
   }
+  const columns: ConfigurationListColumn[] = credentials !== undefined
+    ? [
+        { label: t('configuration.fields.username') },
+        ...(credentials.length > 0 ? [{ label: t(credentials.length === 1 ? credentials[0].label : 'configuration.userList.credentials') }] : []),
+      ]
+    : [
+        { label: t('configuration.fields.tag') },
+        { label: t('configuration.fields.type'), className: 'w-40 max-sm:w-auto' },
+        { label: t('configuration.general.summary'), optional: true },
+      ];
+  // Records add from their table's header; a section's own list fills the
+  // section, so its empty state centres below the header, and a nested one
+  // keeps its heading above the table.
   return (
-    <fieldset className={`schema-form__array${records === null ? ' schema-form__array--values' : ''}${userList ? ' schema-form__array--users' : ''}${sortable ? ' schema-form__array--sortable' : ''}`} data-credentials={credentials !== undefined && credentials.length > 0} id={`${fieldPathId.$id}-group`}>
-      <div className='schema-form__array-toolbar' hidden={!!actionContainer}>
-        <div className='schema-form__array-heading'>
-          <ArrayFieldTitleTemplate {...props} title={uiSchema?.['ui:title'] === '' ? '' : title} />
-        </div>
-        {actionContainer ? createPortal(addButton, actionContainer) : addButton}
-      </div>
+    <fieldset className={cn('schema-form__array', top && 'schema-form__array--top')} id={`${fieldPathId.$id}-group`}>
+      {top ? null : <div className='schema-form__array-toolbar'>{heading}</div>}
       <ArrayEditorContext
-        value={{ records, sortable, locked, userCredentials: credentials, edit: (index) => actions?.edit(index) }}
+        value={{
+          records, sortable, locked, pointer: arrayPointer, review,
+          userCredentials: credentials, edit: (index) => actions?.edit(index),
+        }}
       >
-        {records !== null && items.length > 0
-          ? (
-              <div aria-hidden className='schema-form__list-header'>
-                {credentials !== undefined
-                  ? (
-                      <>
-                        <span>{t('configuration.fields.username')}</span>
-                        {credentials.length > 0 && <span>{t(credentials.length === 1 ? credentials[0].label : 'configuration.userList.credentials')}</span>}
-                      </>
-                    )
-                  : (
-                      <>
-                        <span>{t('configuration.fields.tag')}</span>
-                        <span>{t('configuration.fields.type')}</span>
-                        <span>{t('configuration.general.summary')}</span>
-                      </>
-                    )}
-                <span>{t('common.actions')}</span>
-              </div>
-            )
+        <ConfigurationList
+          add={canAdd ? <ConfigurationAddAction disabled={locked} label={t('configuration.general.addEntry')} onClick={create} /> : undefined}
+          columns={columns}
+          sortable={sortable}
+        >
+          {sortableItems(items)}
+        </ConfigurationList>
+        {items.length === 0
+          ? (top ? <ConfigurationListEmpty className='flex-1' /> : <p className='schema-form__empty'>{t('configuration.general.empty')}</p>)
           : null}
-        <div className='schema-form__array-items'>{sortableItems(items)}</div>
-        {items.length === 0 && records !== null ? <p className='schema-form__empty'>{t('configuration.general.empty')}</p> : null}
       </ArrayEditorContext>
     </fieldset>
   );
@@ -304,7 +325,10 @@ function useSortableEntry(index: number, name: string, state: ArrayEditorState |
   };
 }
 
-/** An object entry's line: its name, its type and summary or its credentials, then edit and its buttons. */
+/**
+ * An object entry's row: its name, which opens it as the whole row does,
+ * its type and summary or its credentials, then its buttons.
+ */
 function RecordRow({ buttons, credentials, index, name, record, state }: {
   index: number;
   name: string;
@@ -313,27 +337,26 @@ function RecordRow({ buttons, credentials, index, name, record, state }: {
   record: Record<string, unknown>;
   state: ArrayEditorState | null;
 }) {
-  const { t } = useTranslation();
-  const entry = useSortableEntry(index, name, state);
+  const open = () => state?.edit(index);
+  const pointer = state?.pointer === undefined ? undefined : `${state.pointer}/${index}`;
+  const changed = state?.review !== undefined && state.pointer !== undefined
+    && state.review.entryChanged(state.pointer, index, record);
+  const invalid = pointer !== undefined && state?.review?.problemWithin(pointer);
   return (
-    <div className={cn('schema-form__list-row', entry.className)} ref={entry.ref} style={entry.style}>
-      {entry.grip('schema-form__item-grip')}
-      <span className='schema-form__item-name' title={name}>{name}</span>
+    <ConfigurationListRow
+      changed={changed} disabled={state?.locked} id={String(index)} name={name} onOpen={open} pointer={pointer}
+    >
+      <ConfigurationListTitle disabled={state?.locked} invalid={invalid} onOpen={open}>{name}</ConfigurationListTitle>
       {credentials !== undefined
-        ? (
-            credentials !== '' && <span className='schema-form__item-summary schema-form__item-credentials'>{credentials}</span>
-          )
+        ? (credentials !== '' && <ConfigurationListLines>{credentials}</ConfigurationListLines>)
         : (
             <>
-              <span className='schema-form__item-type'>{String(record.type ?? record.action ?? '—')}</span>
-              <span className='schema-form__item-summary'>{itemSummary(record) || '—'}</span>
+              <ConfigurationListCell>{String(record.type ?? record.action ?? '—')}</ConfigurationListCell>
+              <ConfigurationListCell optional>{itemSummary(record) || '—'}</ConfigurationListCell>
             </>
           )}
-      <div className='schema-form__item-actions'>
-        <Button disabled={state?.locked} onClick={() => state?.edit(index)} size='sm' type='button' variant='ghost'>{t('common.edit')}</Button>
-        {buttons}
-      </div>
-    </div>
+      <ConfigurationListActions>{buttons}</ConfigurationListActions>
+    </ConfigurationListRow>
   );
 }
 
@@ -388,9 +411,9 @@ function ValueRow({ buttonsProps, children, index, name, state }: {
 }
 
 /**
- * An array entry: a row of a standalone collection, an object's line or a
- * plain value's line. In an orderable array each starts with the grip that
- * drags it into its order, so none carries move up or down.
+ * An array entry: an object's row in its collection's table or a plain
+ * value's line. In an orderable array each starts with the grip that drags it
+ * into its order, so none carries move up or down.
  */
 export function PanelArrayFieldItemTemplate({ buttonsProps, children, index, registry }: ArrayFieldItemTemplateProps) {
   const { t } = useTranslation();
@@ -398,31 +421,6 @@ export function PanelArrayFieldItemTemplate({ buttonsProps, children, index, reg
   const { ArrayFieldItemButtonsTemplate } = registry.templates;
   const buttons = <ArrayFieldItemButtonsTemplate {...buttonsProps} hasMoveDown={false} hasMoveUp={false} />;
   const record = state?.records?.[index];
-  if (record !== undefined && state?.standalone) {
-    const name = itemLabel(record, index);
-    const cells = (
-      <>
-        <ConfigurationListCell>
-          <ConfigurationListText title={name}>{name}</ConfigurationListText>
-        </ConfigurationListCell>
-        <ConfigurationListCell secondary><ConfigurationListText>{String(record.type ?? record.action ?? '—')}</ConfigurationListText></ConfigurationListCell>
-        <ConfigurationListCell secondary><ConfigurationListText title={itemSummary(record)}>{itemSummary(record) || '—'}</ConfigurationListText></ConfigurationListCell>
-        <ConfigurationListCell>
-          <ConfigurationListActions>
-            <Button disabled={buttonsProps.disabled || buttonsProps.readonly} onClick={() => state.edit(index)} size='sm' type='button' variant='ghost'>{t('common.edit')}</Button>
-            {buttons}
-          </ConfigurationListActions>
-        </ConfigurationListCell>
-      </>
-    );
-    return state.sortable
-      ? (
-          <SortableConfigurationListRow disabled={state.locked} id={String(index)} name={name}>
-            {cells}
-          </SortableConfigurationListRow>
-        )
-      : <ConfigurationListRow>{cells}</ConfigurationListRow>;
-  }
   if (record !== undefined) {
     const name = state?.userCredentials !== undefined ? userName(record, index, t) : itemLabel(record, index);
     const credentials = state?.userCredentials?.map(({ keys, label }) => {

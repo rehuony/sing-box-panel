@@ -6,8 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { useSortable } from '@dnd-kit/sortable';
 import { TableCell, TableHead, TableRow } from '@shared/components/ui/table';
 
-import { dropSlotRow, SortGrip } from '@/components/sortable';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
+
+import { SortGrip } from './sort-grip';
+import { dropSlotRow } from './drag-slot';
 
 /** The header cell above the grips of a sortable table's rows. */
 export function SortableTableHead() {

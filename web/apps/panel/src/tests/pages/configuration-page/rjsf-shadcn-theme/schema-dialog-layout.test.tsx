@@ -39,7 +39,7 @@ describe('schema dialog layout', () => {
       );
     }
     render(<Harness />);
-    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await user.click(screen.getByRole('button', { name: 'Add entry' }));
     let dialog = within(screen.getByRole('dialog'));
     const usernameLabel = usernameKey === 'name' ? 'Name' : 'Username';
     fireEvent.change(dialog.getByLabelText(usernameLabel), { target: { value: 'alice' } });
@@ -56,7 +56,7 @@ describe('schema dialog layout', () => {
     expect(list.queryByText('01')).not.toBeInTheDocument();
     expect(list.queryByText('—')).not.toBeInTheDocument();
 
-    await user.click(list.getByRole('button', { name: 'Edit' }));
+    await user.click(list.getByRole('button', { name: 'alice' }));
     dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByLabelText('Password')).toHaveValue('test-secret');
     fireEvent.change(dialog.getByLabelText(usernameLabel), { target: { value: 'renamed-user' } });
@@ -93,7 +93,7 @@ describe('schema dialog layout', () => {
     expect(screen.getByText(name)).toBeVisible();
     expect(screen.getByText(status)).toBeVisible();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name }));
     const dialog = within(screen.getByRole('dialog'));
     for (const value of Object.values(record)) {
       if (typeof value === 'string' && value !== '') {
@@ -146,6 +146,9 @@ describe('schema dialog layout', () => {
     await user.click(screen.getByRole('tab', { name: 'TLS' }));
     expect(screen.getByLabelText('Draft').textContent).toBe(original);
     await user.click(screen.getByRole('button', { name: 'Configure' }));
+    // A new TLS object is off, which folds its settings until it is enabled.
+    expect(screen.queryByRole('textbox', { name: 'Server name' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('switch', { name: 'Enabled' }));
     expect(screen.getByRole('textbox', { name: 'Server name' })).toBeVisible();
     const configured = screen.getByLabelText('Draft').textContent;
     await user.click(screen.getByRole('tab', { name: 'Connection options' }));
@@ -183,7 +186,7 @@ describe('schema dialog layout', () => {
       <SchemaSectionForm schema={array} basePointer='/entries' data={[]} onChange={onChange}
         resolution={{ schema: root }} />,
     );
-    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await user.click(screen.getByRole('button', { name: 'Add entry' }));
     const dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
     fireEvent.change(dialog.getByRole('textbox', { name: 'Server' }), { target: { value: 'pending-host' } });
@@ -211,7 +214,7 @@ describe('schema dialog layout', () => {
     }
     render(<Harness />);
     const original = screen.getByLabelText('Draft').textContent;
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'one' }));
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.change(dialog.getByRole('textbox', { name: 'Server' }), { target: { value: 'new-host' } });
     await user.click(dialog.getByRole('tab', { name: 'Connection options' }));
@@ -236,7 +239,8 @@ describe('schema dialog layout', () => {
           onChange={onChange} resolution={{ schema: root }} />
       </TooltipProvider>,
     );
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    // An entry without a name is listed by its place.
+    await user.click(screen.getByRole('button', { name: '01' }));
     const dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByRole('tab', { name: 'Match conditions' })).toHaveAttribute('aria-selected', 'true');
     expect(dialog.getByDisplayValue('example.com')).toBeVisible();
