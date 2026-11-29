@@ -260,7 +260,9 @@ without changing their ownership or permissions; the panel's units and the
 node's user unit grant no capabilities. The node's user unit does not confine
 the file system: a user-scope node can write wherever its user can. TUN,
 transparent proxying, raw sockets, and privileged ports on a node require a
-reviewed local override. See the authoritative
+reviewed local override. Each node host also needs the
+[network settings](systemd.md#node-host-network-settings) for QUIC and TCP
+throughput, which the node cannot set itself. See the authoritative
 [systemd packaging guide](systemd.md) before deploying a
 system service.
 

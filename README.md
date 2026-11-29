@@ -110,6 +110,9 @@ sudo sing-box-node systemd install --scope=system --now
 sudo sing-box-node enroll --code sbp2....
 ```
 
+Then apply the [recommended network settings](docs/systemd.md#node-host-network-settings)
+on that host.
+
 **4. Run sing-box.** In the node's *cores* window install a sing-box version,
 write its configuration in *configuration*, and start it from the node's title
 strip.
