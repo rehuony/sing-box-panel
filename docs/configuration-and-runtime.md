@@ -137,9 +137,10 @@ The selected configuration version and current unsaved document live in one
 authenticated browser-session store. Switching between visual modules or
 Advanced JSON retains the same draft. Navigation away from configuration and
 browser unload remain protected by the unsaved-change confirmation; refreshing
-or signing out starts a new selection session. Copy from node replaces the draft
-with another node's saved configuration after showing the difference; nothing is
-saved until Save configuration.
+or signing out starts a new selection session. Copy from node lists the fleet's
+other nodes with their state and host, shows what replacing the draft with the
+chosen node's saved configuration changes, then replaces the draft with it;
+nothing is saved until Save configuration.
 
 The served schema is the core's canonicalized output or the reviewed source
 definition, with the panel's optional `x-panel` presentation metadata such as

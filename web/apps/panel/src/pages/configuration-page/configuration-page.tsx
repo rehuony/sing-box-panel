@@ -261,9 +261,10 @@ export function ConfigurationPage() {
                   value={schemaVersion || null}
                   onValueChange={value => setSelectedSchemaVersion(value)}
                 >
-                  <SelectTrigger className='w-auto max-w-full gap-2 *:data-[slot=select-value]:min-w-14 *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-none *:data-[slot=select-value]:font-[family-name:var(--font-data)]' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
+                  {/* Secondary at rest like the bar's other controls; the version, the datum, in the text colour. */}
+                  <SelectTrigger className='w-auto max-w-full gap-2 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:min-w-14 *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-none *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
                     {/* A phone shows the version alone; the label still names the select. */}
-                    <span className='min-w-0 truncate text-[var(--color-text-faint)] @max-[40rem]:hidden' id='configuration-schema-version-label'>
+                    <span className='min-w-0 truncate @max-[40rem]:hidden' id='configuration-schema-version-label'>
                       {t('configuration.schema.version')}
                     </span>
                     <SelectValue placeholder={t('configuration.schema.noInstalledOption')} />

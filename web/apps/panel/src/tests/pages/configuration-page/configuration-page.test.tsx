@@ -117,6 +117,28 @@ describe('configurationPage', () => {
     expect(client.saveConfigurationFile).not.toHaveBeenCalled();
   });
 
+  it('copies another node\'s saved configuration into the draft after showing what changes', async () => {
+    const user = userEvent.setup();
+    const other = { ...testNode, id: 'node_tokyo', name: 'jp-tokyo', hostname: 'tyo.example.net' };
+    const client = await createStructuredClient({
+      getConfigurationFile: vi.fn().mockResolvedValue({ ...savedFile, content: '{"log":{"level":"info"}}' }),
+      listFleetNodes: vi.fn().mockResolvedValue({ items: [testNode, other] }),
+    });
+    const source = vi.fn().mockResolvedValue({ ...savedFile, content: '{"log":{"level":"warn"}}' });
+    client.forNode.mockImplementation(id => ({
+      ...client, getConfigurationFile: id === other.id ? source : client.getConfigurationFile,
+    }));
+    await renderReadyPage(client);
+    await user.click(screen.getByRole('button', { name: 'Copy from node' }));
+    await user.click(await screen.findByRole('option', { name: /jp-tokyo/ }));
+    expect(await screen.findByText('Lines added: 1, removed: 1', {}, { timeout: 5000 })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Replace draft' }));
+    expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'Draft replaced with the configuration of jp-tokyo' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('1 unsaved change')).toBeVisible();
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+  });
+
   it('says no core is installed without blocking Advanced JSON', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({
