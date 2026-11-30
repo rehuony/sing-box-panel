@@ -22,6 +22,7 @@ import { LoadingState } from '@/components/loading-state';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { AddNodeAction } from '@/components/enrollment-dialog';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { useCommandSession } from '@/stores/command-session.store';
 import { RegionError, RegionState } from '@/components/region-state';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
@@ -110,6 +111,8 @@ export function FleetPage() {
   const reducedMotion = usePrefersReducedMotion();
   const phone = usePhoneLayout();
   const status = useQuery({ ...queries.fleetStatus(client), enabled: visible });
+  // A failed read stays failed while it reads again, so the panes' card does not flash its loading state.
+  const statusError = useHeldQueryError(status);
   const update = useQuery(queries.systemUpdate(client));
   const fleetView = useFleetView(useShallow(store => ({
     search: store.search,
@@ -154,10 +157,10 @@ export function FleetPage() {
   const figuresScroll = phone && matching.length > 0;
 
   let content;
-  if (status.isPending) {
+  if (status.isPending && statusError === null) {
     content = <LoadingState label={t('fleet.loading')} fullScreen={false} />;
   } else if (status.data === undefined) {
-    content = <RegionError className={regionState} error={status.error} reload={refresh} title={t('nodes.loadFailed')} />;
+    content = <RegionError className={regionState} error={statusError} reload={refresh} title={t('nodes.loadFailed')} />;
   } else if (!fleet) {
     content = <RegionState className={regionState} icon={Server} title={t('fleet.empty.title')} />;
   } else if (matching.length === 0) {

@@ -32,6 +32,7 @@ import { MAX_TAGS, TagInput } from '@/components/tag-input';
 import { useCurrentNode } from '@/stores/current-node.store';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { useEnrollmentDialog } from '@/stores/enrollment-dialog.store';
 import { SettingsCard, SettingsCardState, SettingsField } from '@/components/settings-field';
 
@@ -374,6 +375,8 @@ export function NodeSettingsPage() {
   const node = useCurrentNode();
   const client = useApiClient();
   const settings = useQuery(queries.nodeSettings(client));
+  // A failed read stays failed while it reads again, for this node only, so the card does not flash its loading state.
+  const settingsError = useHeldQueryError(settings, client.nodeID ?? '');
   return (
     <section className='grid min-w-0 flex-none items-start gap-3 @5xl:grid-cols-2'>
       <h1 className='sr-only'>{t('node.tabs.settings')}</h1>
@@ -383,8 +386,8 @@ export function NodeSettingsPage() {
           : (
               // As tall as the form's six rows and action bar, so nothing moves when they arrive.
               <SettingsCardState footer rows={6} title={t('node.settings.title')}>
-                {settings.isError
-                  ? <RegionError className='min-h-0 flex-1' error={settings.error} reload={() => void settings.refetch()} title={t('node.settings.unavailable')} />
+                {settingsError !== null
+                  ? <RegionError className='min-h-0 flex-1' error={settingsError} reload={() => void settings.refetch()} title={t('node.settings.unavailable')} />
                   : <LoadingState className='min-h-0 flex-1' label={t('node.settings.loading')} fullScreen={false} />}
               </SettingsCardState>
             )}

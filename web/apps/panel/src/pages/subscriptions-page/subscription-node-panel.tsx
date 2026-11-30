@@ -22,6 +22,7 @@ import { SelectField } from '@/components/select-field';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { SortContext, useDraggedId, useSortWindow } from '@/components/sortable';
 import { StripAction, StripDivider, StripSearch } from '@/components/title-strip';
 import { Rail, RailCount, RailHeading, RailItem, RailItemOverlay } from '@/components/rail';
@@ -140,6 +141,8 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
   const visible = usePageVisible();
   const enabled = active && visible;
   const list = useQuery({ ...queries.nodes(client), enabled, refetchInterval: enabled ? 15_000 : false });
+  // A failed read stays failed while it reads again, so the region does not flash its loading state.
+  const listError = useHeldQueryError(list);
   const sourceList = useQuery({ ...queries.sources(client), enabled, refetchInterval: enabled ? 15_000 : false });
   const { refresh, refreshing } = useSourceRefresh();
   const [sourceDialog, setSourceDialog] = useState<SourceDialogMode | null>(null);
@@ -225,10 +228,10 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
 
   const diagnostics = list.data?.diagnostics ?? [];
   let content;
-  if (list.isPending) {
+  if (list.isPending && listError === null) {
     content = <SubscriptionContentState loading />;
   } else if (list.data === undefined) {
-    content = <RegionError className='flex-1' error={list.error} reload={() => void list.refetch()} title={t('subscriptions.pool.loadFailed')} />;
+    content = <RegionError className='flex-1' error={listError} reload={() => void list.refetch()} title={t('subscriptions.pool.loadFailed')} />;
   } else if (ordered.length === 0) {
     content = <SubscriptionContentState kind='nodes' title={t('subscriptions.pool.empty')} />;
   } else if (shown.length === 0) {

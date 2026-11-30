@@ -3,14 +3,10 @@ import type { LucideIcon } from 'lucide-react';
 
 import { cn } from '@shared/lib/utils';
 import { CircleAlert } from 'lucide-react';
-import { useEffect, useEffectEvent } from 'react';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@shared/components/ui/empty';
 
-import { usePageVisible } from '@/hooks/use-page-visible';
 import { describeRequestError } from '@/components/error-notice';
-
-/** How often a region whose data could not be read reads it again while the page is in view. */
-const RELOAD_INTERVAL_MS = 10_000;
+import { useReloadWhileFailed } from '@/hooks/use-reload-while-failed';
 
 /**
  * What a data region shows in place of its items: an icon and a title, with
@@ -44,13 +40,7 @@ export function RegionError({ className, error, reload, title }: {
   reload: () => void;
   className?: string;
 }) {
-  const visible = usePageVisible();
-  const read = useEffectEvent(reload);
-  useEffect(() => {
-    if (!visible) return;
-    const timer = setInterval(read, RELOAD_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [visible]);
+  useReloadWhileFailed(reload);
   return (
     <RegionState className={className} description={describeRequestError(error)} icon={CircleAlert} title={title} />
   );

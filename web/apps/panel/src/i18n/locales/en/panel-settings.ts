@@ -13,7 +13,7 @@ export const panelSettings = {
   color: 'Accent color', customColor: 'Custom color', customColorTitle: 'Custom theme color', applyColor: 'Apply color', invalidColor: 'Enter a six-digit HEX color, such as #6D4ED1.', hex: 'HEX color', colors: ['Purple', 'Blue', 'Cyan', 'Green', 'Orange', 'Rose'],
   radius: 'Corner radius', radiusHelp: 'Cards and dialogs use this value; controls use half. Status dots, pills and the brand mark retain their shape.',
   reset: 'Reset defaults', language: 'Display language', save: 'Save settings', saving: 'Saving…', saved: 'Settings saved',
-  restart: 'Settings saved; restart the panel to apply service changes', failed: 'Could not save. Check the settings and retry.', retry: 'Reload', cancel: 'Cancel',
+  restart: 'Settings saved; restart the panel to apply service changes', failed: 'Could not save. Check the settings and retry.', cancel: 'Cancel', unavailable: 'Panel settings are unavailable',
   dataDir: 'Data directory',
   dataDirHelp: 'Absolute path on the server.',
   basePath: 'Base path',

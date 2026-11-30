@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import type { PanelSettingsView } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
-import { ErrorNotice } from '@/components/error-notice';
+import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { usePanelSettings } from '@/stores/panel-settings.store';
 import { DEFAULT_APPEARANCE, THEME_PRESETS } from '@/theme/appearance';
@@ -313,8 +313,11 @@ export function PanelSettingsPage() {
         ? (
             <>
               <h1 className='sr-only'>{t('panelSettings.title')}</h1>
-              <ErrorNotice error={error} />
-              <Button onClick={reload}>{t('panelSettings.retry')}</Button>
+              {/* On the content surface, as a failed region is elsewhere, so no glyph sits behind its reason. */}
+              <RegionError
+                className='flex-1 rounded-[var(--radius-card)] border border-solid bg-[var(--color-surface-translucent)]'
+                error={error} reload={reload} title={t('panelSettings.unavailable')}
+              />
             </>
           )
         : view

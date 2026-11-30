@@ -7,6 +7,7 @@ import type { CoreArtifact } from '@/api/api-client';
 import i18n from '@/i18n';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 /** The configuration schema the panel serves for the selected core. */
 export interface ConfigurationSchemaResolution {
@@ -37,9 +38,11 @@ export function useConfigurationSchema(artifact: CoreArtifact | null): SchemaSta
       return { schema: schema as RJSFSchema };
     },
   });
+  // Reading again keeps a failure in place, so the page does not switch editors while the read is out.
+  const error = useHeldQueryError(query, artifact?.id ?? '');
   const retry = () => void query.refetch();
-  if (!artifact || schemaUnavailable(query.error)) return { status: 'unavailable', artifactID: artifact?.id ?? null, resolution: null, error: null, retry };
+  if (!artifact || schemaUnavailable(error)) return { status: 'unavailable', artifactID: artifact?.id ?? null, resolution: null, error: null, retry };
   if (query.data) return { status: 'ready', artifactID: artifact.id, resolution: query.data, error: null, retry };
-  if (query.error) return { status: 'error', artifactID: artifact.id, resolution: null, error: query.error, retry };
+  if (error) return { status: 'error', artifactID: artifact.id, resolution: null, error, retry };
   return { status: 'loading', artifactID: artifact.id, resolution: null, error: null, retry };
 }
