@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { CloudOff, SearchX } from 'lucide-react';
-import { Button } from '@shared/components/ui/button';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { buttonVariants } from '@shared/components/ui/button-variants';
@@ -17,7 +16,9 @@ import { useApiClient } from '@/api/api-client-context';
 import { LoadingState } from '@/components/loading-state';
 import { withQueryInvalidation } from '@/api/query-client';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { CurrentNodeContext } from '@/stores/current-node.store';
+import { useReloadWhileFailed } from '@/hooks/use-reload-while-failed';
 import { ApiClientContext } from '@/api/api-client-context/api-client-context';
 import { ConfigurationSessionProvider } from '@/stores/configuration-session-provider';
 
@@ -128,11 +129,24 @@ export function NodeWorkspace() {
   );
   const nodes = useQuery({ ...queries.fleetStatus(client), select });
   const node = nodes.data;
+  // A fleet that could not be read stays failed while it reads again, so the window does not flash its loading state.
+  const error = useHeldQueryError(nodes);
 
   if (node) return <NodeScope key={node.id} node={node} />;
+  if (error !== null) return <NodeMissing failure={{ error, reload: () => void nodes.refetch() }} />;
   if (nodes.isPending) return <LoadingState label={t('shell.loading.page')} fullScreen={false} />;
-  // A fleet that was read but lacks the node no longer has it; without any reading, the read failed.
-  const failed = node === undefined;
+  // A fleet that was read but lacks the node no longer has it.
+  return <NodeMissing failure={null} />;
+}
+
+/**
+ * The workspace without its node. A node the fleet no longer has leads back
+ * to the nodes home; a fleet that could not be read says why and reads it
+ * again on its own, as a region does.
+ */
+function NodeMissing({ failure }: { failure: { error: unknown; reload: () => void } | null }) {
+  const { t } = useTranslation();
+  useReloadWhileFailed(failure?.reload ?? null);
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
       <Empty className='rounded-[var(--radius-card)] border border-solid bg-[var(--color-surface-translucent)]' role='status'>
@@ -140,15 +154,16 @@ export function NodeWorkspace() {
           <EmptyMedia className='mb-3 size-12 rounded-[var(--radius-card)] border bg-[var(--color-surface-raised)] text-muted-foreground [&_svg]:size-6'>
             <SearchX aria-hidden='true' strokeWidth={1.5} />
           </EmptyMedia>
-          <EmptyTitle>{t(failed ? 'nodes.loadFailed' : 'node.missing.title')}</EmptyTitle>
-          {failed ? <EmptyDescription>{describeRequestError(nodes.error)}</EmptyDescription> : null}
+          <EmptyTitle>{t(failure ? 'nodes.loadFailed' : 'node.missing.title')}</EmptyTitle>
+          {failure ? <EmptyDescription>{describeRequestError(failure.error)}</EmptyDescription> : null}
         </EmptyHeader>
-        <EmptyContent className='flex-row justify-center'>
-          {failed
-            ? <Button onClick={() => void nodes.refetch()} variant='outline'>{t('shell.error.retry')}</Button>
-            : null}
-          <Link className={buttonVariants()} to='/nodes'>{t('node.missing.action')}</Link>
-        </EmptyContent>
+        {failure
+          ? null
+          : (
+              <EmptyContent className='flex-row justify-center'>
+                <Link className={buttonVariants()} to='/nodes'>{t('node.missing.action')}</Link>
+              </EmptyContent>
+            )}
       </Empty>
     </div>
   );

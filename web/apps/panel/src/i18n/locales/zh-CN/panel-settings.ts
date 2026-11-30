@@ -13,7 +13,7 @@ export const panelSettings = {
   color: '主题色', customColor: '自定义颜色', customColorTitle: '自定义主题色', applyColor: '应用颜色', invalidColor: '请输入六位 HEX 颜色值，例如 #6D4ED1。', hex: 'HEX 颜色值', colors: ['紫色', '蓝色', '青色', '绿色', '橙色', '玫红'],
   radius: '界面圆角', radiusHelp: '卡片和弹窗使用设定值，控件使用一半。状态点、胶囊标签和品牌图标保持原形状。',
   reset: '恢复默认', language: '显示语言', save: '保存设置', saving: '保存中…', saved: '设置已保存',
-  restart: '设置已保存，重启面板后应用服务配置变更', failed: '保存失败，请检查设置后重试', retry: '重新加载', cancel: '取消',
+  restart: '设置已保存，重启面板后应用服务配置变更', failed: '保存失败，请检查设置后重试', cancel: '取消', unavailable: '面板设置不可用',
   dataDir: '数据目录',
   dataDirHelp: '服务器上的绝对路径。',
   basePath: '访问路径前缀',

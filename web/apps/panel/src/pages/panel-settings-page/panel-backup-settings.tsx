@@ -29,6 +29,7 @@ import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
 import { toastFailure } from '@/components/error-notice';
 import { LoadingState } from '@/components/loading-state';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { RegionError, RegionState } from '@/components/region-state';
 import { formatLogTimeCompact } from '@/utils/panel-log-presentation';
 import { SettingsCard, SettingsField } from '@/components/settings-field';
@@ -52,6 +53,8 @@ export function PanelBackupSettings({ children }: { children: ReactNode }) {
   const client = useApiClient();
   const cache = useQueryClient();
   const backups = useQuery(queries.panelBackups(client));
+  // A failed read stays failed while it reads again, so the list does not flash its loading state.
+  const backupsError = useHeldQueryError(backups);
   const [creating, setCreating] = useState(false);
   const [restoring, setRestoring] = useState<{ backup: PanelBackupInfo | null } | null>(null);
   const [deleting, setDeleting] = useState<PanelBackupInfo | null>(null);
@@ -74,10 +77,10 @@ export function PanelBackupSettings({ children }: { children: ReactNode }) {
   // States fill the list's region, as tall as it is beside the other column.
   const state = 'h-full min-h-40';
   let list: ReactNode;
-  if (backups.isPending) {
+  if (backups.isPending && backupsError === null) {
     list = <LoadingState className={state} fullScreen={false} label={t('panelSettings.backupLoading')} />;
-  } else if (backups.error) {
-    list = <RegionError className={state} error={backups.error} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
+  } else if (backupsError !== null) {
+    list = <RegionError className={state} error={backupsError} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
   } else if (items.length === 0) {
     list = <RegionState className={state} icon={Archive} title={t('panelSettings.backupNone')} />;
   } else {

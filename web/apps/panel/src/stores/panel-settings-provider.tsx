@@ -10,6 +10,7 @@ import type { PanelSettingsView, PanelSettingsWrite } from '@/api/api-client';
 import { queries } from '@/api/queries';
 import { useTheme } from '@/theme/theme-context';
 import { useApiClient } from '@/api/api-client-context';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 import { PanelSettingsContext } from './panel-settings.store';
 
@@ -20,7 +21,8 @@ export function PanelSettingsProvider({ children }: { children: ReactNode }) {
   const cache = useQueryClient();
   const query = useQuery(queries.settings(api));
   const view = query.data ?? null;
-  const error = query.error?.message ?? null;
+  // A failed read stays failed while it reads again, so the settings page keeps its error in place.
+  const error = useHeldQueryError(query)?.message ?? null;
   const reload = useCallback(() => {
     void cache.invalidateQueries({ queryKey: ['settings'] });
   }, [cache]);

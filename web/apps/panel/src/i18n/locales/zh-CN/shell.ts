@@ -3,7 +3,6 @@ export const shell = {
     logout: '退出失败，当前会话仍然有效',
     page: '无法显示面板。',
     reload: '重新加载',
-    retry: '重试',
     view: '无法加载此视图。',
   },
   loading: {

@@ -24,6 +24,7 @@ import { usePageVisible } from '@/hooks/use-page-visible';
 import { dropSlot, SortContext } from '@/components/sortable';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { ToolbarActions } from '@/components/workspace-toolbar';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { useUnsavedChangesContext } from '@/stores/unsaved-changes.store';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
 import { describeRequestError, toastFailure } from '@/components/error-notice';
@@ -200,6 +201,8 @@ export function RuleSetPanel({ active = true, toolbarTarget }: {
   const { confirmNavigation } = useUnsavedChangesContext();
   const enabled = active && visible;
   const list = useQuery({ ...queries.ruleSets(client), enabled });
+  // A failed read stays failed while it reads again, so the region does not flash its loading state.
+  const listError = useHeldQueryError(list);
   const location = useLocation();
   const [picked, setPicked] = useState<SubscriptionFormat>(() => linkedClient(location.hash) ?? 'mihomo');
   const [selected, setSelected] = useState<string | null>(null);
@@ -325,10 +328,10 @@ export function RuleSetPanel({ active = true, toolbarTarget }: {
   }
 
   let editor;
-  if (list.isPending) {
+  if (list.isPending && listError === null) {
     editor = <SubscriptionContentState loading />;
   } else if (list.data === undefined) {
-    editor = <RegionError className='flex-1' error={list.error} reload={() => void list.refetch()} title={t('subscriptions.ruleSets.loadFailed')} />;
+    editor = <RegionError className='flex-1' error={listError} reload={() => void list.refetch()} title={t('subscriptions.ruleSets.loadFailed')} />;
   } else if (!ruleSet) {
     editor = <SubscriptionContentState kind='rules' title={t('subscriptions.ruleSets.empty', { client: picked })} />;
   } else if (isAdding(ruleSet.id)) {

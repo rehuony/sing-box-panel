@@ -16,6 +16,7 @@ import { LoadingState } from '@/components/loading-state';
 import { describeRequestError } from '@/components/error-notice';
 import { RegionError, RegionState } from '@/components/region-state';
 import { CardToolbar, StripDivider } from '@/components/title-strip';
+import { useReloadWhileFailed } from '@/hooks/use-reload-while-failed';
 import { useOptionalSharedTelemetry } from '@/components/node-workspace';
 import { useConfigurationSessionStore } from '@/stores/configuration-session.store';
 
@@ -60,6 +61,7 @@ export function ConfigurationPage() {
     ? installed.artifactsByVersion.get(schemaVersion) ?? null
     : null;
   const schema = useConfigurationSchema(schemaArtifact);
+  useReloadWhileFailed(schema.status === 'error' ? schema.retry : null);
   const [checking, setChecking] = useState(false);
   const [linkedInbound] = useState(() => new URLSearchParams(window.location.search).get('inbound'));
   const [selectedEditor, setSelectedEditor] = useHashTab('configuration-', ['visual', 'advanced'] as const, 'visual');
@@ -223,15 +225,20 @@ export function ConfigurationPage() {
           <Tabs className='min-h-0 flex-1 gap-0' value={editor} onValueChange={setSelectedEditor}>
             <CardToolbar>
               <TabsList aria-label={t('configuration.sections')} className='flex-none' variant='pill'>
-                {installed.status === 'ready' && !noInstalledVersions && schema.status === 'unavailable'
+                {installed.status === 'ready' && !noInstalledVersions && (schema.status === 'unavailable' || schema.status === 'error')
                   ? (
+                      // Why the visual editor is closed sits on its tab, so no notice enters the card's flow.
                       <Tooltip>
                         <TooltipTrigger
                           render={<span className='inline-flex rounded-[var(--radius-control)]' />}
                         >
                           <TabsTrigger disabled value='visual'>{t('configuration.file.visual')}</TabsTrigger>
                         </TooltipTrigger>
-                        <TooltipContent>{t('configuration.schema.unsupported', { version: schemaVersion })}</TooltipContent>
+                        <TooltipContent>
+                          {schema.status === 'error'
+                            ? `${t('configuration.schema.failClosed')}: ${describeRequestError(schema.error)}`
+                            : t('configuration.schema.unsupported', { version: schemaVersion })}
+                        </TooltipContent>
                       </Tooltip>
                     )
                   : (
@@ -279,17 +286,6 @@ export function ConfigurationPage() {
                 </Select>
               </div>
             </CardToolbar>
-            {schema.status === 'error' && (
-              <div className='flex items-center gap-3 border-b px-(--configuration-inset) py-2' role='alert'>
-                <p className='m-0 min-w-0 flex-1 text-xs text-[var(--color-text-secondary)] wrap-anywhere'>
-                  {t('configuration.schema.failClosed')}
-                  :
-                  {' '}
-                  {describeRequestError(schema.error)}
-                </p>
-                <Button onClick={schema.retry} size='sm' type='button' variant='outline'>{t('shell.error.retry')}</Button>
-              </div>
-            )}
             {canonical.state.status === 'error'
               ? <div className='min-h-0 flex-1 overflow-hidden px-(--configuration-inset) pt-2'><RegionError className='h-full' error={canonical.state.error} reload={canonical.reload} title={t('configuration.error.unavailable')} /></div>
               : (
