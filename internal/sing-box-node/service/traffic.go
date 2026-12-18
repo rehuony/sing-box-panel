@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 
@@ -20,7 +21,15 @@ const (
 	trafficCheckpointInterval = 10 * time.Second
 	// trafficSampleLifetime is how long the latest sample stays current.
 	trafficSampleLifetime = 3 * TrafficSampleInterval
+	// maximumOutbounds bounds the outbounds whose traffic a node counts.
+	maximumOutbounds = 256
 )
+
+// OutboundBytes is what the core sent and received through one outbound.
+type OutboundBytes struct {
+	Upload   int64
+	Download int64
+}
 
 // TrafficSample is the running core's traffic as the node accounts it.
 type TrafficSample struct {
@@ -34,6 +43,9 @@ type TrafficSample struct {
 	DownloadTotal int64
 	Connections   int64
 	MemoryBytes   int64
+	// Outbounds holds each dialing outbound's traffic by tag, counted from
+	// the node's first reading of the process.
+	Outbounds map[string]OutboundBytes
 }
 
 type trafficCollector struct {
@@ -46,6 +58,10 @@ type trafficCollector struct {
 	loaded      bool
 	persistedAt time.Time
 	latest      *TrafficSample
+	// flows holds what each open connection had moved at the last reading,
+	// and outbounds the process's traffic by dialing outbound.
+	flows     map[string]coreruntime.ClashFlow
+	outbounds map[string]OutboundBytes
 }
 
 // LatestTraffic returns the newest traffic sample while it is current, or nil
@@ -112,6 +128,7 @@ func (node *Node) collectTraffic(ctx context.Context) {
 	processChanged := !collector.sampled || next.PID != collector.checkpoint.PID ||
 		next.ProcessStartToken != collector.checkpoint.ProcessStartToken
 	collector.checkpoint, collector.sampled = next, true
+	collector.countOutbounds(sample.flows, processChanged)
 	if processChanged || decreased || next.SampledAt.Sub(collector.persistedAt) >= trafficCheckpointInterval {
 		collector.persist(ctx, node)
 	}
@@ -122,8 +139,35 @@ func (node *Node) collectTraffic(ctx context.Context) {
 	collector.latest = &TrafficSample{
 		ActivationBundleID: next.ActivationBundleID, PID: next.PID, ProcessStartToken: next.ProcessStartToken,
 		SampledAt: next.SampledAt, UploadTotal: next.UploadTotal, DownloadTotal: next.DownloadTotal,
-		Connections: sample.connections, MemoryBytes: sample.memory,
+		Connections: sample.connections, MemoryBytes: sample.memory, Outbounds: maps.Clone(collector.outbounds),
 	}
+}
+
+// countOutbounds adds each open connection's growth since the last reading
+// to the outbound that dials it. A process's first reading is the baseline;
+// after it a connection first seen counts in full, and one that closed
+// between readings loses what it moved since the last.
+func (collector *trafficCollector) countOutbounds(flows []coreruntime.ClashFlow, baseline bool) {
+	if baseline || collector.outbounds == nil {
+		collector.outbounds, collector.flows, baseline = map[string]OutboundBytes{}, nil, true
+	}
+	seen := make(map[string]coreruntime.ClashFlow, len(flows))
+	for _, flow := range flows {
+		seen[flow.ID] = flow
+		before := collector.flows[flow.ID]
+		if baseline || before.Outbound != "" && before.Outbound != flow.Outbound ||
+			flow.Upload < before.Upload || flow.Download < before.Download {
+			continue
+		}
+		total, known := collector.outbounds[flow.Outbound]
+		if !known && len(collector.outbounds) >= maximumOutbounds {
+			continue
+		}
+		total.Upload += flow.Upload - before.Upload
+		total.Download += flow.Download - before.Download
+		collector.outbounds[flow.Outbound] = total
+	}
+	collector.flows = seen
 }
 
 // coreTraffic is one reading of a core process's own counters.
@@ -134,6 +178,7 @@ type coreTraffic struct {
 	download    int64
 	connections int64
 	memory      int64
+	flows       []coreruntime.ClashFlow
 }
 
 // readTraffic reads the counters of the verified running core when its
@@ -177,7 +222,7 @@ func (node *Node) readTraffic(ctx context.Context, collector *trafficCollector) 
 	}
 	return coreTraffic{
 		identity: identity, sampledAt: node.now().UTC(), upload: counters.UploadTotal, download: counters.DownloadTotal,
-		connections: counters.Connections, memory: counters.Memory,
+		connections: counters.Connections, memory: counters.Memory, flows: counters.Flows,
 	}, nil
 }
 

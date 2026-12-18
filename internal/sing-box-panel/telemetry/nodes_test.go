@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -267,5 +268,18 @@ func TestLiveRatesSurviveRepeatedAndMissingReadings(t *testing.T) {
 	record(3, reading(300, 600))
 	if upload, download := rates(); upload != 100.0 || download != 200.0 {
 		t.Fatalf("rates across the missing reading = %v/%v; want 100/200", upload, download)
+	}
+}
+
+func TestLinkRatesFollowEachExitsCounters(t *testing.T) {
+	before := map[string]LinkBytes{"de": {Upload: 100, Download: 1000}, "us": {Upload: 50, Download: 50}}
+	after := map[string]LinkBytes{"de": {Upload: 300, Download: 5000}, "jp": {Upload: 20, Download: 40}, "us": {Upload: 10, Download: 10}}
+	// jp moved its first bytes in the interval; us was counted again from a new node start.
+	want := []LinkRate{{ExitID: "de", UploadBytesPerSecond: 20, DownloadBytesPerSecond: 400}, {ExitID: "jp", UploadBytesPerSecond: 2, DownloadBytesPerSecond: 4}}
+	if rates := linkRates(before, after, 10*time.Second); !slices.Equal(rates, want) {
+		t.Fatalf("linkRates() = %+v, want %+v", rates, want)
+	}
+	if rates := linkRates(before, after, 20*time.Second); rates != nil {
+		t.Fatalf("linkRates() over a long gap = %+v", rates)
 	}
 }

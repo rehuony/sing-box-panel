@@ -7,7 +7,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -195,6 +198,7 @@ func (reporter *reporter) sendMetrics(ctx context.Context) error {
 			BundleId: traffic.ActivationBundleID, UploadBytes: uint64(traffic.UploadTotal), DownloadBytes: uint64(traffic.DownloadTotal),
 			Connections: uint32(min(traffic.Connections, int64(^uint32(0)))), Pid: int64(traffic.PID),
 			ProcessStartToken: traffic.ProcessStartToken, MemoryBytes: uint64(traffic.MemoryBytes),
+			Links: linkCounters(traffic.Outbounds),
 		}
 		sample.SampledAt = timestamppb.New(traffic.SampledAt)
 	}
@@ -317,4 +321,19 @@ func processState(state store.RuntimeTransitionState) nodeapi.ProcessState {
 		return nodeapi.ProcessState_PROCESS_STATE_UNKNOWN
 	}
 	return nodeapi.ProcessState_PROCESS_STATE_UNSPECIFIED
+}
+
+// linkCounters picks the network exits out of the outbounds' traffic, in
+// the order of their IDs.
+func linkCounters(outbounds map[string]service.OutboundBytes) []*nodeapi.LinkCounters {
+	var links []*nodeapi.LinkCounters
+	for _, tag := range slices.Sorted(maps.Keys(outbounds)) {
+		exit, ok := strings.CutPrefix(tag, nodeapi.NetworkTagPrefix)
+		if !ok || exit == "" || len(exit) > nodeapi.MaximumExitIDBytes || len(links) == nodeapi.MaximumExits {
+			continue
+		}
+		counted := outbounds[tag]
+		links = append(links, &nodeapi.LinkCounters{ExitId: exit, UploadBytes: uint64(counted.Upload), DownloadBytes: uint64(counted.Download)})
+	}
+	return links
 }

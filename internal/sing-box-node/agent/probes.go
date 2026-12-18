@@ -30,7 +30,7 @@ const (
 	// probeParallel exits are measured at once, and a round measures at most
 	// maximumProbeTargets.
 	probeParallel       = 16
-	maximumProbeTargets = 256
+	maximumProbeTargets = nodeapi.MaximumExits
 )
 
 // udpOutbounds are the outbound types that carry their traffic over UDP.

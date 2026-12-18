@@ -15,7 +15,7 @@ import (
 // protobuf package; the minor version grows with additive changes.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 4
+	ProtocolMinor = 5
 )
 
 // NetworkTagPrefix starts every tag the panel's network adds to a fleet
@@ -26,6 +26,13 @@ const NetworkTagPrefix = "sbp:"
 // ProbeInterval is how often a node measures its exits and sends a
 // ProbeReport.
 const ProbeInterval = 30 * time.Second
+
+// A probe report or a traffic sample names at most MaximumExits network
+// exits, each by an ID of at most MaximumExitIDBytes bytes.
+const (
+	MaximumExits       = 256
+	MaximumExitIDBytes = 128
+)
 
 // MaximumCoreSchemaBytes bounds the schema a node sends in CoreSchemaOutcome.
 // It leaves room for the result around it within MaximumFrameBytes.
@@ -106,7 +113,7 @@ type CommandBody = isCommand_Body
 // the panel lets them finish even when the client that asked goes away.
 func ChangesState(body CommandBody) bool {
 	switch body.(type) {
-	case *Command_GetRuntimeStatus, *Command_ListCores, *Command_GetCoreSchema,
+	case *Command_GetRuntimeStatus, *Command_ListCores, *Command_GetCoreSchema, *Command_TraceRoute,
 		*Command_BrowseFilesystem, *Command_ResolveFilesystemPath,
 		*Command_ListCoreLogs, *Command_ReadCoreLog:
 		return false

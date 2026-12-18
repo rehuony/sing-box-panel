@@ -4,7 +4,9 @@ import type {
   CreatedSubscriptionToken,
   Network,
   NetworkInbound,
+  NetworkLinkRoute,
   NetworkPlaces,
+  NetworkProbeHistory,
   NetworkProbes,
   NetworkTrace,
   RuleMatch,
@@ -45,6 +47,16 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
     },
     getNetworkProbes(signal) {
       return request<NetworkProbes>(fetcher, `${baseUrl}/network/probes`, { method: 'GET', signal });
+    },
+    traceNetworkLink(entryNodeID, exitID, direction, signal) {
+      return request<NetworkLinkRoute>(
+        fetcher, `${baseUrl}/network/route${buildQuery({ direction, entry_node_id: entryNodeID, exit_id: exitID })}`, { method: 'GET', signal },
+      );
+    },
+    getNetworkProbeHistory(entryNodeID, exitID, signal) {
+      return request<NetworkProbeHistory>(
+        fetcher, `${baseUrl}/network/probes/history${buildQuery({ entry_node_id: entryNodeID, exit_id: exitID })}`, { method: 'GET', signal },
+      );
     },
     traceNetwork(target, signal) {
       return request<NetworkTrace>(fetcher, `${baseUrl}/network/trace${buildQuery({ target })}`, { method: 'GET', signal });

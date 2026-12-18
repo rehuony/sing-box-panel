@@ -186,6 +186,24 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 		trace.Ways[0].Route.Kind != RouteNode || trace.Ways[0].Route.NodeID != exit {
 		t.Fatalf("trace = %+v", trace)
 	}
+	// Out, the entry traces to the server it dials; back, only a fleet exit can trace to the entry.
+	for _, link := range []struct {
+		exit         string
+		back         bool
+		tracer, host string
+		err          error
+	}{
+		{exit, false, entry, "us.example", nil},
+		{exit, true, exit, "203.0.113.1", nil},
+		{imported, false, entry, "imported.example", nil},
+		{imported, true, "", "", ErrLinkUntraced},
+		{entry, false, "", "", ErrLinkNotFound},
+	} {
+		tracer, host, err := app.LinkRoute(ctx, entry, link.exit, link.back)
+		if tracer != link.tracer || host != link.host || !errors.Is(err, link.err) {
+			t.Errorf("LinkRoute(%s, back %t) = %s, %s, %v", link.exit, link.back, tracer, host, err)
+		}
+	}
 
 	// Traffic that leaves at the entry itself needs no link to the exit.
 	rules.Sets[2].Exceptions = []RuleException{{EntryNodeID: entry, Target: RuleTarget{Kind: TargetAuto}}}

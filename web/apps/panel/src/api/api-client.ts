@@ -19,34 +19,6 @@ import type {
   RuntimeStatus,
 } from './contracts/core';
 import type {
-  CreatedSubscriptionToken,
-  Network,
-  NetworkInbound,
-  NetworkInboundUpdate,
-  NetworkPlaces,
-  NetworkProbes,
-  NetworkTrace,
-  RuleMatch,
-  Rules,
-  RulesSave,
-  SubscriptionClient,
-  SubscriptionNodeDetail,
-  SubscriptionNodeList,
-  SubscriptionNodeUpdate,
-  SubscriptionPreview,
-  SubscriptionProfile,
-  SubscriptionProfileSave,
-  SubscriptionSource,
-  SubscriptionSourceCreate,
-  SubscriptionSourceList,
-  SubscriptionSourcePreview,
-  SubscriptionSourcePreviewRequest,
-  SubscriptionSourceUpdate,
-  SubscriptionToken,
-  SubscriptionTokenList,
-  SubscriptionTokenRotation,
-} from './contracts/subscription';
-import type {
   CatalogRefresh,
   ConfigurationFile,
   ConfigurationFileWrite,
@@ -77,6 +49,36 @@ import type {
   SystemStatus,
   SystemUpdate,
 } from './generated';
+import type {
+  CreatedSubscriptionToken,
+  Network,
+  NetworkInbound,
+  NetworkInboundUpdate,
+  NetworkLinkRoute,
+  NetworkPlaces,
+  NetworkProbeHistory,
+  NetworkProbes,
+  NetworkTrace,
+  RuleMatch,
+  Rules,
+  RulesSave,
+  SubscriptionClient,
+  SubscriptionNodeDetail,
+  SubscriptionNodeList,
+  SubscriptionNodeUpdate,
+  SubscriptionPreview,
+  SubscriptionProfile,
+  SubscriptionProfileSave,
+  SubscriptionSource,
+  SubscriptionSourceCreate,
+  SubscriptionSourceList,
+  SubscriptionSourcePreview,
+  SubscriptionSourcePreviewRequest,
+  SubscriptionSourceUpdate,
+  SubscriptionToken,
+  SubscriptionTokenList,
+  SubscriptionTokenRotation,
+} from './contracts/subscription';
 
 export type {
   AppearanceSettings,
@@ -177,8 +179,8 @@ export interface ApiClient {
   /** The backups in the panel's data directory, newest first. */
   listPanelBackups: (signal?: AbortSignal) => Promise<PanelBackupList>;
   login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
-
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
+
   /** Where the saved rules take traffic to a domain or an address. */
   matchRule: (target: string, signal?: AbortSignal) => Promise<RuleMatch>;
   deleteCoreLogFile: (file: string, signal?: AbortSignal) => Promise<void>;
@@ -219,8 +221,8 @@ export interface ApiClient {
   setSubscriptionSourceOrder: (ids: string[], signal?: AbortSignal) => Promise<void>;
   /** Deletes the node's runtime states except the current one; log entries stay. */
   renameNode: (nodeID: string, name: string, signal?: AbortSignal) => Promise<FleetNode>;
-
   saveNodeSettings: (input: NodeSettings, signal?: AbortSignal) => Promise<NodeSettings>;
+
   /** Issues a new one-time enrollment code; the node's current key stays valid until it is redeemed. */
   createNodeEnrollment: (nodeID: string, signal?: AbortSignal) => Promise<NodeEnrollment>;
   /** Replaces the rule list at the version it was read. */
@@ -261,18 +263,19 @@ export interface ApiClient {
     signal?: AbortSignal,
   ) => Promise<CoreArtifactPage>;
   readCoreLog: (file: string, offset?: number, generation?: string, signal?: AbortSignal) => Promise<CoreLogChunk>;
-
   applyPanelRestore: (id: string, input: PanelRestoreApply, signal?: AbortSignal) => Promise<PanelRestoreRequested>;
+
   /** Backs up the current state and applies the staged restore as the panel restarts. */
   /** Counts what restoring categories of a staged restore changes beyond them; changes nothing. */
   planPanelRestore: (id: string, input: PanelRestorePlanRequest, signal?: AbortSignal) => Promise<PanelRestorePlan>;
+  getNetworkProbeHistory: (entryNodeID: string, exitID: string, signal?: AbortSignal) => Promise<NetworkProbeHistory>;
   /** Moves a fleet node's network inbound to another port or handshake site. */
   updateNetworkInbound: (nodeID: string, input: NetworkInboundUpdate, signal?: AbortSignal) => Promise<NetworkInbound>;
-
   savePanelSettings: (
     input: PanelSettingsWrite,
     signal?: AbortSignal,
   ) => Promise<PanelSettingsSaveResult>;
+
   streamMetrics: (
     signal?: AbortSignal,
   ) => AsyncIterable<{ metrics: MetricsSnapshot; runtime: RuntimeStatus }>;
@@ -281,11 +284,11 @@ export interface ApiClient {
     updatedAt: string,
     signal?: AbortSignal,
   ) => Promise<void>;
-
   getConfigurationSchema: (
     artifactID: string,
     signal?: AbortSignal,
   ) => Promise<ConfigurationSchemaContract>;
+
   saveConfigurationFile: (
     input: ConfigurationFileWrite,
     signal?: AbortSignal,
@@ -303,6 +306,7 @@ export interface ApiClient {
     enabled: boolean,
     signal?: AbortSignal,
   ) => Promise<SubscriptionToken>;
+  traceNetworkLink: (entryNodeID: string, exitID: string, direction: 'back' | 'out', signal?: AbortSignal) => Promise<NetworkLinkRoute>;
   rotateSubscriptionToken: (
     tokenID: string,
     expiresAt?: string,

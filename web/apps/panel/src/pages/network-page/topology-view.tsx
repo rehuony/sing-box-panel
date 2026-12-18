@@ -13,6 +13,7 @@ import type { Focus, NetModel, Scene } from './network-model';
 
 import { clamp } from './map-projection';
 import { cityOf } from './network-model';
+import { fly, loadWidth, mayLight, newLights } from './link-lights';
 import { CARD_HEIGHT, CARD_WIDTH, edgePaths, layoutTopology, topologyGraph } from './topology-layout';
 
 const STORAGE_KEY = 'sing-box-panel.network.topology';
@@ -71,6 +72,8 @@ export function TopologyView({ controls, focusID, model, onFocus, panelOpen, sce
   const { i18n, t } = useTranslation();
   const boxRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const lightsRef = useRef<HTMLDivElement>(null);
+  const seenRef = useRef(new Map<string, string>());
   const [unfolded, setUnfolded] = useState(false);
   const graph = useMemo(() => topologyGraph(model, unfolded), [model, unfolded]);
   const [saved, setSaved] = useState<Positions>(readSaved);
@@ -172,6 +175,24 @@ export function TopologyView({ controls, focusID, model, onFocus, panelOpen, sce
       fit(false);
     }
   });
+
+  // Each reading with traffic sends its light along its line, in the sheet's own coordinates.
+  useEffect(() => {
+    const lights = newLights(model, seenRef.current, scene?.links ?? null);
+    const layer = lightsRef.current;
+    if (lights.length === 0 || dragRef.current || !mayLight(layer)) return;
+    for (const light of lights) {
+      const path = sheetRef.current?.querySelector<SVGPathElement>(`[data-edge="${CSS.escape(light.key)}"]`);
+      if (!path || typeof path.getTotalLength !== 'function') continue;
+      const length = path.getTotalLength();
+      const count = Math.min(40, Math.max(6, Math.round(length / 14)));
+      const points = Array.from({ length: count + 1 }, (_, index): [number, number] => {
+        const point = path.getPointAtLength((length * index) / count);
+        return [point.x, point.y];
+      });
+      fly(layer, points, light, scene !== null);
+    }
+  }, [model, scene]);
 
   // What comes into focus moves out from under the panel and the bars, no further than it takes.
   const revealRef = useRef('');
@@ -311,14 +332,17 @@ export function TopologyView({ controls, focusID, model, onFocus, panelOpen, sce
             if (!path) return null;
             const link = model.links.find(each => each.key === edge.key);
             const on = scene?.links.has(edge.key) ?? false;
-            let stroke = on ? '[stroke:var(--color-map-label)] [stroke-width:1.75]' : '[stroke:var(--color-map-line)] [stroke-width:1.25]';
-            if (on && tracing) stroke = '[stroke:var(--color-highlight-magenta)] [stroke-width:2]';
-            if (link?.broken) stroke = '[stroke:var(--color-warning)] [stroke-width:1.5] [stroke-dasharray:3_5]';
+            // A line grows with its traffic, except where it shows a trace or a fault.
+            let width = (on ? 1.75 : 1.25) + loadWidth(link?.rate);
+            let stroke = on ? '[stroke:var(--color-map-label)]' : '[stroke:var(--color-map-line)]';
+            if (on && tracing) [stroke, width] = ['[stroke:var(--color-highlight-magenta)]', 2];
+            if (link?.broken) [stroke, width] = ['[stroke:var(--color-warning)] [stroke-dasharray:3_5]', 1.5];
             return (
               <g key={edge.key}>
                 <path
                   className={cn('fill-none transition-[stroke,opacity] duration-150', stroke, !on && (scene ? 'opacity-[0.12]' : 'opacity-50'))}
                   d={path.d}
+                  strokeWidth={width}
                 />
                 <path
                   className='pointer-events-auto cursor-pointer fill-none [stroke:transparent] [stroke-width:12]'
@@ -330,6 +354,7 @@ export function TopologyView({ controls, focusID, model, onFocus, panelOpen, sce
             );
           })}
         </svg>
+        <div aria-hidden='true' className='pointer-events-none absolute top-0 left-0' ref={lightsRef} />
         {graph.items.map((item) => {
           const p = shown.get(item.id)!;
           const dim = scene !== null && !scene.places.has(item.id);

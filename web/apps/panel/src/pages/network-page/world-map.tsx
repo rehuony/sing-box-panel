@@ -10,6 +10,7 @@ import type { Camera } from './map-projection';
 import type { Focus, NetModel, Scene } from './network-model';
 
 import { cityOf, SITE } from './network-model';
+import { fly, land, loadWidth, mayLight, newLights } from './link-lights';
 import { along, bend, clamp, cutFor, eastOf, gridFor, landCell, mercator, MIDDLE, NORTH, SOUTH, TAU } from './map-projection';
 
 /** The view tools' handle on the map. */
@@ -36,6 +37,8 @@ interface Drawn {
   to: string;
   key: string;
   from: string;
+  /** The width its traffic adds. */
+  load: number;
   broken: boolean;
 }
 
@@ -125,6 +128,8 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
   const language = i18n.language;
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lightsRef = useRef<HTMLDivElement>(null);
+  const seenRef = useRef(new Map<string, string>());
   const marksRef = useRef(new Map<string, HTMLDivElement>());
   const stateRef = useRef({
     arcs: [] as { key: string; points: number[] }[],
@@ -136,6 +141,8 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
     glowAt: 0,
     ink: null as Ink | null,
     inkKey: '',
+    /** The camera the lights in flight were placed for. */
+    litAt: null as Camera | null,
     offsets: { key: '', shift: new Map<string, [number, number]>() },
     placed: false,
     positions: new Map<string, [number, number]>(),
@@ -171,10 +178,12 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
   }, [language, model, trace]);
 
   const drawn = useMemo<Drawn[]>(() => {
-    const list: Drawn[] = model.links.map(({ broken, from, key, to }) => ({ broken, from, key, to }));
+    const list: Drawn[] = model.links.map(link => ({
+      broken: link.broken, from: link.from, key: link.key, load: loadWidth(link.rate), to: link.to,
+    }));
     for (const key of scene?.links ?? []) {
       const [from, to] = key.split('>');
-      if (to === SITE && from) list.push({ broken: false, from, key, to });
+      if (to === SITE && from) list.push({ broken: false, from, key, load: 0, to });
     }
     return list;
   }, [model, scene]);
@@ -433,6 +442,12 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
       const element = canvasRef.current;
       const context = element?.getContext('2d', { alpha: false });
       if (!element || !context || s.size.w === 0) return;
+      // Lights are placed on the screen, so a view that moved lands them.
+      const { camera, litAt } = s;
+      if (litAt && (litAt.k !== camera.k || litAt.x !== camera.x || litAt.y !== camera.y || litAt.cut !== camera.cut)) {
+        land(lightsRef.current);
+        s.litAt = null;
+      }
       const inkKey = String(liveRef.current.dark);
       if (!s.ink || s.inkKey !== inkKey) {
         s.ink = readInk(liveRef.current.dark);
@@ -477,11 +492,11 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
             s.arcs.push({ key: link.key, points });
             let color = ink.line;
             let alpha = ink.dark ? 0.34 : 0.4;
-            let width = 1.2;
+            let width = 1.2 + link.load;
             if (on) {
               color = link.broken ? ink.bad : tracing ? ink.trace : ink.label;
               alpha = link.broken || tracing ? 0.95 : ink.dark ? 0.62 : 0.45;
-              width = tracing ? 2 : 1.6;
+              width = tracing ? 2 : 1.6 + link.load;
             } else if (lit) {
               alpha = 0.07;
             } else if (link.broken) {
@@ -685,6 +700,24 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
 
   // A new layout of marks, theme or focus is drawn on the next frame; a new focus also brings it into sight.
   useEffect(() => view.ask(), [view, dark, drawn, labels, spots]);
+  // Each reading with traffic sends its light along the line it was drawn on.
+  useEffect(() => {
+    const s = stateRef.current;
+    const lights = newLights(model, seenRef.current, scene?.links ?? null);
+    const layer = lightsRef.current;
+    if (lights.length === 0 || s.drag || s.glide || !mayLight(layer)) return;
+    for (const light of lights) {
+      for (const arc of s.arcs) {
+        if (arc.key !== light.key) continue;
+        const points: [number, number][] = [];
+        for (let index = 0; index < arc.points.length; index += 2) {
+          points.push([arc.points[index]!, arc.points[index + 1]!]);
+        }
+        fly(layer, points, light, scene !== null);
+      }
+    }
+    s.litAt = { ...s.camera };
+  }, [model, scene]);
   useEffect(() => view.look(), [view, scene, panelOpen]);
 
   const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -782,6 +815,7 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
       ref={boxRef}
     >
       <canvas aria-hidden='true' className='absolute inset-0 size-full' ref={canvasRef} />
+      <div aria-hidden='true' className='pointer-events-none absolute inset-0 overflow-hidden' ref={lightsRef} />
       <div aria-label={t('network.map.marks')} className='pointer-events-none absolute inset-0' onKeyDown={markKeys} role='group'>
         {spots.map((spot) => {
           const lit = scene?.places.has(spot.id) ?? false;

@@ -408,6 +408,8 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     getNetwork: vi.fn<ApiClient['getNetwork']>().mockResolvedValue(testNetwork),
     getNetworkPlaces: vi.fn<ApiClient['getNetworkPlaces']>().mockResolvedValue({ geo: {}, nodes: [], users: [] }),
     getNetworkProbes: vi.fn<ApiClient['getNetworkProbes']>().mockResolvedValue({ items: [] }),
+    traceNetworkLink: vi.fn<ApiClient['traceNetworkLink']>().mockResolvedValue({ address: '', host: '', hops: [], node_id: '', reached: false }),
+    getNetworkProbeHistory: vi.fn<ApiClient['getNetworkProbeHistory']>().mockResolvedValue({ bucket_seconds: 300, items: [] }),
     traceNetwork: vi.fn<ApiClient['traceNetwork']>().mockRejectedValue(new Error('not traced')),
     updateNetworkInbound: vi.fn<ApiClient['updateNetworkInbound']>().mockImplementation(async (nodeID, input) => ({
       node_id: nodeID, host: '', in_use: true, ...input,

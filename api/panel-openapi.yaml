@@ -1302,6 +1302,23 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/NetworkProbes"}}}
         default:
           $ref: "#/components/responses/Problem"
+  /network/probes/history:
+    get:
+      operationId: getNetworkProbeHistory
+      description: >-
+        The last day of how an entry reached one exit: the rounds of each five
+        minutes summed into a bucket, oldest first, leaving out the buckets
+        without a round. The panel keeps the history in memory and starts it
+        again when it restarts.
+      parameters:
+        - {name: entry_node_id, in: query, required: true, schema: {type: string, maxLength: 128}}
+        - {name: exit_id, in: query, required: true, schema: {type: string, maxLength: 128}}
+      responses:
+        "200":
+          description: The buckets.
+          content: {application/json: {schema: {$ref: "#/components/schemas/NetworkProbeHistory"}}}
+        default:
+          $ref: "#/components/responses/Problem"
   /network/trace:
     get:
       operationId: traceNetwork
@@ -1319,6 +1336,26 @@ paths:
         "200":
           description: The matched rule, the destination and each entry's route.
           content: {application/json: {schema: {$ref: "#/components/schemas/NetworkTrace"}}}
+        default:
+          $ref: "#/components/responses/Problem"
+  /network/route:
+    get:
+      operationId: traceNetworkLink
+      description: >-
+        One way of a link traced hop by hop, as traceroute sends UDP datagrams,
+        with every hop that answered located. Out, the entry traces to the
+        server its outbound to the exit dials; back, the exit traces to the
+        entry's host, which only a fleet exit can. A Linux node traces; others
+        answer route_trace_unsupported, and a node older than protocol minor
+        version 5 node_upgrade_required.
+      parameters:
+        - {name: entry_node_id, in: query, required: true, schema: {type: string, maxLength: 128}}
+        - {name: exit_id, in: query, required: true, schema: {type: string, maxLength: 128}}
+        - {name: direction, in: query, required: false, schema: {type: string, enum: [out, back], default: out}}
+      responses:
+        "200":
+          description: The route.
+          content: {application/json: {schema: {$ref: "#/components/schemas/NetworkLinkRoute"}}}
         default:
           $ref: "#/components/responses/Problem"
   /subscription/nodes:
@@ -3806,6 +3843,51 @@ components:
               round_trip_ms: {type: number, minimum: 0, description: "The median time an opened connection took; omitted when none opened."}
               measured_at: {type: string, format: date-time, description: When the panel received the round.}
               stale: {type: boolean, description: "The entry has sent no newer round for three rounds; this is its last."}
+    NetworkLinkRoute:
+      type: object
+      additionalProperties: false
+      required: [node_id, host, address, reached, hops]
+      properties:
+        node_id: {type: string, description: The fleet node that traced.}
+        host: {type: string, description: The host it traced to.}
+        address: {type: string, description: The address the host resolved to at the node.}
+        place: {$ref: "#/components/schemas/GeoPlace"}
+        reached: {type: boolean, description: Whether the address answered.}
+        hops:
+          type: array
+          maxItems: 30
+          description: >-
+            One hop for each time to live up to the address, or up to the last
+            hop that answered when the address did not.
+          items:
+            type: object
+            additionalProperties: false
+            required: [ttl, sent, received]
+            properties:
+              ttl: {type: integer, minimum: 1, maximum: 30}
+              address: {type: string, description: The address that answered; omitted when none did.}
+              sent: {type: integer, minimum: 1}
+              received: {type: integer, minimum: 0}
+              round_trip_ms: {type: number, minimum: 0, description: The median time an answer took.}
+              place: {$ref: "#/components/schemas/GeoPlace"}
+    NetworkProbeHistory:
+      type: object
+      additionalProperties: false
+      required: [bucket_seconds, items]
+      properties:
+        bucket_seconds: {type: integer, minimum: 1, description: How long each bucket spans.}
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [start, rounds, sent, received]
+            properties:
+              start: {type: string, format: date-time}
+              rounds: {type: integer, minimum: 1, description: The rounds summed.}
+              sent: {type: integer, minimum: 1, description: The connections tried.}
+              received: {type: integer, minimum: 0, description: The connections that opened.}
+              round_trip_ms: {type: number, minimum: 0, description: "The mean of the rounds' median times; omitted when no connection opened."}
     NetworkPlaces:
       type: object
       additionalProperties: false
@@ -4088,6 +4170,23 @@ components:
           type: [number, "null"]
           minimum: 0
           description: Download bytes per second over the same collector interval as upload_bytes_per_second; null when that interval is unavailable.
+        links:
+          type: array
+          maxItems: 256
+          description: >-
+            The node's traffic to each network exit over the same interval, for
+            the exits whose outbound it dialed in both samples and whose counters
+            did not fall: upload toward the exit, download back from it. Omitted
+            when there is none, which a node before protocol minor version 5
+            never has.
+          items:
+            type: object
+            additionalProperties: false
+            required: [exit_id, upload_bytes_per_second, download_bytes_per_second]
+            properties:
+              exit_id: {type: string, maxLength: 128}
+              upload_bytes_per_second: {type: number, minimum: 0}
+              download_bytes_per_second: {type: number, minimum: 0}
         accepted: {type: boolean}
     MetricsSnapshot:
       type: object

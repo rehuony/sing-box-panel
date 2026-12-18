@@ -177,6 +177,8 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network", "", http.StatusOK, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/places", "", http.StatusOK, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/probes", "", http.StatusOK, true, nil)
+	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/probes/history?entry_node_id=node_a&exit_id=node_b", "", http.StatusOK, true, nil)
+	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/route?entry_node_id=node_a&exit_id=node_b&direction=back", "", http.StatusNotFound, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/network/inbounds/"+strings.TrimPrefix(nodePath, "/api/v1/nodes/"),
 		`{"port":24443,"server_name":"www.example.com"}`, http.StatusNotFound, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/subscription/tokens", "", http.StatusOK, true, nil)

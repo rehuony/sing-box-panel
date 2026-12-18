@@ -63,6 +63,8 @@ func commandMinor(body nodeapi.CommandBody) uint32 {
 		return 1
 	case *nodeapi.Command_GetCoreSchema:
 		return 2
+	case *nodeapi.Command_TraceRoute:
+		return 5
 	}
 	return 0
 }

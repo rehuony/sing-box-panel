@@ -50,6 +50,9 @@ var nodeProblems = map[string]nodeProblem{
 	"update_unsupported":             {http.StatusConflict, "node_update_unsupported", "Node cannot update itself"},
 	"update_permission_denied":       {http.StatusConflict, "node_update_permission_denied", "Node cannot replace its binary"},
 	"update_in_progress":             {http.StatusConflict, "node_update_in_progress", "Node update in progress"},
+	"route_trace_unsupported":        {http.StatusConflict, "route_trace_unsupported", "Route tracing unsupported"},
+	"route_trace_host":               {http.StatusUnprocessableEntity, "route_trace_host_invalid", "Host cannot be traced"},
+	"route_trace_failed":             {http.StatusServiceUnavailable, "route_trace_failed", "Route trace failed"},
 }
 
 // writeNodeProblem reports a failed node command. Failures the node

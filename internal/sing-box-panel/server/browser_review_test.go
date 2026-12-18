@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -106,8 +107,9 @@ func TestBrowserReview(t *testing.T) {
 		}
 		nodeCount = count
 	}
+	var reviewFleet []*reviewNode
 	if fleetCount >= 0 {
-		go feedReviewFleet(ctx, commands.Telemetry, seedReviewFleet(t, db, fleetCount))
+		reviewFleet = seedReviewFleet(t, db, fleetCount)
 	} else {
 		// edge-tokyo publishes its inbounds from a configuration it ran
 		// before the review server started; edge-frankfurt never connected,
@@ -116,6 +118,24 @@ func TestBrowserReview(t *testing.T) {
 		testutil.CreateNode(t, db, "edge-frankfurt")
 	}
 	seedReviewSubscriptions(t, commands, db, nodeCount)
+	if fleetCount >= 0 {
+		// Entries count traffic to the exits the review rules send out of.
+		network, err := commands.Subscriptions.Network(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range reviewFleet {
+			node.links = map[string]telemetry.LinkBytes{}
+			for _, entry := range network.Entries {
+				for _, route := range entry.Routes {
+					if entry.NodeID == node.id && route.Kind == subscription.RouteNode && route.NodeID != node.id {
+						node.links[route.NodeID] = telemetry.LinkBytes{}
+					}
+				}
+			}
+		}
+		go feedReviewFleet(ctx, commands.Telemetry, reviewFleet)
+	}
 	handler := httpapi.NewHandler(httpapi.HandlerOptions{
 		Settings: configuration, Build: build, Services: commands,
 		Assets: os.DirFS("../../../web/apps/panel/dist"),
@@ -148,6 +168,8 @@ type reviewNode struct {
 	id, instance     string
 	index            int
 	upload, download int64
+	// links is what its core moved to each exit it sends traffic out of.
+	links map[string]telemetry.LinkBytes
 }
 
 // seedReviewFleet enrolls count fleet nodes in mixed states and returns the
@@ -279,6 +301,7 @@ func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*r
 			value.Traffic = &telemetry.NodeTraffic{
 				ActivationBundleID: fmt.Sprintf("bundle_review_%03d", node.index+1), PID: 1000 + node.index, ProcessStartToken: "token",
 				UploadTotal: node.upload, DownloadTotal: node.download, Connections: int64(node.index * 3 % 200), MemoryBytes: 64 << 20,
+				Links: maps.Clone(node.links),
 			}
 		}
 		_ = records.RecordNodeSample(ctx, node.id, node.instance, value)
@@ -308,6 +331,12 @@ func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*r
 				rate := int64(node.index%7+1) << 17
 				node.download += rate * 5
 				node.upload += rate * 5 / 3
+				for exit, moved := range node.links {
+					share := int64(len(exit)%3 + 1)
+					moved.Download += rate * 5 * share / 4
+					moved.Upload += rate * 5 * share / 12
+					node.links[exit] = moved
+				}
 				sample(node, at)
 			}
 		}

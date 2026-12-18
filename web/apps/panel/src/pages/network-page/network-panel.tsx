@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@shared/lib/utils';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
 import { Button } from '@shared/components/ui/button';
 import { ArrowRight, ArrowUpRight, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
@@ -10,13 +11,18 @@ import { formatBytes, formatRate, trafficDirectionText, trafficValueText } from 
 
 import type { GeoPlace, Network, NetworkTrace } from '@/api/api-client';
 
+import { queries } from '@/api/queries';
 import { periodUsage } from '@/utils/fleet-summary';
 import { nodeWindowPath } from '@/utils/shell-windows';
+import { useApiClient } from '@/api/api-client-context';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 import { formatLogTimeCompact } from '@/utils/format-time';
 
 import type { Focus, LinkReading, NetLink, NetModel, NetNode } from './network-model';
 
+import { LinkRoute } from './link-route';
+import { Section } from './panel-section';
+import { LatencyChart } from './latency-chart';
 import { cityOf, exitOf, placeName } from './network-model';
 
 /** A header action named by its tooltip. */
@@ -79,18 +85,6 @@ function Facts({ rows }: { rows: ([string, ReactNode, boolean?] | null)[] }) {
   );
 }
 
-function Section({ children, count, title }: { children: ReactNode; count?: number; title: string }) {
-  return (
-    <section>
-      <h3 className='mt-1 flex h-9 items-center gap-2 px-4 pt-2 text-xs font-medium text-muted-foreground'>
-        {title}
-        {count === undefined ? null : <span className='font-normal tabular-nums'>{count}</span>}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
 /** A live rate with its direction's arrow, in its series' colour unless zero. */
 function Rate({ direction, value }: { direction: 'download' | 'upload'; value: number }) {
   const { i18n } = useTranslation();
@@ -99,6 +93,17 @@ function Rate({ direction, value }: { direction: 'download' | 'upload'; value: n
       <span aria-hidden='true' className={trafficDirectionText[direction]}>{direction === 'download' ? '↓ ' : '↑ '}</span>
       <span className={trafficValueText(direction, value)}>{formatRate(value, i18n.language)}</span>
     </>
+  );
+}
+
+/** The entry's live traffic over a link: download, its busier way, with both ways on hover. */
+function LinkTraffic({ link }: { link: NetLink }) {
+  const { i18n } = useTranslation();
+  const { download, upload } = link.rate ?? { download: 0, upload: 0 };
+  return (
+    <span title={`↓ ${formatRate(download, i18n.language)} · ↑ ${formatRate(upload, i18n.language)}`}>
+      <Rate direction='download' value={download} />
+    </span>
   );
 }
 
@@ -289,7 +294,14 @@ function LinkPanel({ linkKey, model, network, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const client = useApiClient();
   const link = model.links.find(each => each.key === linkKey);
+  // The history is read only for a link its entry measures, and again with every few of its rounds.
+  const history = useQuery({
+    ...queries.networkProbeHistory(client, link?.from ?? '', link?.to ?? ''),
+    enabled: link?.reading !== undefined,
+    refetchInterval: 60_000,
+  });
   if (!link) return <Header onClose={onClose}>{null}</Header>;
   const from = model.nodes.get(link.from);
   const to = model.nodes.get(link.to);
@@ -305,11 +317,21 @@ function LinkPanel({ linkKey, model, network, onClose }: {
         items={[
           [t('network.panel.latency'), <Latency key='latency' link={link} />],
           [t('network.panel.loss'), <Loss key='loss' link={link} />],
-          [t('network.panel.sets'), link.sets.length],
+          [t('network.panel.live'), <LinkTraffic key='live' link={link} />],
         ]}
       />
       <div className='min-h-0 flex-1 overflow-y-auto pb-3'>
+        {history.data?.items.length
+          ? (
+              <Section title={t('network.panel.history')}>
+                <LatencyChart history={history.data} label={t('network.panel.history')} now={history.dataUpdatedAt} />
+              </Section>
+            )
+          : null}
         <Section count={link.sets.length} title={t('network.panel.carries')}><SetChips model={model} sets={link.sets} /></Section>
+        {from?.online
+          ? <LinkRoute back={!!to?.online && !to.imported} entry={link.from} exit={link.to} key={link.key} />
+          : null}
         <Facts
           rows={[
             [t('network.panel.kind'), to?.imported ? t('network.panel.imported') : 'VLESS Reality'],

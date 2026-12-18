@@ -122,6 +122,9 @@ func TestUpdateNeedsTheProtocolMinorThatHasIt(t *testing.T) {
 	if _, err := served.service.CoreSchema(t.Context(), old.id, "core"); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
 		t.Fatalf("core schema of a minor 0 node = %v, want ErrNodeUpgradeRequired", err)
 	}
+	if _, err := served.service.TraceRoute(t.Context(), old.id, "192.0.2.1"); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
+		t.Fatalf("route trace of a minor 0 node = %v, want ErrNodeUpgradeRequired", err)
+	}
 	// Commands of minor version 0 still reach it.
 	stopped := make(chan error, 1)
 	go func() {

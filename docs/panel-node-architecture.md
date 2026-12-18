@@ -116,15 +116,17 @@ node with the same major version and records its build version and minor
 version. Each command belongs to the minor version that added it, and the
 panel refuses to send a command to a node whose session names an older minor
 version, answering `node_upgrade_required` without contacting the node. The
-contract is at minor version 4. Minor version 1 adds the release endpoint,
+contract is at minor version 5. Minor version 1 adds the release endpoint,
 `UpdateNode` and the state report's last update attempt; minor version 2 adds
 `GetCoreSchema`, which runs the installed core's `sing-box schema` for a core of a
 line that has it and returns its output, at most 3 MiB; and minor version 3 adds
 the core log retention, in `Welcome` and as `CoreLogPolicy`, which the panel
 sends only to nodes of that minor version; minor version 4 adds `ProbeReport`,
 in which a node reports every 30 seconds how it reached the network exits of its
-applied configuration, the outbounds tagged `sbp:` and the exit's ID. Every other
-command is in minor version 0.
+applied configuration, the outbounds tagged `sbp:` and the exit's ID; and minor
+version 5 adds `TraceRoute`, which traces the way to a host hop by hop, and
+the traffic counters' `links`, what the core moved to each network exit. Every
+other command is in minor version 0.
 A breaking change moves to a new package.
 
 The release endpoint authenticates on its own, apart from the session, so the

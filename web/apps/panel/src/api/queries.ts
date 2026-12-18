@@ -95,6 +95,19 @@ export const queries = {
   networkProbes: (client: ApiClient) => queryOptions({
     queryKey: ['network', 'probes'], queryFn: ({ signal }) => client.getNetworkProbes(signal), staleTime: 15_000,
   }),
+  /** One way of a link traced hop by hop; a trace sends some hundred datagrams, so it is kept a while. */
+  networkLinkRoute: (client: ApiClient, entryNodeID: string, exitID: string, direction: 'back' | 'out') => queryOptions({
+    queryKey: ['network', 'route', entryNodeID, exitID, direction],
+    queryFn: ({ signal }) => client.traceNetworkLink(entryNodeID, exitID, direction, signal),
+    retry: false,
+    staleTime: 300_000,
+  }),
+  /** The last day of one link's measurements, in five-minute buckets. */
+  networkProbeHistory: (client: ApiClient, entryNodeID: string, exitID: string) => queryOptions({
+    queryKey: ['network', 'probes', 'history', entryNodeID, exitID],
+    queryFn: ({ signal }) => client.getNetworkProbeHistory(entryNodeID, exitID, signal),
+    staleTime: 60_000,
+  }),
   /** The one subscription configuration. */
   profile: (client: ApiClient) => queryOptions({ queryKey: ['profile'], queryFn: ({ signal }) => client.getSubscriptionProfile(signal), staleTime: 5_000 }),
   sources: (client: ApiClient) => queryOptions({

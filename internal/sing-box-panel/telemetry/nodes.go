@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -47,6 +49,23 @@ type NodeTraffic struct {
 	DownloadTotal      int64
 	Connections        int64
 	MemoryBytes        int64
+	// Links holds what the core moved to each network exit by the exit's
+	// ID, counted since the node's first reading of the process.
+	Links map[string]LinkBytes
+}
+
+// LinkBytes is what an entry's core sent to an exit and received from it.
+type LinkBytes struct {
+	Upload   int64
+	Download int64
+}
+
+// LinkRate is an entry's traffic to one exit over the interval of its live
+// rates: upload toward the exit, download back from it.
+type LinkRate struct {
+	ExitID                 string  `json:"exit_id"`
+	UploadBytesPerSecond   float64 `json:"upload_bytes_per_second"`
+	DownloadBytesPerSecond float64 `json:"download_bytes_per_second"`
 }
 
 // NodeSample is one metrics sample a node reported.
@@ -69,7 +88,12 @@ type LiveTrafficSample struct {
 	DownloadTotal          int64     `json:"download_total"`
 	UploadBytesPerSecond   *float64  `json:"upload_bytes_per_second"`
 	DownloadBytesPerSecond *float64  `json:"download_bytes_per_second"`
-	Accepted               bool      `json:"accepted"`
+	// Links holds the rate to each exit the core reached in both samples
+	// of the interval, by exit ID.
+	Links    []LinkRate `json:"links,omitempty"`
+	Accepted bool       `json:"accepted"`
+	// links is the sample's counters, the base of the next one's rates.
+	links map[string]LinkBytes
 }
 
 // AppliedBundle is what a node reports it applied.
@@ -198,7 +222,7 @@ func (service *Service) RecordNodeSample(ctx context.Context, nodeID, instanceID
 	current := &LiveTrafficSample{
 		ActivationBundleID: traffic.ActivationBundleID, PID: traffic.PID, ProcessStartToken: traffic.ProcessStartToken,
 		SampledAt: sample.SampledAt.UTC(), MemoryBytes: traffic.MemoryBytes, ActiveConnections: traffic.Connections,
-		UploadTotal: traffic.UploadTotal, DownloadTotal: traffic.DownloadTotal, Accepted: true,
+		UploadTotal: traffic.UploadTotal, DownloadTotal: traffic.DownloadTotal, Accepted: true, links: traffic.Links,
 	}
 	previous := live.traffic
 	sameProcess := previous != nil && previous.PID == current.PID && previous.ProcessStartToken == current.ProcessStartToken &&
@@ -215,6 +239,9 @@ func (service *Service) RecordNodeSample(ctx context.Context, nodeID, instanceID
 			download := float64(current.DownloadTotal-previous.DownloadTotal) / elapsed.Seconds()
 			current.UploadBytesPerSecond, current.DownloadBytesPerSecond = &upload, &download
 		}
+	}
+	if sameProcess {
+		current.Links = linkRates(previous.links, current.links, current.SampledAt.Sub(previous.SampledAt))
 	}
 	persist := !sameProcess || live.persistedAt.IsZero() || current.SampledAt.Sub(live.persistedAt) >= trafficPersistInterval
 	live.traffic, live.trafficCurrent = current, true
@@ -369,4 +396,23 @@ func (service *Service) NodeMetrics(ctx context.Context, node store.Node, applie
 	}
 	result.Available = true
 	return result, nil
+}
+
+// linkRates is the rate to each exit over elapsed, for the exits whose
+// counters did not fall: an exit the earlier sample lacks had moved nothing
+// yet, and one whose counters fell was counted again from a new node start.
+func linkRates(before, after map[string]LinkBytes, elapsed time.Duration) []LinkRate {
+	if elapsed <= 0 || elapsed > maximumLiveRateGap {
+		return nil
+	}
+	var rates []LinkRate
+	for _, exit := range slices.Sorted(maps.Keys(after)) {
+		was, now := before[exit], after[exit]
+		if now.Upload < was.Upload || now.Download < was.Download {
+			continue
+		}
+		rates = append(rates, LinkRate{ExitID: exit, UploadBytesPerSecond: float64(now.Upload-was.Upload) / elapsed.Seconds(),
+			DownloadBytesPerSecond: float64(now.Download-was.Download) / elapsed.Seconds()})
+	}
+	return rates
 }

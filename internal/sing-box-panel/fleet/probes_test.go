@@ -48,9 +48,26 @@ func TestRecordProbesKeepsEachEntrysLatestRound(t *testing.T) {
 		!probes[0].MeasuredAt.Equal(now) || probes[0].Stale || probes[1].EntryNodeID != "jp" || probes[1].Received != 3 {
 		t.Fatalf("Probes() = %+v", probes)
 	}
+	// hk measured de in two rounds of the same five minutes: one bucket, its time their mean.
+	history := service.ProbeHistory("hk", "de")
+	if len(history) != 1 || history[0].Rounds != 2 || history[0].Sent != 8 || history[0].Received != 6 ||
+		*history[0].RoundTrip != 185*time.Millisecond || service.ProbeHistory("hk", "imported")[0].RoundTrip != nil {
+		t.Fatalf("ProbeHistory() = %+v", history)
+	}
 	// An entry that stops reporting keeps its last round, marked once three rounds pass.
 	now = now.Add(3*nodeapi.ProbeInterval + time.Second)
 	if probes := service.Probes(); len(probes) != 2 || !probes[0].Stale || !probes[1].Stale {
 		t.Fatalf("Probes() later = %+v", probes)
+	}
+	// A day later the history is gone, and the next round starts it again.
+	now = now.Add(24 * time.Hour)
+	if history := service.ProbeHistory("hk", "de"); len(history) != 0 {
+		t.Fatalf("ProbeHistory() a day later = %+v", history)
+	}
+	if err := service.recordProbes("hk", &nodeapi.ProbeReport{Results: []*nodeapi.ProbeResult{result("de", 4, 170*time.Millisecond)}}); err != nil {
+		t.Fatal(err)
+	}
+	if history := service.ProbeHistory("hk", "de"); len(history) != 1 || history[0].Rounds != 1 || service.probes.history["hk"]["imported"] != nil {
+		t.Fatalf("ProbeHistory() after a new round = %+v", history)
 	}
 }

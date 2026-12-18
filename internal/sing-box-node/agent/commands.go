@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/rehuony/sing-box-panel/internal/coreartifact"
@@ -180,6 +181,12 @@ func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nod
 			return failure(err)
 		}
 		return &nodeapi.Result_CoreSchema{CoreSchema: &nodeapi.CoreSchemaOutcome{Schema: schema}}
+	case *nodeapi.Command_TraceRoute:
+		route, err := host.TraceRoute(ctx, body.TraceRoute.GetHost())
+		if err != nil {
+			return failure(err)
+		}
+		return &nodeapi.Result_Route{Route: routeOutcome(route)}
 	case *nodeapi.Command_InstallCore:
 		return executor.installCore(ctx, body.InstallCore)
 	case *nodeapi.Command_UpdateNode:
@@ -448,4 +455,19 @@ func coreLogFiles(files []corelogs.File) []*nodeapi.CoreLogFile {
 		})
 	}
 	return result
+}
+
+func routeOutcome(route host.Route) *nodeapi.RouteOutcome {
+	outcome := &nodeapi.RouteOutcome{Address: route.Address.String(), Reached: route.Reached}
+	for _, hop := range route.Hops {
+		value := &nodeapi.RouteHop{Ttl: uint32(hop.TTL), Sent: uint32(hop.Sent), Received: uint32(hop.Received)}
+		if hop.Address.IsValid() {
+			value.Address = hop.Address.String()
+		}
+		if hop.Received > 0 {
+			value.RoundTrip = durationpb.New(hop.RoundTrip)
+		}
+		outcome.Hops = append(outcome.Hops, value)
+	}
+	return outcome
 }

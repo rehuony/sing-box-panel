@@ -5,7 +5,10 @@ package subscription
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/netip"
+	"slices"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 )
@@ -167,4 +170,58 @@ func (application *Service) TraceNetwork(ctx context.Context, target string) (Ne
 		}
 	}
 	return trace, nil
+}
+
+// Why a link's way cannot be traced.
+var (
+	ErrLinkNotFound   = errors.New("no entry sends traffic out of this node")
+	ErrLinkUntraced   = errors.New("this way of the link cannot be traced")
+	errLinkHostAbsent = fmt.Errorf("%w: the node to trace to has no known address", ErrLinkUntraced)
+)
+
+// LinkRoute names the node that traces one way of a link and the host it
+// traces to. Out, the entry traces to the server its outbound to the exit
+// dials; an imported exit reached through another outbound is not traced.
+// Back, the exit, which must be a fleet node, traces to the entry's host.
+func (application *Service) LinkRoute(ctx context.Context, entry, exit string, back bool) (string, string, error) {
+	input, err := application.networkInput(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if !slices.ContainsFunc(input.routes(entry), func(route NetworkRoute) bool {
+		return route.Kind == RouteNode && route.NodeID == exit && exit != entry
+	}) {
+		return "", "", ErrLinkNotFound
+	}
+	exitHost, fleetExit := input.hosts[exit]
+	switch {
+	case back && !fleetExit:
+		return "", "", fmt.Errorf("%w: an imported node cannot trace back", ErrLinkUntraced)
+	case back:
+		if input.hosts[entry] == "" {
+			return "", "", errLinkHostAbsent
+		}
+		return exit, input.hosts[entry], nil
+	case fleetExit:
+		if exitHost == "" {
+			return "", "", errLinkHostAbsent
+		}
+		return entry, exitHost, nil
+	}
+	chain, problem := input.importedChain(exit)
+	if problem != "" || len(chain) != 1 {
+		return "", "", fmt.Errorf("%w: the entry reaches the exit through another outbound", ErrLinkUntraced)
+	}
+	var outbound struct {
+		Server string `json:"server"`
+	}
+	if json.Unmarshal(chain[0].Outbound, &outbound) != nil || outbound.Server == "" {
+		return "", "", errLinkHostAbsent
+	}
+	return entry, outbound.Server, nil
+}
+
+// LocateAddress is where address is, or nil when it is not located.
+func (application *Service) LocateAddress(address netip.Addr) *geo.Place {
+	return application.locate(address)
 }

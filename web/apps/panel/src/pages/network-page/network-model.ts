@@ -46,6 +46,13 @@ export interface LinkReading {
   roundTripMs?: number;
 }
 
+/** An entry's traffic to an exit in bytes a second, upload toward the exit, and when the entry read it. */
+export interface LinkRate {
+  at: string;
+  upload: number;
+  download: number;
+}
+
 /** A link from an entry to the node it sends some rule sets out of. */
 export interface NetLink {
   to: string;
@@ -53,6 +60,8 @@ export interface NetLink {
   from: string;
   /** Offline, or the entry's latest current reading opened no connection. */
   broken: boolean;
+  /** What the entry moved to the exit and back over its latest live interval; absent while it has no reading. */
+  rate?: LinkRate;
   /** One end is offline. */
   offline: boolean;
   /** Absent while the entry has not measured it: an exit it reaches over UDP or through another node. */
@@ -125,6 +134,12 @@ export function buildModel({ fleet, network, places, pool, probes, sets, tokens 
     link.reading = { received: probe.received, roundTripMs: probe.round_trip_ms, sent: probe.sent, stale: probe.stale };
   }
   for (const link of links.values()) {
+    const live = nodes.get(link.from)?.status?.metrics.live_sample;
+    const rate = live?.links?.find(each => each.exit_id === link.to);
+    if (live && rate) {
+      const { download_bytes_per_second: download, upload_bytes_per_second: upload } = rate;
+      link.rate = { at: live.sampled_at, download, upload };
+    }
     link.offline = !nodes.get(link.from)?.online || !nodes.get(link.to)?.online;
     link.broken = link.offline || (link.reading !== undefined && !link.reading.stale && link.reading.received === 0);
   }

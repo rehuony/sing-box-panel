@@ -5,8 +5,10 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/fleet"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/subscription"
 )
@@ -74,6 +76,95 @@ func (handler *Handler) getNetworkProbes(w http.ResponseWriter, request *http.Re
 		items = append(items, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// probeBucketView is a bucket with its round trip in milliseconds.
+type probeBucketView struct {
+	fleet.ProbeBucket
+	RoundTripMS *float64 `json:"round_trip_ms,omitempty"`
+}
+
+func (handler *Handler) getNetworkProbeHistory(w http.ResponseWriter, request *http.Request) {
+	query, ok := strictCoreQuery(w, request, "entry_node_id", "exit_id")
+	if !ok {
+		return
+	}
+	entry, exit := query.Get("entry_node_id"), query.Get("exit_id")
+	if entry == "" || exit == "" {
+		writeProblem(w, request, http.StatusBadRequest, "query_invalid", "Query invalid", "Name the entry and the exit.")
+		return
+	}
+	items := []probeBucketView{}
+	for _, bucket := range handler.services.Fleet.ProbeHistory(entry, exit) {
+		view := probeBucketView{ProbeBucket: bucket}
+		if bucket.RoundTrip != nil {
+			view.RoundTripMS = new(float64(bucket.RoundTrip.Microseconds()) / 1000)
+		}
+		items = append(items, view)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bucket_seconds": int(fleet.ProbeBucketSpan.Seconds()), "items": items})
+}
+
+// linkRouteView is one way of a link traced hop by hop: the node that traced
+// it, the host it traced to, and where each hop that answered is.
+type linkRouteView struct {
+	NodeID  string         `json:"node_id"`
+	Host    string         `json:"host"`
+	Address string         `json:"address"`
+	Place   *geo.Place     `json:"place,omitempty"`
+	Reached bool           `json:"reached"`
+	Hops    []routeHopView `json:"hops"`
+}
+
+type routeHopView struct {
+	fleet.RouteHop
+	RoundTripMS *float64   `json:"round_trip_ms,omitempty"`
+	Place       *geo.Place `json:"place,omitempty"`
+}
+
+func (handler *Handler) traceNetworkLink(w http.ResponseWriter, request *http.Request) {
+	query, ok := strictCoreQuery(w, request, "entry_node_id", "exit_id", "direction")
+	if !ok {
+		return
+	}
+	entry, exit, direction := query.Get("entry_node_id"), query.Get("exit_id"), query.Get("direction")
+	if entry == "" || exit == "" || (direction != "" && direction != "out" && direction != "back") {
+		writeProblem(w, request, http.StatusBadRequest, "query_invalid", "Query invalid", "Name the entry and the exit, and a direction of out or back.")
+		return
+	}
+	nodeID, host, err := handler.services.Subscriptions.LinkRoute(request.Context(), entry, exit, direction == "back")
+	switch {
+	case errors.Is(err, subscription.ErrLinkNotFound):
+		writeProblem(w, request, http.StatusNotFound, "network_link_not_found", "Link not found", "No entry sends traffic out of this node.")
+		return
+	case errors.Is(err, subscription.ErrLinkUntraced):
+		writeProblem(w, request, http.StatusConflict, "network_link_untraced", "Link cannot be traced", err.Error())
+		return
+	case err != nil:
+		writeSubscriptionProblem(w, request, "network_trace_failed", err)
+		return
+	}
+	route, err := handler.services.Fleet.TraceRoute(request.Context(), nodeID, host)
+	if err != nil {
+		writeNodeProblem(w, request, "route_trace_failed", err)
+		return
+	}
+	view := linkRouteView{NodeID: nodeID, Host: host, Address: route.Address, Reached: route.Reached, Hops: []routeHopView{}}
+	locate := func(text string) *geo.Place {
+		if address, err := netip.ParseAddr(text); err == nil {
+			return handler.services.Subscriptions.LocateAddress(address)
+		}
+		return nil
+	}
+	view.Place = locate(route.Address)
+	for _, hop := range route.Hops {
+		hopView := routeHopView{RouteHop: hop, Place: locate(hop.Address)}
+		if hop.RoundTrip != nil {
+			hopView.RoundTripMS = new(float64(hop.RoundTrip.Microseconds()) / 1000)
+		}
+		view.Hops = append(view.Hops, hopView)
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (handler *Handler) getNetworkPlaces(w http.ResponseWriter, request *http.Request) {

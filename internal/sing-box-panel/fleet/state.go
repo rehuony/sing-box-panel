@@ -445,7 +445,26 @@ func nodeSample(sample *nodeapi.MetricsSample, now time.Time) telemetry.NodeSamp
 			ActivationBundleID: traffic.GetBundleId(), PID: int(traffic.GetPid()), ProcessStartToken: traffic.GetProcessStartToken(),
 			UploadTotal: int64(traffic.GetUploadBytes()), DownloadTotal: int64(traffic.GetDownloadBytes()),
 			Connections: int64(traffic.GetConnections()), MemoryBytes: int64(traffic.GetMemoryBytes()),
+			Links: linkBytes(traffic.GetLinks()),
 		}
+	}
+	return result
+}
+
+// linkBytes reads a sample's link counters, or none when any is malformed:
+// they only feed live rates, so the rest of the sample still counts.
+func linkBytes(links []*nodeapi.LinkCounters) map[string]telemetry.LinkBytes {
+	if len(links) == 0 || len(links) > nodeapi.MaximumExits {
+		return nil
+	}
+	result := make(map[string]telemetry.LinkBytes, len(links))
+	for _, link := range links {
+		exit := link.GetExitId()
+		if _, repeated := result[exit]; repeated || exit == "" || !boundedText(exit, nodeapi.MaximumExitIDBytes) ||
+			link.GetUploadBytes() > maximumCounter || link.GetDownloadBytes() > maximumCounter {
+			return nil
+		}
+		result[exit] = telemetry.LinkBytes{Upload: int64(link.GetUploadBytes()), Download: int64(link.GetDownloadBytes())}
 	}
 	return result
 }

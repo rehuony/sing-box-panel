@@ -450,7 +450,21 @@ took. Exits reached over UDP, with a QUIC transport or through another outbound
 are not measured. The panel keeps each node's latest round in memory, marks it
 stale once three rounds pass without a newer one, and has none after it restarts
 until the nodes report again. `GET /network/probes` answers the latest rounds;
-a link whose current round opened nothing is shown as broken.
+a link whose current round opened nothing is shown as broken. The panel also
+sums each link's rounds into five-minute buckets and keeps a day of them in
+memory, which a restart loses; `GET /network/probes/history` answers one link's
+buckets and the link's panel draws them as its last 24 hours. A link's live
+traffic is its entry's `live_sample.links` rate for the exit, so it follows the
+entry's sampling, every ten seconds unless the entry's own metrics are viewed.
+
+`GET /network/route` traces one way of a link hop by hop. Out, the entry traces
+to the server its outbound to the exit dials, which an imported exit reached
+through another outbound has none of; back, a fleet exit traces to the entry's
+host. The node sends UDP datagrams with each time to live up to 30, three each
+and all at once, and reads the ICMP errors they draw from its sockets' error
+queues, which needs no privilege but only Linux offers; a node elsewhere
+answers `route_trace_unsupported`. The panel places every hop that answered and
+names the network most hops belong to as the link's carrier.
 
 ## Target renderers
 
@@ -654,7 +668,12 @@ otherwise. A first sample, process change, decrease, or interval over fifteen
 seconds has no rate. The node reads its counters and reports on separate
 clocks, so it may report one reading twice: the repeat changes nothing. A
 sample without traffic hides the live sample until the next reading, whose rate
-still spans the gap. Existing cumulative fields remain available; the bundled Web client
+still spans the gap. Its `links` give the same interval's rate to each network
+exit: every second the node adds what each open connection moved since its last
+reading to the outbound that dials it, the first of the connection's chain, and
+reports the outbounds tagged `sbp:` by exit ID. Those counts start at the node's
+first reading of the process and miss what a connection moved between its last
+reading and closing, so they serve live rates only. Existing cumulative fields remain available; the bundled Web client
 uses the new rate fields directly. Live samples do not enter the persisted accounting totals.
 Collector availability and historical sampling quality remain separate from
 recorded period usage. Snapshots use narrow runtime

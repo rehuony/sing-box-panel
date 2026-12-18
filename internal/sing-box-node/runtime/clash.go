@@ -36,6 +36,16 @@ type ClashSample struct {
 	Connections   int64
 	UploadTotal   int64
 	DownloadTotal int64
+	Flows         []ClashFlow
+}
+
+// ClashFlow is one open connection: the outbound that dials it, the first
+// of its chain, and what it has moved so far.
+type ClashFlow struct {
+	ID       string
+	Outbound string
+	Upload   int64
+	Download int64
 }
 
 // ParseClashEndpoint reads the final startup bytes without rewriting them. Both
@@ -129,10 +139,15 @@ func normalizeVersion(raw string) (string, error) {
 
 func (client *ClashClient) Connections(ctx context.Context) (ClashSample, error) {
 	var response struct {
-		Memory        int64             `json:"memory"`
-		UploadTotal   int64             `json:"uploadTotal"`
-		DownloadTotal int64             `json:"downloadTotal"`
-		Connections   []json.RawMessage `json:"connections"`
+		Memory        int64 `json:"memory"`
+		UploadTotal   int64 `json:"uploadTotal"`
+		DownloadTotal int64 `json:"downloadTotal"`
+		Connections   []struct {
+			ID       string   `json:"id"`
+			Upload   int64    `json:"upload"`
+			Download int64    `json:"download"`
+			Chains   []string `json:"chains"`
+		} `json:"connections"`
 	}
 	if err := client.get(ctx, "/connections", &response); err != nil {
 		return ClashSample{}, err
@@ -140,10 +155,20 @@ func (client *ClashClient) Connections(ctx context.Context) (ClashSample, error)
 	if response.Memory < 0 || response.UploadTotal < 0 || response.DownloadTotal < 0 {
 		return ClashSample{}, fmt.Errorf("%w: counters are invalid", ErrClashUnavailable)
 	}
-	return ClashSample{
+	sample := ClashSample{
 		Memory: response.Memory, Connections: int64(len(response.Connections)),
 		UploadTotal: response.UploadTotal, DownloadTotal: response.DownloadTotal,
-	}, nil
+	}
+	for _, connection := range response.Connections {
+		// The core lists a connection's chain from the outbound that dials back to the one its rule chose.
+		if connection.ID == "" || len(connection.Chains) == 0 || connection.Upload < 0 || connection.Download < 0 {
+			continue
+		}
+		sample.Flows = append(sample.Flows, ClashFlow{
+			ID: connection.ID, Outbound: connection.Chains[0], Upload: connection.Upload, Download: connection.Download,
+		})
+	}
+	return sample, nil
 }
 
 func (client *ClashClient) get(ctx context.Context, path string, destination any) error {
