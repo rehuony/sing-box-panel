@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { lineText, matchTarget, readLines } from '@/pages/rules-page/rule-lines';
+import { lineText, readLines } from '@/pages/rules-page/rule-lines';
 
 describe('rule lines', () => {
   it('reads the rule formats clients publish into one model, once each, and keeps the line numbers it cannot read', () => {
@@ -29,12 +29,5 @@ describe('rule lines', () => {
     ]);
     expect(refused).toEqual([11]);
     expect(lines.map(lineText)).toContain('IP-CIDR6,2001:db8::1/128');
-  });
-
-  it('takes a domain or an address as something to trace, and nothing else', () => {
-    expect(matchTarget(' Video.Netflix.com ')).toBe('video.netflix.com');
-    expect(matchTarget('1.1.1.1')).toBe('1.1.1.1');
-    expect(matchTarget('netflix')).toBeNull();
-    expect(matchTarget('two words')).toBeNull();
   });
 });

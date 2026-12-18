@@ -8,12 +8,14 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/rehuony/sing-box-panel/internal/buildinfo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/auth"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/backup"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/corecache"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/fleet"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/nodeconfig"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/releases"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/settings"
@@ -35,6 +37,9 @@ type Services struct {
 	Fleet         *fleet.Service
 	Releases      *releases.Service
 	Backups       *backup.Service
+	// Geo locates addresses with the geolocation databases in the data
+	// directory; its owner closes it.
+	Geo *geo.Service
 }
 
 // Options adjusts the composition.
@@ -68,6 +73,8 @@ func New(database *store.Store, configuration settings.Settings, options Options
 	panelReleases := releases.New(options.Build, configuration.DataDir, panelSettings, records, releaseOptions)
 	subscriptions := subscription.New(database, panelSettings, records, subscription.Options{})
 	configs.SetNetwork(subscriptions)
+	locator := geo.New(filepath.Join(configuration.DataDir, geo.DirectoryName), geo.Options{})
+	subscriptions.SetLocator(locator)
 	nodes = fleet.New(database, panelSettings, records, configs, cores, fleet.Options{
 		Build: options.Build, Releases: panelReleases, PublicationChanged: subscriptions.RequestPoolSync,
 	})
@@ -80,6 +87,7 @@ func New(database *store.Store, configuration settings.Settings, options Options
 		Telemetry:     records,
 		Fleet:         nodes,
 		Releases:      panelReleases,
+		Geo:           locator,
 		Backups: backup.New(backup.Options{
 			DataDir: configuration.DataDir, SettingsPath: configuration.Path(), PanelVersion: options.Build.Version,
 			Document: panelSettings.SavedDocument, PanelID: database.CurrentPanelID,

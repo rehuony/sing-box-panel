@@ -9,9 +9,9 @@ import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@shared/components/ui/popover';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 
-import type { RuleSetIconKey } from './rule-set-icons';
+import type { RuleSetIconKey } from '@/constants/rule-set-icons';
 
-import { RULE_SET_ICON_SECTIONS, RULE_SET_ICONS, ruleSetIcon } from './rule-set-icons';
+import { RULE_SET_ICON_SECTIONS, RULE_SET_ICONS, ruleSetIcon } from '@/constants/rule-set-icons';
 
 const COLUMNS = 8;
 

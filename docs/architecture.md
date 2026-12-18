@@ -77,7 +77,7 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | | `webauth` | What both management APIs share: Argon2id password hashing, login admission with its rate limits and deadline, origin and CSRF checks, and security headers |
 | Node (`internal/sing-box-node/`) | `cli` | The node's command tree: `version`, `enroll`, `update`, `server`, `config`, `system`, `systemd` and `completion` |
 | | `settings` | The node's settings file (console address, external origin, data directory and console password hash) and the enrollment in its data directory (panel URL, IDs and the Ed25519 identity key) |
-| | `agent` | Enrollment, the link that holds it with the session's state, the authenticated session with the panel, with reconnection, the command executor with its idempotent results, and the readings the console shows; the node only dials out |
+| | `agent` | Enrollment, the link that holds it with the session's state, the authenticated session with the panel, with reconnection, the command executor with its idempotent results, the readings the console shows and the measurements of its network exits; the node only dials out |
 | | `httpapi` | The console API: password login, the link's status with the node's readings, enrollment and unenrollment |
 | | `systemd` | The node's unit templates and its settings file as the state of its systemd installation: data directory and created settings |
 | | `store` | Node SQLite: received configuration revisions, installed cores, checked startup artifacts, activation bundles, runtime intents, observations and history, the traffic checkpoint and command results |
@@ -94,6 +94,7 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | | `corecache` | Upstream catalog discovery, staged core uploads and the verified archive cache that nodes install from |
 | | `schema` | Configuration schema preparation for the editor and the panel's checks: the embedded reviewed 1.13 schema and the schemas nodes' cores print, with the presentation overlay |
 | | `nodeconfig` | Each node's editable configuration file, canonical revisions, a core's configuration schema and its support, preview and the schema check before a command |
+| | `geo` | The DB-IP City Lite and ASN Lite databases the panel downloads each month into its data directory, and the place and network of a public address or host |
 | | `subscription` | The node pool and its synchronization, sources and their parsers, inbound conversion, the rules and their remote lists, the subscription configuration, keys and renderers, preview and `/sub` delivery |
 | | `fleet` | The node registry, enrollment codes, the node endpoints beside the Web application under the base path, authenticated node sessions, the typed commands sent over them and the protocol minor version each needs, batch commands over many nodes, node updates and the release stream they fetch, the shared fleet snapshot and the short-lived grants under which nodes fetch cached archives |
 | | `releases` | The panel's releases: the verified cache of the node release of the panel's version that nodes update from, and the panel's own update checks and updates |
@@ -166,7 +167,8 @@ panel:corecache    -> atomicfile, coreartifact, jsonstrict, netguard,
                       panel:settings, panel:store, panel:telemetry, singbox
 panel:nodeconfig   -> configuration, panel:corecache, panel:schema,
                       panel:store, singbox
-panel:subscription -> configuration, database, jsonstrict, netguard,
+panel:geo          -> netguard
+panel:subscription -> configuration, database, netguard, nodeapi, panel:geo,
                       panel:settings, panel:store, panel:telemetry, singbox
 panel:releases     -> buildinfo, release, selfupdate, panel:settings,
                       panel:store, panel:telemetry, systemd
@@ -176,7 +178,7 @@ panel:fleet        -> buildinfo, configuration, database, nodeapi,
 panel:backup       -> database, jsonstrict, settingsfile, panel:settings,
                       panel:store
 panel:app          -> buildinfo, panel:auth, panel:backup, panel:corecache,
-                      panel:fleet, panel:nodeconfig, panel:releases,
+                      panel:fleet, panel:geo, panel:nodeconfig, panel:releases,
                       panel:settings, panel:store, panel:subscription,
                       panel:systemd, panel:telemetry, systemd
 panel:httpapi      -> buildinfo, configuration, coreartifact, jsonstrict,
@@ -195,7 +197,7 @@ panel:cli          -> buildinfo, cliui, nodeapi, pathguard, procctl,
                       panel:fleet, panel:installation, panel:settings,
                       panel:store, panel:systemd, systemd, webauth
 panel:server       -> buildinfo, cliui, procctl, panel:app, panel:backup,
-                      panel:corecache, panel:fleet, panel:httpapi,
+                      panel:corecache, panel:fleet, panel:geo, panel:httpapi,
                       panel:installation, panel:releases, panel:settings,
                       panel:store, panel:subscription, panel:telemetry,
                       systemd
@@ -313,6 +315,7 @@ below exercise the corresponding source, API and runtime boundaries.
 | RULE-02 | Remote lists (`geosite:`, `geoip:`, http(s) links) downloaded by the panel daily, retried hourly, at most 16 MiB and 500,000 matches, keeping the last good matches; each list's state beside its line; a domain or address in the search traces the set and line it matches | Rule list refresh in the background loop; `/rules/match`; rule set files under the key | Every common list form; failed downloads keep matches; trace through lists | implemented |
 | PROF-01 | One subscription configuration: name, entry nodes, entry choice, update interval, DNS for direct domains, LAN direct and STUN blocking; saved from the strip with an unsaved count; the saved configuration previewed for each client with the nodes it cannot take; fleet nodes that publish nothing shown as a strip warning | `/subscription/profile` with If-Match, `/subscription/preview`; one renderer per client from the panel's templates | Preview equals delivery; each choice shapes each client; clients carry only the entries and keep only direct and blocked traffic | implemented |
 | NET-01 | One node network: an entry sends each rule set out of itself, out of a fleet node over a direct VLESS Reality link, or out of an imported node; an exit's network inbound with its port and handshake site in the node's settings; saving what changes the network offers to restart the nodes that run an older configuration | `/network`, `/network/inbounds/{nodeId}`; the configuration sent is the saved one with the network's part as its own revision | Overlay valid against the reviewed schema; reserved `sbp:` tags; unreachable nodes fall back to the backup or the entry; seeding strips the network's part | implemented |
+| NET-02 | The network window: a map of the fleet nodes, imported exits and keys placed by DB-IP Lite, and a topology of entries and exits with idle nodes folded; focusing a node, key or link dims the rest and opens its details; a domain, link or address in the search traces where its traffic leaves from every entry; each link's latency and loss as its entry measures them | `/network/places`, `/network/trace`, `/network/probes`; the panel's monthly geolocation download; `ProbeReport` from nodes every 30 seconds | Monthly download with fallback and kept databases; public addresses only; trace equals the rule match and routes; probe bounds and staleness | implemented |
 | SET-01 | One page of settings cards; shared draft, changed-row count, revert and save, validation that focuses the invalid field; backups by category on demand and on a schedule, listed with what they hold, download and delete; restores picked from them or a file, checked whole, of the categories chosen, with the repairs to the rest shown first, applied before the panel next opens its databases | Panel settings API/storage/bootstrap separation; backup archive version 6 with a readable manifest, `/panel/backups` and `/panel/restores` | Authenticated update, optimistic concurrency, invalid inputs, secrets redacted; tampered, newer and foreign backups and altered manifests refused; every table in one category; plan equals the applied repair; sessions never restored; nothing left out readable in a backup's file, running or stopped; scheduled history restored without raw samples | implemented |
 | SET-02 | Listen/address/domain, administrator credentials and optional GitHub token; independent email/new-password drafts, shared save; server-only secrets | Bootstrap/security settings and catalog client | Restart semantics, session invalidation, no token in response/log/browser persistence | implemented |
 | SET-03 | Each node's public host override, else the public IP it reports; hidden subscription source access values preserved; inbound credentials edited natively; protocol obfuscation stays protocol-specific | Node settings and native configuration | IPv4/IPv6/domain, a node without a host publishes nothing, loopback never exported, imported credentials unchanged | implemented |
@@ -334,6 +337,7 @@ below exercise the corresponding source, API and runtime boundaries.
 | KEY-01 | Store key accounting, public delivery and `pages/subscriptions-page/subscription-token-panel.tsx`; [subscription guide](subscriptions-and-observability.md) | 24-request concurrency tests, `httpapi/subscription_routes_test.go` public delivery, clients, addresses and rule set files, expiry/revocation/304/failure accounting, explicit secret-read authorization; `subscription-key-panel.test.tsx` |
 | RULE-01/02, PROF-01 | `subscription/rules.go`, `rule_lists.go`, `service_rules.go`, `render_profile.go`, `profile_template.go`, `service_profile.go`, `store/rules.go`, `store/subscription_profile.go`, `server/subscription_refresh.go`, `pages/rules-page`, `pages/subscriptions-page/subscription-profile-panel.tsx` | `rule_lists_test.go`, `render_profile_test.go`, `httpapi/subscription_profile_test.go` (strictness, CAS, preview equals delivery), `store/rules_test.go`; `rules-page.test.tsx`, `rule-lines.test.ts`, `subscriptions-page.test.tsx`; browser trace, library, configuration and preview at desktop and phone widths |
 | NET-01 | `subscription/network.go`, `service_network.go`, `store/network.go`, `nodeconfig/file.go`, `httpapi/network_routes.go`, `pages/rules-page/rule-ways.ts`, `pages/node-settings-page/node-network-card.tsx`, `components/status-line/remind-restart.ts` | `subscription/network_test.go`, `nodeconfig/file_test.go` (effective revision, restart, seeding), `httpapi/routes_test.go`; `rules-page.test.tsx` (exceptions), `remind-restart.test.ts`; browser way, exception rows and network card at desktop and phone widths |
+| NET-02 | `geo/geo.go`, `server/geo_refresh.go`, `subscription/service_places.go`, `fleet/probes.go`, `sing-box-node/agent/probes.go`, `httpapi/network_routes.go`, `pages/network-page` | `geo/geo_test.go`, `subscription/network_test.go` (places, trace), `fleet/probes_test.go`, `agent/probes_test.go`, `httpapi/routes_test.go`; `network-model.test.ts`, `traffic-target.test.ts`; browser map, topology, focus and trace at desktop and phone widths in both themes |
 | SET-01–05 | `settings/service_panel.go`, `service_backup.go`, `backup`, `store/backup_snapshot.go`, `store/backup_merge.go`, `store/panel_settings.go`, `pages/panel-settings-page`, `theme/appearance.ts` | CAS/redaction/validation tests; backup round trip, partial restore repair, altered manifest, table category, prune, HTTP and CLI tests; appearance contrast/bounds tests; browser preview, draft retention, save/reload, leaving restores saved appearance |
 | LOG-01/02 | `internal/sing-box-node/corelogs`, runtime output observer, `telemetry/logs.go`, `internal/cliui/console.go`, `store/runtime_history.go`, core log API, `pages/node-logs-page` | File/rotation/custom-output tests; operation event and authenticated file API tests; console event tests; frontend pause/filter and log rendering tests |
 

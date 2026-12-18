@@ -1,5 +1,7 @@
 import type { RuleLine } from '@/api/api-client';
 
+import { domain, ipv4 } from '@/utils/traffic-target';
+
 export type LineKind = RuleLine['kind'];
 
 /** The kinds in the order a set's lines are written. */
@@ -33,27 +35,10 @@ export function lineKey(line: RuleLine): string {
   return `${line.kind}:${line.value}`;
 }
 
-/** An ASCII domain, an internationalized one turned into its xn-- form, or null. */
-function domain(value: string): string | null {
-  const host = value.trim().toLowerCase().replace(/\.$/, '');
-  if (!host || host.length > 253 || /[\s/:@,"=]/.test(host)) return null;
-  let ascii = host;
-  if (/[^\x20-\x7E]/.test(host)) {
-    try {
-      ascii = new URL(`http://${host}/`).hostname;
-    } catch {
-      return null;
-    }
-  }
-  return /^[a-z0-9_.-]+$/.test(ascii) && !ascii.startsWith('.') && !ascii.includes('..') ? ascii : null;
-}
-
 function keyword(value: string): string | null {
   const word = value.trim().toLowerCase();
   return /^[a-z0-9_.-]{1,253}$/.test(word) ? word : null;
 }
-
-const ipv4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
 /** An address or a prefix, an address alone becoming its own range. */
 function range(value: string): string | null {
@@ -147,13 +132,4 @@ export function readLines(text: string): ReadLines {
     lines.push(line);
   });
   return { lines, refused };
-}
-
-/** Whether a search names a domain or an address, which the rules can be asked about. */
-export function matchTarget(search: string): string | null {
-  const text = search.trim().toLowerCase();
-  if (!text || /\s/.test(text)) return null;
-  if (ipv4.test(text) || (text.includes(':') && URL.canParse(`http://[${text}]/`))) return text;
-  const host = domain(text);
-  return host && host.includes('.') && /[a-z]/.test(host.split('.').at(-1)!) ? host : null;
 }

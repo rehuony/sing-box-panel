@@ -42,6 +42,14 @@
   --color-highlight-magenta: #b4237a;
   --color-highlight-yellow: #8a6a00;
 
+  /* The network map: its floor, land dots, the light where traffic enters and leaves, links and labels, and users. */
+  --color-map-floor: #e8e9ef;
+  --color-map-land: #70748c;
+  --color-map-lit: #ffffff;
+  --color-map-line: #3a3c52;
+  --color-map-label: #181822;
+  --color-network-user: oklch(56% 0.16 255);
+
   /* States. */
   --color-success: oklch(59% 0.14 165);
   --color-success-soft: oklch(95% 0.03 165);
@@ -164,6 +172,12 @@
   --color-highlight-cyan: #8be9fd;
   --color-highlight-magenta: #f079bd;
   --color-highlight-yellow: #f1fa8c;
+  --color-map-floor: #111217;
+  --color-map-land: #9ea3be;
+  --color-map-lit: #b0b6dc;
+  --color-map-line: #b2b7d6;
+  --color-map-label: #ecedf6;
+  --color-network-user: oklch(70% 0.15 255);
   --color-success: oklch(72% 0.14 165);
   --color-success-soft: oklch(27% 0.055 165);
   --color-success-text: oklch(83% 0.105 165);

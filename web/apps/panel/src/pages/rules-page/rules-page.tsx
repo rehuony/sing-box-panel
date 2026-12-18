@@ -5,10 +5,12 @@ import { toast } from '@shared/components/ui/toast-manager';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 
 import { queries } from '@/api/queries';
+import { matchTarget } from '@/utils/traffic-target';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
+import { DEFAULT_RULE_SET_ICON } from '@/constants/rule-set-icons';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { StripAction, StripDivider, StripSearch, TitleStrip } from '@/components/title-strip';
 
@@ -18,12 +20,11 @@ import type { DraftSet } from './use-rules-draft';
 import type { RoutingContext } from './rule-set-pane';
 
 import { trouble } from './rule-ways';
+import { lineKey } from './rule-lines';
 import { targetNodes } from './target-nodes';
 import { RuleSetList } from './rule-set-list';
 import { useRulesDraft } from './use-rules-draft';
-import { lineKey, matchTarget } from './rule-lines';
 import { RestPane, RuleSetPane } from './rule-set-pane';
-import { DEFAULT_RULE_SET_ICON } from './rule-set-icons';
 import { RuleLibraryDialog } from './rule-library-dialog';
 
 /** The selection that is the rest of the traffic rather than a set. */

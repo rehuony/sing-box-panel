@@ -23,6 +23,9 @@ import type {
   Network,
   NetworkInbound,
   NetworkInboundUpdate,
+  NetworkPlaces,
+  NetworkProbes,
+  NetworkTrace,
   RuleMatch,
   Rules,
   RulesSave,
@@ -147,10 +150,10 @@ export interface ApiClient {
   /** Every node with its metrics, for the fleet overview. */
   getFleetStatus: (signal?: AbortSignal) => Promise<FleetStatus>;
   getMetrics: (signal?: AbortSignal) => Promise<MetricsSnapshot>;
-
   /** Asks the panel to restart; it answers with the start of the process that stops. */
   restartPanel: (signal?: AbortSignal) => Promise<SystemRestart>;
   startRuntime: (signal?: AbortSignal) => Promise<RuntimeStatus>;
+
   getNodeSettings: (signal?: AbortSignal) => Promise<NodeSettings>;
   /** The panel's build and platform, and when its process started. */
   getSystemStatus: (signal?: AbortSignal) => Promise<SystemStatus>;
@@ -160,6 +163,9 @@ export interface ApiClient {
   subscribeSessionInvalidated: (listener: () => void) => () => void;
   /** Asks GitHub for the newest stable release now. */
   checkSystemUpdate: (signal?: AbortSignal) => Promise<SystemUpdate>;
+  /** Where the fleet nodes, the imported exits and the keys' last downloads are. */
+  getNetworkPlaces: (signal?: AbortSignal) => Promise<NetworkPlaces>;
+  getNetworkProbes: (signal?: AbortSignal) => Promise<NetworkProbes>;
   /** The node's stored samples of the last two minutes, oldest first, which the live chart opens with. */
   getRecentMetrics: (signal?: AbortSignal) => Promise<RecentMetrics>;
   getRuntimeStatus: (signal?: AbortSignal) => Promise<RuntimeStatus>;
@@ -170,8 +176,8 @@ export interface ApiClient {
   deleteNode: (nodeID: string, signal?: AbortSignal) => Promise<void>;
   /** The backups in the panel's data directory, newest first. */
   listPanelBackups: (signal?: AbortSignal) => Promise<PanelBackupList>;
-
   login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
+
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
   /** Where the saved rules take traffic to a domain or an address. */
   matchRule: (target: string, signal?: AbortSignal) => Promise<RuleMatch>;
@@ -192,6 +198,8 @@ export interface ApiClient {
   streamFleetStatus: (signal?: AbortSignal) => AsyncIterable<FleetStreamFrame>;
   installCore: (assetID: number, signal?: AbortSignal) => Promise<CoreArtifact>;
   listCoreLogFiles: (signal?: AbortSignal) => Promise<{ items: CoreLogFile[] }>;
+  /** Where traffic to a domain or an address goes from every entry. */
+  traceNetwork: (target: string, signal?: AbortSignal) => Promise<NetworkTrace>;
   getSubscriptionProfile: (signal?: AbortSignal) => Promise<SubscriptionProfile>;
   /** The subscription node pool in its saved order, with the fleet nodes that publish nothing. */
   listSubscriptionNodes: (signal?: AbortSignal) => Promise<SubscriptionNodeList>;

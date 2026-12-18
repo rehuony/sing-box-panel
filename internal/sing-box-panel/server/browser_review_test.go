@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/configuration"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/app"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/httpapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/settings"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
@@ -93,6 +96,8 @@ func TestBrowserReview(t *testing.T) {
 		build.Version = reviewRelease
 	}
 	commands := app.New(db, configuration, app.Options{Build: build})
+	// The review places its nodes and keys without geolocation databases.
+	commands.Subscriptions.SetLocator(&reviewLocator{hosts: map[netip.Addr]string{}})
 	nodeCount := 10
 	if raw := os.Getenv("SBP_BROWSER_NODES"); raw != "" {
 		count, err := strconv.Atoi(raw)
@@ -443,7 +448,82 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 		ExpectedUpdatedAt: current.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := services.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "Review phone"}); err != nil {
-		t.Fatal(err)
+	// Keys last downloaded from three places, which the network map shows as users.
+	for index, label := range []string{"Review phone", "Review laptop", "Review tablet"} {
+		key, err := services.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: label})
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := fmt.Sprintf("198.51.100.%d", 23+index*22)
+		if err := database.RecordSubscriptionTokenUse(ctx, key.Metadata.ID, time.Now().UTC(), 4096, address, store.SubscriptionFormatSingBox); err != nil {
+			t.Fatal(err)
+		}
 	}
+}
+
+// reviewLocator places the review fleet, its imported nodes and its keys'
+// downloads in the cities their names and addresses stand for, under
+// networks from the documentation range, without geolocation databases.
+type reviewLocator struct {
+	mu    sync.Mutex
+	hosts map[netip.Addr]string
+}
+
+func reviewPlace(city, cityZH, country, countryZH, code string, latitude, longitude float64, asn uint) geo.Place {
+	return geo.Place{
+		CountryCode: code, Country: geo.Names{"en": country, "zh-CN": countryZH}, City: geo.Names{"en": city, "zh-CN": cityZH},
+		Latitude: latitude, Longitude: longitude, ASN: asn, Organization: "Review Transit " + code,
+	}
+}
+
+var reviewRegions = map[string]geo.Place{
+	"hk": reviewPlace("Hong Kong", "香港", "Hong Kong", "香港", "HK", 22.32, 114.17, 64500),
+	"jp": reviewPlace("Tokyo", "东京", "Japan", "日本", "JP", 35.68, 139.69, 64501),
+	"sg": reviewPlace("Singapore", "新加坡", "Singapore", "新加坡", "SG", 1.35, 103.82, 64502),
+	"us": reviewPlace("Los Angeles", "洛杉矶", "United States", "美国", "US", 34.05, -118.24, 64503),
+	"de": reviewPlace("Frankfurt", "法兰克福", "Germany", "德国", "DE", 50.11, 8.68, 64504),
+	"uk": reviewPlace("London", "伦敦", "United Kingdom", "英国", "GB", 51.51, -0.13, 64505),
+}
+
+var reviewUsers = map[string]geo.Place{
+	"198.51.100.23": reviewPlace("Shanghai", "上海", "China", "中国", "CN", 31.23, 121.47, 64506),
+	"198.51.100.45": reviewPlace("Shenzhen", "深圳", "China", "中国", "CN", 22.54, 114.06, 64507),
+	"198.51.100.67": reviewPlace("Vancouver", "温哥华", "Canada", "加拿大", "CA", 49.28, -123.12, 64508),
+}
+
+func (locator *reviewLocator) Address(_ context.Context, host string) (netip.Addr, bool) {
+	if address, err := netip.ParseAddr(host); err == nil {
+		return address, true
+	}
+	sum := sha256.Sum256([]byte(host))
+	address := netip.AddrFrom4([4]byte{198, 18, sum[0], sum[1]})
+	locator.mu.Lock()
+	locator.hosts[address] = host
+	locator.mu.Unlock()
+	return address, true
+}
+
+func (locator *reviewLocator) Locate(address netip.Addr) (geo.Place, bool) {
+	if place, ok := reviewUsers[address.String()]; ok {
+		return place, true
+	}
+	regions := []string{"hk", "jp", "sg", "us", "de", "uk"}
+	if raw := address.As4(); raw[0] == 203 && raw[1] == 0 && raw[2] == 113 {
+		return reviewRegions[regions[(int(raw[3])-1)%len(regions)]], true
+	}
+	locator.mu.Lock()
+	host := locator.hosts[address]
+	locator.mu.Unlock()
+	var number int
+	if _, err := fmt.Sscanf(host, "node-%d.review", &number); err == nil {
+		return reviewRegions[regions[(number-1)%5]], true
+	}
+	if region, ok := reviewRegions[strings.SplitN(host, "-", 2)[0]]; ok {
+		return region, true
+	}
+	return geo.Place{}, false
+}
+
+func (locator *reviewLocator) Status() geo.Status {
+	return geo.Status{CityRelease: "2026-12", ASNRelease: "2026-12"}
 }

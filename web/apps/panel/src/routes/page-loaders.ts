@@ -6,6 +6,7 @@ export const pageLoaders = {
   'node-logs': () => import('@/pages/node-logs-page/node-logs-page').then(page => ({ default: page.NodeLogsPage })),
   'node-settings': () => import('@/pages/node-settings-page/node-settings-page').then(page => ({ default: page.NodeSettingsPage })),
   'rules': () => import('@/pages/rules-page/rules-page').then(page => ({ default: page.RulesPage })),
+  'network': () => import('@/pages/network-page/network-page').then(page => ({ default: page.NetworkPage })),
   'subscriptions': () => import('@/pages/subscriptions-page/subscriptions-page').then(page => ({ default: page.SubscriptionsPage })),
   'settings': () => import('@/pages/panel-settings-page/panel-settings-page').then(page => ({ default: page.PanelSettingsPage })),
 };

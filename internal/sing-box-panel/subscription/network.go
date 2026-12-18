@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
+	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
 
@@ -19,8 +20,10 @@ import (
 // that node's network inbound, or an imported node it connects to. What the
 // network adds to a fleet node's configuration carries tags that start with
 // networkTagPrefix, and the node's own configuration may use none of them.
+// An entry's outbound to an exit is tagged with the prefix and the exit's ID,
+// which is how the entry finds the exits it measures.
 const (
-	networkTagPrefix  = "sbp:"
+	networkTagPrefix  = nodeapi.NetworkTagPrefix
 	networkInboundTag = networkTagPrefix + "network"
 	// networkFlow and networkFingerprint are how a link speaks VLESS Reality.
 	networkFlow        = "xtls-rprx-vision"

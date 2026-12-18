@@ -57,7 +57,7 @@ describe('panel commands', () => {
     const names = (words: string[], index: number) =>
       commandCompletions(words, index, { describe, items: fleet, verbs }).map(entry => entry.name);
     expect(names([''], 0)).toEqual(['goto', 'open']);
-    expect(names(['open', ''], 1)).toEqual(['nodes', 'rules', 'subscriptions', 'settings']);
+    expect(names(['open', ''], 1)).toEqual(['nodes', 'rules', 'network', 'subscriptions', 'settings']);
     expect(names(['goto', ''], 1)).toEqual(['hk-1', 'hk-2', 'Tokyo edge', 'us-1']);
     expect(names(['goto', 'hk-1', ''], 2)).toEqual(['overview', 'cores', 'configuration', 'logs', 'settings']);
     expect(names(['restart', ''], 1)).toEqual(['all', 'tag:hk', 'tag:jp', 'tag:premium', 'hk-1', 'hk-2', 'Tokyo edge', 'us-1']);

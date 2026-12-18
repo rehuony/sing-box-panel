@@ -20,6 +20,7 @@ const ConfigurationPage = lazy(() => loadPage('node-configuration'));
 const NodeLogsPage = lazy(() => loadPage('node-logs'));
 const NodeSettingsPage = lazy(() => loadPage('node-settings'));
 const RulesPage = lazy(() => loadPage('rules'));
+const NetworkPage = lazy(() => loadPage('network'));
 const SubscriptionsPage = lazy(() => loadPage('subscriptions'));
 const PanelSettingsPage = lazy(() => loadPage('settings'));
 
@@ -73,6 +74,7 @@ export function AppRoutes() {
               <Route element={<NotFoundPage />} path='*' />
             </Route>
             <Route element={<RulesPage />} path='rules' />
+            <Route element={<NetworkPage />} path='network' />
             <Route element={<SubscriptionsPage />} path='subscriptions' />
             <Route element={<PanelSettingsPage />} path='settings' />
             <Route element={<NotFoundPage />} path='*' />

@@ -28,6 +28,8 @@ type Service struct {
 	refreshSlots chan struct{}
 	now          func() time.Time
 	random       func([]byte) (int, error)
+	// locator places the network's parts; nil places nothing.
+	locator Locator
 	// poolMu runs pool synchronizations one at a time and guards
 	// syncedFingerprint.
 	poolMu sync.Mutex

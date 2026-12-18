@@ -3,13 +3,17 @@
 package subscription
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/schema"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
@@ -152,6 +156,37 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 		t.Fatalf("reserved tag: %v", err)
 	}
 
+	// The map places the fleet nodes, the imported exit and the key's last
+	// download; a trace follows the set that takes a domain from each entry.
+	app.SetLocator(testLocator{})
+	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordSubscriptionTokenUse(ctx, key.Metadata.ID, time.Now(), 1, "198.51.100.9", store.SubscriptionFormatSingBox); err != nil {
+		t.Fatal(err)
+	}
+	places, err := app.NetworkPlaces(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed := []string{}
+	for _, node := range places.Nodes {
+		placed = append(placed, node.NodeID+"@"+node.Address+":"+testPlaceName(node.Place))
+	}
+	if strings.Join(placed, " ") != entry+"@203.0.113.1:203.0.113.1 "+exit+"@203.0.113.2:203.0.113.2 "+imported+"@192.0.2.7:192.0.2.7" ||
+		len(places.Users) != 1 || places.Users[0].KeyID != key.Metadata.ID || testPlaceName(places.Users[0].Place) != "198.51.100.9" {
+		t.Fatalf("places = %v, users %+v", placed, places.Users)
+	}
+	trace, err := app.TraceNetwork(ctx, "www.video.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.Match.SetID != rules.Sets[2].ID || trace.Address != "192.0.2.80" || len(trace.Ways) != 1 || trace.Ways[0].EntryNodeID != entry ||
+		trace.Ways[0].Route.Kind != RouteNode || trace.Ways[0].Route.NodeID != exit {
+		t.Fatalf("trace = %+v", trace)
+	}
+
 	// Traffic that leaves at the entry itself needs no link to the exit.
 	rules.Sets[2].Exceptions = []RuleException{{EntryNodeID: entry, Target: RuleTarget{Kind: TargetAuto}}}
 	if _, err := app.SaveRules(ctx, SaveRulesRequest{Sets: rules.Sets, Final: rules.Final, ExpectedUpdatedAt: rules.UpdatedAt}); err != nil {
@@ -172,4 +207,32 @@ func mustMarshal(t *testing.T, value any) []byte {
 		t.Fatal(err)
 	}
 	return content
+}
+
+// testLocator resolves imported.example and anything under video.example,
+// and names each place after its address.
+type testLocator struct{}
+
+func (testLocator) Address(_ context.Context, host string) (netip.Addr, bool) {
+	switch {
+	case host == "imported.example":
+		return netip.MustParseAddr("192.0.2.7"), true
+	case strings.HasSuffix(host, "video.example"):
+		return netip.MustParseAddr("192.0.2.80"), true
+	}
+	address, err := netip.ParseAddr(host)
+	return address, err == nil
+}
+
+func (testLocator) Locate(address netip.Addr) (geo.Place, bool) {
+	return geo.Place{City: geo.Names{"en": address.String()}}, true
+}
+
+func (testLocator) Status() geo.Status { return geo.Status{} }
+
+func testPlaceName(place *geo.Place) string {
+	if place == nil {
+		return ""
+	}
+	return place.City["en"]
 }

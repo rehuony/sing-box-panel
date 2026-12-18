@@ -1269,6 +1269,58 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/NetworkInbound"}}}
         default:
           $ref: "#/components/responses/Problem"
+  /network/places:
+    get:
+      operationId: getNetworkPlaces
+      description: >-
+        Where the network's parts are: every fleet node at its reported public
+        IP or, without one, its public host; every imported node an entry sends
+        traffic out of at its server; and the address each key last downloaded
+        the subscription from. Places come from DB-IP's free city and ASN
+        databases, which the panel downloads into its data directory once a
+        month; until the first download, and for private addresses, nothing is
+        placed. Host names are resolved by the panel and kept for an hour.
+      responses:
+        "200":
+          description: The placed nodes and users and the databases' state.
+          content: {application/json: {schema: {$ref: "#/components/schemas/NetworkPlaces"}}}
+        default:
+          $ref: "#/components/responses/Problem"
+  /network/probes:
+    get:
+      operationId: getNetworkProbes
+      description: >-
+        How each entry last reached its exits. Every 30 seconds a node opens
+        four TCP connections to each exit its applied configuration dials over
+        TCP itself; an exit reached over UDP or through another outbound is not
+        measured. The panel keeps each node's latest round in memory, timed by
+        its arrival, and has none after it restarts until the nodes report
+        again.
+      responses:
+        "200":
+          description: The latest measurements, by entry and exit.
+          content: {application/json: {schema: {$ref: "#/components/schemas/NetworkProbes"}}}
+        default:
+          $ref: "#/components/responses/Problem"
+  /network/trace:
+    get:
+      operationId: traceNetwork
+      description: >-
+        Where traffic to a domain or an address goes: the rule that takes it,
+        the destination as the panel resolves it, and the route from every
+        entry. The panel's resolver may answer otherwise than the one at the
+        exit.
+      parameters:
+        - name: target
+          in: query
+          required: true
+          schema: {type: string, maxLength: 253}
+      responses:
+        "200":
+          description: The matched rule, the destination and each entry's route.
+          content: {application/json: {schema: {$ref: "#/components/schemas/NetworkTrace"}}}
+        default:
+          $ref: "#/components/responses/Problem"
   /subscription/nodes:
     get:
       operationId: listSubscriptionNodes
@@ -3708,6 +3760,96 @@ components:
       properties:
         port: {type: integer, minimum: 1, maximum: 65535}
         server_name: {type: string, minLength: 1, maxLength: 253}
+    GeoPlace:
+      type: object
+      additionalProperties: false
+      required: [latitude, longitude]
+      description: Where an address is, as DB-IP's free databases place it, and the network that holds it.
+      properties:
+        country_code: {type: string, description: ISO 3166-1 alpha-2.}
+        country: {$ref: "#/components/schemas/GeoNames"}
+        city: {$ref: "#/components/schemas/GeoNames"}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
+        asn: {type: integer, minimum: 1}
+        organization: {type: string}
+    GeoNames:
+      type: object
+      additionalProperties: false
+      description: A place's name in English and, when the database has it, simplified Chinese.
+      properties:
+        en: {type: string}
+        zh-CN: {type: string}
+    GeoStatus:
+      type: object
+      additionalProperties: false
+      properties:
+        city_release: {type: string, pattern: "^[0-9]{4}-[0-9]{2}$", description: The month of the city database held; omitted before the first download.}
+        asn_release: {type: string, pattern: "^[0-9]{4}-[0-9]{2}$", description: The month of the ASN database held.}
+        last_error: {type: string, description: Why the last download failed.}
+    NetworkProbes:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [entry_node_id, exit_id, sent, received, measured_at, stale]
+            properties:
+              entry_node_id: {type: string, description: The fleet node that measured.}
+              exit_id: {type: string, description: The fleet node or imported node measured.}
+              sent: {type: integer, minimum: 1, description: The connections tried.}
+              received: {type: integer, minimum: 0, description: The connections that opened.}
+              round_trip_ms: {type: number, minimum: 0, description: "The median time an opened connection took; omitted when none opened."}
+              measured_at: {type: string, format: date-time, description: When the panel received the round.}
+              stale: {type: boolean, description: "The entry has sent no newer round for three rounds; this is its last."}
+    NetworkPlaces:
+      type: object
+      additionalProperties: false
+      required: [nodes, users, geo]
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [node_id]
+            properties:
+              node_id: {type: string, description: A fleet node or an imported pool node.}
+              address: {type: string, description: Omitted when the node has no address the panel knows.}
+              place: {$ref: "#/components/schemas/GeoPlace"}
+        users:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key_id, address]
+            properties:
+              key_id: {type: string}
+              address: {type: string, description: The address the key last downloaded the subscription from.}
+              place: {$ref: "#/components/schemas/GeoPlace"}
+        geo: {$ref: "#/components/schemas/GeoStatus"}
+    NetworkTrace:
+      type: object
+      additionalProperties: false
+      required: [target, match, ways]
+      properties:
+        target: {type: string}
+        match: {$ref: "#/components/schemas/RuleMatch"}
+        address: {type: string, description: The destination as the panel resolves it; omitted when it does not.}
+        place: {$ref: "#/components/schemas/GeoPlace"}
+        ways:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [entry_node_id, route]
+            properties:
+              entry_node_id: {type: string}
+              route: {$ref: "#/components/schemas/NetworkRoute"}
     RuleMatch:
       type: object
       additionalProperties: false

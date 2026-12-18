@@ -87,6 +87,14 @@ export const queries = {
   /** The rule list, saved as a whole. */
   rules: (client: ApiClient) => queryOptions({ queryKey: ['rules'], queryFn: ({ signal }) => client.getRules(signal), staleTime: 5_000 }),
   network: (client: ApiClient) => queryOptions({ queryKey: ['network'], queryFn: ({ signal }) => client.getNetwork(signal), staleTime: 5_000 }),
+  /** Where the network's parts are; places change slowly, with the nodes' addresses and the keys' downloads. */
+  networkPlaces: (client: ApiClient) => queryOptions({
+    queryKey: ['network', 'places'], queryFn: ({ signal }) => client.getNetworkPlaces(signal), staleTime: 60_000,
+  }),
+  /** How each entry last reached its exits; the nodes measure every 30 seconds. */
+  networkProbes: (client: ApiClient) => queryOptions({
+    queryKey: ['network', 'probes'], queryFn: ({ signal }) => client.getNetworkProbes(signal), staleTime: 15_000,
+  }),
   /** The one subscription configuration. */
   profile: (client: ApiClient) => queryOptions({ queryKey: ['profile'], queryFn: ({ signal }) => client.getSubscriptionProfile(signal), staleTime: 5_000 }),
   sources: (client: ApiClient) => queryOptions({

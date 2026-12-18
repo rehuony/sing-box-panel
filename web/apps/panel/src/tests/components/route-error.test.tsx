@@ -37,7 +37,7 @@ describe('view errors', () => {
     expect(failure).toHaveTextContent('This view could not be loaded.');
     expect(within(failure).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
     const windows = screen.getByRole('navigation', { name: 'Windows' });
-    await user.click(within(windows).getByRole('link', { name: '3: Subscriptions' }));
+    await user.click(within(windows).getByRole('link', { name: '4: Subscriptions' }));
     expect(await screen.findByRole('heading', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.queryByText('This view could not be loaded.')).not.toBeInTheDocument();
   });

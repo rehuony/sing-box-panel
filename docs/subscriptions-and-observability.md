@@ -425,6 +425,33 @@ and the nodes to restart. `PUT /network/inbounds/{nodeId}` moves an inbound to
 another port or handshake site. A node's settings show its network inbound once
 it has one.
 
+### Places, traces and link measurements
+
+The network window shows the network on a map and as a topology. It places each
+fleet node at its reported public IP, or at its public host without one; each
+imported exit at its server; and each key at the address it last downloaded the
+subscription from. Places come from DB-IP's free City Lite and ASN Lite
+databases (CC BY 4.0), which the panel downloads into `geo` in its data
+directory: it looks every hour, takes a month's release once it is out, falls
+back to the previous month's while nothing is held, keeps what it holds when a
+download fails, and tries again after six hours. A failed download is recorded
+as an operation. Private addresses are not placed, and host names are resolved
+by the panel and kept for an hour. The map credits the data as "IP Geolocation
+by DB-IP". `GET /network/places` answers the places and the databases' state.
+
+`GET /network/trace?target=` takes a domain or an address and answers the set
+that takes it, the destination as the panel resolves it, and the route from
+every entry. The panel's resolver may answer otherwise than the exit's.
+
+Every 30 seconds a node measures the exits its applied configuration sends
+traffic out of: each `sbp:` outbound it dials over TCP itself gets four TCP
+connections, and the node reports how many opened and the median time they
+took. Exits reached over UDP, with a QUIC transport or through another outbound
+are not measured. The panel keeps each node's latest round in memory, marks it
+stale once three rounds pass without a newer one, and has none after it restarts
+until the nodes report again. `GET /network/probes` answers the latest rounds;
+a link whose current round opened nothing is shown as broken.
+
 ## Target renderers
 
 The sing-box renderer preserves validated publishable nodes in sing-box JSON.

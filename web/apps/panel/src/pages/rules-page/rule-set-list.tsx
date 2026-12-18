@@ -7,6 +7,7 @@ import { useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 
 import type { RuleTarget } from '@/api/api-client';
 
+import { ruleSetIcon } from '@/constants/rule-set-icons';
 import { SortContext, SortGrip } from '@/components/sortable';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
@@ -14,7 +15,6 @@ import { SubscriptionContentState } from '@/components/subscription-content-stat
 import type { TargetNodes } from './target-nodes';
 import type { DraftSet } from './use-rules-draft';
 
-import { ruleSetIcon } from './rule-set-icons';
 import { RuleTargetSelect } from './rule-target-select';
 
 /** A row's columns: the grip, the set and its count, then where it goes. */

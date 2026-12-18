@@ -22,6 +22,7 @@ var goModuleLicenseIDs = map[string]string{
 	"github.com/google/uuid":                   "BSD-3-Clause",
 	"github.com/mattn/go-isatty":               "MIT",
 	"github.com/ncruces/go-strftime":           "MIT",
+	"github.com/oschwald/maxminddb-golang/v2":  "ISC",
 	"github.com/remyoudompheng/bigfft":         "BSD-3-Clause",
 	"github.com/santhosh-tekuri/jsonschema/v6": "Apache-2.0",
 	"github.com/spf13/cobra":                   "Apache-2.0",

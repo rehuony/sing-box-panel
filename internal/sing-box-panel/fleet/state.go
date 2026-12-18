@@ -48,6 +48,8 @@ func (service *Service) receiveEvent(ctx context.Context, current *session, even
 		code, err = "node.runtime_history_failed", service.records.RecordRuntimeTransition(ctx, runtimeTransitionInput(current, body.RuntimeTransition))
 	case *nodeapi.Event_MetricsSample:
 		code, err = "node.metrics_failed", service.records.RecordNodeSample(ctx, current.nodeID, current.instanceID, nodeSample(body.MetricsSample, service.now()))
+	case *nodeapi.Event_ProbeReport:
+		code, err = "node.probes_failed", service.recordProbes(current.nodeID, body.ProbeReport)
 	}
 	if err == nil || ctx.Err() != nil {
 		return nil

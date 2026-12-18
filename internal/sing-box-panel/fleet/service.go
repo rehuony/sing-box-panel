@@ -111,6 +111,7 @@ type Service struct {
 	random   func([]byte) (int, error)
 	sessions sessions
 	grants   grants
+	probes   probes
 	// published is Options.PublicationChanged.
 	published func(context.Context)
 

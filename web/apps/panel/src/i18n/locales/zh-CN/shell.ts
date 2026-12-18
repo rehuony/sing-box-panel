@@ -63,6 +63,7 @@ export const nodes = {
 
 export const nav = {
   logs: '日志',
+  network: '网络',
   nodes: '节点',
   rules: '规则',
   settings: '设置',

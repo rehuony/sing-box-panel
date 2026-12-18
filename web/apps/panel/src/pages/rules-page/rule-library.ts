@@ -1,6 +1,5 @@
 import type { RuleLine, RuleTarget } from '@/api/api-client';
-
-import type { RuleSetIconKey } from './rule-set-icons';
+import type { RuleSetIconKey } from '@/constants/rule-set-icons';
 
 export interface LibrarySet {
   /** The key of its name under rules.library. */

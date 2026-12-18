@@ -63,6 +63,7 @@ export const nodes = {
 
 export const nav = {
   logs: 'Logs',
+  network: 'Network',
   nodes: 'Nodes',
   rules: 'Rules',
   settings: 'Settings',

@@ -8,14 +8,24 @@ package nodeapi
 import (
 	"crypto/ed25519"
 	"encoding/binary"
+	"time"
 )
 
 // The protocol version this build speaks. The major version names the
 // protobuf package; the minor version grows with additive changes.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 3
+	ProtocolMinor = 4
 )
+
+// NetworkTagPrefix starts every tag the panel's network adds to a fleet
+// node's configuration. An entry's outbound to an exit is tagged with it and
+// the exit's ID, which is how the node finds the exits ProbeReport measures.
+const NetworkTagPrefix = "sbp:"
+
+// ProbeInterval is how often a node measures its exits and sends a
+// ProbeReport.
+const ProbeInterval = 30 * time.Second
 
 // MaximumCoreSchemaBytes bounds the schema a node sends in CoreSchemaOutcome.
 // It leaves room for the result around it within MaximumFrameBytes.

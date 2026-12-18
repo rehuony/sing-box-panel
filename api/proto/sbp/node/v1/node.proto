@@ -6,7 +6,8 @@
 // under the panel's base path beside its Web application. Hello carries the
 // node's minor protocol version so the panel can reject commands an older node
 // lacks. Minor version 1 adds the release endpoint, UpdateNode and
-// StateReport.last_update; minor version 2 adds GetCoreSchema.
+// StateReport.last_update; minor version 2 adds GetCoreSchema; minor version 4
+// adds ProbeReport.
 syntax = "proto3";
 
 package sbp.node.v1;
@@ -497,6 +498,7 @@ message Event {
     StateReport state_report = 10;
     RuntimeTransition runtime_transition = 11;
     MetricsSample metrics_sample = 12;
+    ProbeReport probe_report = 15;
   }
 }
 
@@ -593,6 +595,25 @@ message MetricsSample {
   optional uint64 disk_total = 7;
   optional uint64 disk_used = 8;
   TrafficCounters traffic = 9;
+}
+
+// ProbeReport is how the node reaches its network exits: each outbound of
+// its applied configuration whose tag is the network prefix and an exit's ID,
+// and that it dials over TCP itself, is connected to a few times. The node
+// sends one report a round, at most every 30 seconds.
+message ProbeReport {
+  google.protobuf.Timestamp measured_at = 1;
+  repeated ProbeResult results = 2;
+}
+
+message ProbeResult {
+  // The exit: a fleet node's ID or an imported node's ID.
+  string exit_id = 1;
+  uint32 sent = 2;
+  uint32 received = 3;
+  // The median time the connections that succeeded took to open; absent when
+  // none did.
+  google.protobuf.Duration round_trip = 4;
 }
 
 // TrafficCounters describe the running core. The byte counts are cumulative

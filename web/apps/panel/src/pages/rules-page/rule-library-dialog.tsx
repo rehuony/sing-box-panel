@@ -7,10 +7,11 @@ import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
+import { ruleSetIcon } from '@/constants/rule-set-icons';
+
 import type { LibrarySet } from './rule-library';
 
 import { RULE_LIBRARY } from './rule-library';
-import { ruleSetIcon } from './rule-set-icons';
 
 /**
  * Adds rule sets from the library, several at once, or one blank set. A set

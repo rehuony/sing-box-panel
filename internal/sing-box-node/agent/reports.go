@@ -94,6 +94,14 @@ func (reporter *reporter) run(ctx context.Context, metricsInterval time.Duration
 	defer history.Stop()
 	refresh := time.NewTicker(stateRefreshInterval)
 	defer refresh.Stop()
+	// The exits are measured beside the reports, so a slow round holds up none of them.
+	probing, stopProbing := context.WithCancel(ctx)
+	var probes sync.WaitGroup
+	probes.Go(func() { reporter.probe(probing) })
+	defer func() {
+		stopProbing()
+		probes.Wait()
+	}()
 	for {
 		var err error
 		select {
