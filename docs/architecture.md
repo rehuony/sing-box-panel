@@ -71,7 +71,7 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | | `coreartifact` | Immutable identities of installable sing-box artifacts |
 | | `singbox` | The supported sing-box release lines and what each needs: its configuration schema source, inbound family and runtime compatibility switches |
 | | `nodeapi` | Generated `sbp.node.v1` protocol code, the protocol version, the WebSocket transport that carries its frames with its endpoint paths, close codes and keepalive, the session proof and the enrollment code format |
-| | `systemd` | One service's Linux systemd lifecycle over its definition: audited unit rendering, install, uninstall, status, control and logs, the dedicated system account and its ownership of the service's files, and refusing a root start against files that account owns |
+| | `systemd` | One service's Linux systemd lifecycle over its definition: audited unit rendering, install, uninstall, status and control, the dedicated system account and its ownership of the service's files, and refusing a root start against files that account owns |
 | | `pathguard` | Symlink-resolving containment and refusal of roots, homes and shared system directories, for directories a service owns, cleans, moves or binds |
 | | `netguard` | Which addresses count as public: the only addresses the panel's source and core downloads reach without an operator's permission, and the only ones a node reports as its public address |
 | | `webauth` | What both management APIs share: Argon2id password hashing, login admission with its rate limits and deadline, origin and CSRF checks, and security headers |
@@ -90,11 +90,11 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | | `auth` | The administrator's email and login sessions |
 | | `settings` | The panel settings file and its service: validation, defaults, atomic saves and recovery, change notification |
 | | `backup` | Backups of the settings file and the databases in the data directory, whole or by category, on demand, on a schedule and before each restore, and restores of chosen categories staged while the panel runs and applied before it next opens its databases |
-| | `telemetry` | The panel log and operation outcomes, metrics and runtime history, each node's traffic periods and quota, the dashboard projection |
+| | `telemetry` | Operation outcomes and panel events written to the service output, metrics and runtime history, each node's traffic periods and quota, the dashboard projection |
 | | `corecache` | Upstream catalog discovery, staged core uploads and the verified archive cache that nodes install from |
 | | `schema` | Configuration schema preparation for the editor and the panel's checks: the embedded reviewed 1.13 schema and the schemas nodes' cores print, with the presentation overlay |
 | | `nodeconfig` | Each node's editable configuration file, canonical revisions, a core's configuration schema and its support, preview and the schema check before a command |
-| | `subscription` | The node pool and its synchronization, sources and their parsers, inbound conversion, rule sets, channels, keys, users, templates and renderers, preview and `/sub` delivery |
+| | `subscription` | The node pool and its synchronization, sources and their parsers, inbound conversion, the rules and their remote lists, the subscription configuration, keys and renderers, preview and `/sub` delivery |
 | | `fleet` | The node registry, enrollment codes, the node endpoints beside the Web application under the base path, authenticated node sessions, the typed commands sent over them and the protocol minor version each needs, batch commands over many nodes, node updates and the release stream they fetch, the shared fleet snapshot and the short-lived grants under which nodes fetch cached archives |
 | | `releases` | The panel's releases: the verified cache of the node release of the panel's version that nodes update from, and the panel's own update checks and updates |
 | | `app` | The one composition of the panel's services over a store and a settings file, used by the server, the CLI's node commands and the transport tests |
@@ -273,9 +273,10 @@ is described in [Core versions](core-versions.md#checks-and-recorded-hashes).
 
 The screens are login, the nodes home (key figures and node panes) and, for
 each node, its overview, installed/available versions, visual and JSON
-configuration, logs (its events, runtime states and core log) and settings;
-subscriptions with rule sets, the node pool and its sources, subscription keys,
-channels and channel detail; the panel log; and panel settings.
+configuration, its core log and settings;
+the nodes window with the fleet's nodes and the imported ones beside their
+sources; the rules window; subscriptions with keys and the configuration; and
+panel settings.
 Detail tabs and feedback are local states, not duplicate screens.
 
 ### Requirement → screen → contract → implementation → verification
@@ -293,8 +294,8 @@ below exercise the corresponding source, API and runtime boundaries.
 | FLEET-04 | Selected panes (a selection mode from the title strip, Ctrl or Cmd click, Shift ranges, a touch held on a pane or Space; Escape, the status line's exit, the strip's toggle or a click on blank space leaves it) and command-line targets (a name, a glob, `tag:<tag>`, `all`) run start, stop, restart, install a core at an exact catalog version, or update, each only on the nodes it fits (online; a core set to start or restart, a core that may run to stop, an update to run); each batch names its nodes, what it interrupts and how many it leaves out, and asks first, then reports in the command output as one live block (progress, each finished node with its outcome and duration, the running and waiting nodes) ending with a summary, which a toast carries when the line is closed; a broken stream says so and follows the command again for up to five minutes | `/fleet/commands` with its command, result and done events and `/fleet/commands/{commandId}` to follow it again; batch runner in the status line | Command parsing and target tests; route tests for a confirmed command-line batch and a selection batch; the batch runner's reconnect test | implemented |
 | CMD-01 | A command box floating near the window's top over a scrim, opened by Ctrl or Cmd+K, `:` or the status line's action: `help`, `clear`, `exit`, window numbers, `open`, `goto`, `filter`, the batch verbs and `reboot`, with word completion in a list below the input, a shell's line-editing keys (Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+W) and there the last command's result alone, without the command, until the next command replaces it | Shared terminal input line and buffer, pure command module | Command parsing, completion and scope tests; route test opening windows and nodes and replacing one result with the next; status line tests closing the box one layer at a time, taking a completion pressed with the pointer and editing the line with the shell's keys | implemented |
 | UPD-01 | The panel settings' version updates card shows the running version, the newest stable release with when it was checked, a check action and an update confirmed with the brief interruption; the update's state follows until the panel restarts. A node updates to the panel's release from its settings tab or a sequential batch; system services stage verified releases and stop, and their unit's install step installs them before starting the service again; updates go one way, and the panel's update and node updates wait for each other | `/system/update`, `/system/update/check`, `/nodes/{nodeId}/update`, `/fleet/commands` update; `selfupdate`, `releases`, `fleet`, node `agent`; protocol `FetchRelease` and `UpdateNode` | `selfupdate` one-way staged install, its refusals and the withdrawal of an unapplied release, fleet release proof, minor gate, sequential batch and real-node update tests, OpenAPI conformance, release smoke node update | implemented |
-| UI-02 | Shared action buttons in the sizes and variants of [`DESIGN.md`](../DESIGN.md), with matching square icon buttons and 44px touch targets; primary save, outlined secondary actions and semantic destructive actions; consistent hover/pressed/focus; centered dialogs; compact semantic-color Toast for all operation, loading and validation errors, without inserting error banners into page flow, sign-in refusals included; repeated persistent failures reuse one notification and recovery closes it; all dropdown fields use the shared custom Select, including protocol, source and channel forms, with consistent popup styling and keyboard interaction | Shared UI and feedback | Real actions, focus return, Escape, visible validation, disabled options, no false success | implemented |
-| UI-03 | Data tables and item lists use regular-weight names, body text, statuses and row actions; table headers use medium weight; dropdown options use regular weight, with existing compact metadata sizes preserved | Shared table typography and feature-owned list styles | Browser checks across versions, sources, keys, channels, configuration rows and logs | implemented |
+| UI-02 | Shared action buttons in the sizes and variants of [`DESIGN.md`](../DESIGN.md), with matching square icon buttons and 44px touch targets; primary save, outlined secondary actions and semantic destructive actions; consistent hover/pressed/focus; centered dialogs; compact semantic-color Toast for all operation, loading and validation errors, without inserting error banners into page flow, sign-in refusals included; repeated persistent failures reuse one notification and recovery closes it; all dropdown fields use the shared custom Select, including protocol, source and rule target forms, with consistent popup styling and keyboard interaction | Shared UI and feedback | Real actions, focus return, Escape, visible validation, disabled options, no false success | implemented |
+| UI-03 | Data tables and item lists use regular-weight names, body text, statuses and row actions; table headers use medium weight; dropdown options use regular weight, with existing compact metadata sizes preserved | Shared table typography and feature-owned list styles | Browser checks across versions, sources, keys, rules, configuration rows and logs | implemented |
 | AUTH-01 | Email/password login as a terminal prompt (`login:` and `password:` lines) with accessible labels, password visibility, refusals in a danger toast, fixed seven-day persistence and reduced-motion support | Existing authenticated session, CSRF/origin/rate-limit boundaries | Login/logout/error tests, credentials never exposed | implemented |
 | RUN-01 | The node's title strip reports running/stopped/unknown accurately; start, stop and restart act on that node, with confirmation for stop and restart; theme/language/sign-out in the status line share one embedded size; keyboard focus remains visible; on narrow screens the context values scroll sideways on their own line | Runtime observation and lifecycle, node title strip | Unknown/stale never reported running; check failure keeps current process | implemented |
 | DASH-01 | CPU/memory summary, transfer and active connections graphs under live/1h/24h inset tabs matching version management, live by default; the live window is a fixed two minutes that steps one second at a time; compact plot margins and external axes/units; the 1h/24h windows put the newest bucket at the right edge and remove expired samples on refresh without rebuilding the chart; no refresh/footer/extra core metric strip | Metrics history and real push updates | Real samples, reconnect, missing data, rolling and fixed live time windows, keyboard range switching | implemented |
@@ -304,25 +305,20 @@ below exercise the corresponding source, API and runtime boundaries.
 | CFG-01 | One editable config.json, version-scoped root sections (13 in 1.14) with flat label/control rows, DNS/route sub-tabs and inline list editing; advanced JSON; floating icon tools and find/replace with case, word and regex matching; preserve unknown fields and numbers | Canonical saved text, version-scoped schema, validated startup artifacts | Lossless round trip; invalid JSON can save, cannot start | implemented |
 | CFG-02 | Save independent of running process; loaded/dirty/restart-required/start-pending states; start/restart checks saved file before replacement | Saved-file identity vs loaded immutable artifact; CAS and runtime transitions | Concurrent edits, failed validation preserves running process, restart loads saved bytes | implemented |
 | CFG-03 | The configuration window copies another node's saved configuration into its draft after a difference view, unsaved until saved | Configuration file API of the source node | Browser review of the copy dialog with a difference | implemented |
-| SUB-01 | Pool nodes, sources, channels and keys; sources, channels and keys each in a saved order without pagination that dragging changes and new items join at the end; URL and file sources with include/exclude name filters and a preview of what they keep; edit settings with a file source's content in one save, refresh, and delete | Source API, SSRF-safe acquisition, strict parsers and one stored content per source; source, channel and key order APIs | A failed fetch or parse keeps the current content and nodes; invalid filters and unconvertible kept nodes are refused with their location; a stale order is refused | implemented |
-| NODE-01 | One pool of every published fleet inbound and every kept source node, as cards in a saved order without pagination; display name, origin, protocol, endpoint, TLS/Reality/SNI and transport; whole-card dragging saves the order; the detail edits only the display name | Pool synchronization with origin-derived IDs | Removed nodes leave every channel and grant; new nodes append; a stale order is refused | implemented |
+| SUB-01 | The nodes window's imported tab: sources beside the nodes they import; sources and keys each in a saved order without pagination that dragging changes and new items join at the end; URL and file sources with include/exclude name filters and a preview of what they keep; edit settings with a file source's content in one save, refresh, and delete | Source API, SSRF-safe acquisition, strict parsers and one stored content per source; source and key order APIs | A failed fetch or parse keeps the current content and nodes; invalid filters and unconvertible kept nodes are refused with their location; a stale order is refused | implemented |
+| NODE-01 | One pool of every published fleet inbound and every kept source node in a saved order; the imported tab shows the sources' nodes as cards without pagination with display name, origin, protocol, endpoint, TLS/Reality/SNI and transport; whole-card dragging saves the order, the fleet's nodes keeping their places; the detail edits only the display name | Pool synchronization with origin-derived IDs | Removed nodes leave the entries and the rule targets that named them; new nodes append; a stale order is refused | implemented |
 | NODE-04 | Published addresses, credentials visible and copyable in the node detail, an inbound's detail links to its configuration; the pool cannot delete an inbound | Inbound provenance and configuration deep links | IPv6, unknown public IP, no listener/SNI/port mutation, real copy results | implemented |
-| KEY-01 | Subscription keys replace user UI; expiry and successful-download quota shared across all channels; failed requests do not consume | Token storage and atomic delivery accounting; user-scoped access checks | Concurrent quota requests, expiry, failures, existing grants preserved | implemented |
-| CHAN-01 | Strategy groups with ordered members picked from the pool and an optional match by origin, protocol and name; nodes/rules tabs; output/distribution/preview toolbar | A channel publishes only the nodes its groups name or match, its exit rules' exits and its final exit, in native output formats | Membership, match, order and format change; matched nodes follow members in pool order; removed pool nodes leave every group | implemented |
-| CHAN-02 | Channel creation and editing open the strategy-group workspace directly; nodes are selected within each group; back, then link/preview/settings/save actions grouped at the right; the channel list shows each channel's client, published nodes, exit rules and final exit, opens a channel from its row and duplicates or deletes it from the row menu; the link popover, from a row or the workspace, shows the full URL with copy and a QR code, keeps its side and corner while it grows, and creates a key from a name when none is active; channel name and output client appear only in a cancelable settings draft, with no separate identity row; lightweight split workspace with independently scrolling group list and editor; group node/rule counts, card-level pencil actions with cancelable name dialogs; sidebar final-exit toggle beside delete; implicitly enabled groups; optional, exclusive final-exit badges; searchable candidate cards; automatic candidate exits, manual domain/IP/CIDR and remote references; rule dialogs omit exit and enablement fields; unmatched fallback | Typed channel configuration, native renderers; list summaries count the published pool nodes and exit rules and name the final exit | New group selects current eligible candidates; filtered selection preserves other members; edit/additional nodes preserve choice; valid exits; summary counts | implemented |
-| RULE-01 | Remote metadata only, client fetches; Mihomo YAML/YML/TEXT/MRS + behavior; MRS excludes classical; sing-box source JSON/binary SRS; Loon native lists | Remote-reference validation per client; same-named remotes merge when their metadata matches and are renamed when it differs; native output | No server content fetch/upload/conversion; incompatible format cleared and blocked without URL loss | implemented |
-| RULE-02 | A rule editor keeps the context of its rule set or exit rule; smaller child modal returns to correct parent; missing format red border only; anchored menus | Modal state, accessible invalid controls | Nested save/cancel/focus; short viewport sticky actions and complete menus | implemented |
-| RULE-03 | Single-line full URL; lightning toggles gh-proxy.com for eligible GitHub/raw/gist; unwrap known proxy, no duplicates; off restores origin | URL normalization and effective render URL | Empty/non-GitHub disabled; preview/delivery uses effective URL; no credential forwarding | implemented |
-| RULE-04 | A rule set's rules switch between entries and Clash classic text; a pasted Clash rule list converts, in the text or on the entries' prompt line, leaving out policy names and `no-resolve` with a note and refusing duplicates on the prompt line; problems are listed by line and block saving while the text stays | Rule set validation for its client | Unchanged round trip; per-line errors; refused save keeps the text | implemented |
-| CHAN-03 | Distribution: name/client/template/new-node policy; direct node editing and card order; one ordered list of exit rules, each by a rule set of the channel's client or by an own rule, and a final exit | Channel data separation; rule sets of one client shared by its channels, deletion cascading to their exit rules | Preview and delivery share defaults; card and exit-rule order preserved; rule set order and exits in output; client mismatch refused; a deleted rule set advances its channels' versions | implemented |
-| TPL-01 | Per-channel native JSON/YAML template; true edit/dirty/validate/location/preview/save/cancel; generated nodes/auth/groups/rules/fallback reserved | New template storage/API/merge/validation; no shared library or DSL | Reject conflicts and invalid save; preserve other channel; preview equals delivery | implemented |
-| SET-01 | One page of settings cards; shared draft, changed-row count, revert and save, validation that focuses the invalid field; backups by category on demand and on a schedule, listed with what they hold, download and delete; restores picked from them or a file, checked whole, of the categories chosen, with the repairs to the rest shown first, applied before the panel next opens its databases | Panel settings API/storage/bootstrap separation; backup archive version 5 with a readable manifest, `/panel/backups` and `/panel/restores` | Authenticated update, optimistic concurrency, invalid inputs, secrets redacted; tampered, newer and foreign backups and altered manifests refused; every table in one category; plan equals the applied repair; sessions never restored; nothing left out readable in a backup's file, running or stopped; scheduled history restored without raw samples | implemented |
+| KEY-01 | Subscription keys with expiry and download quota; a key's link for any client or one, with copy and a QR code, and a row action that copies it; the client and address of the last download; failed requests do not consume | Token storage and atomic delivery accounting; client recognition by `?client=` or User-Agent; the download's address recorded, never trusted | Concurrent quota requests, expiry, failures, 304, the rule set files counting no download, forwarded addresses only from a loopback proxy | implemented |
+| RULE-01 | One rule list for every client: rule sets in matching order, each a name, an icon, its lines and a target (auto, direct, block, or a node with a backup), then the rest of the traffic; the rules window lists the sets with their match counts and targets, reorders by dragging, edits a set beside the list with its lines or as text that reads classic, mihomo and domain-per-line rules, adds sets from a library, and saves the whole list at once | `/rules` with If-Match; lines normalized and refused with their path; a removed node's sets block and the rest of the traffic goes direct | Stale saves keep the draft; refused lines; duplicate names; text parsing; order | implemented |
+| RULE-02 | Remote lists (`geosite:`, `geoip:`, http(s) links) downloaded by the panel daily, retried hourly, at most 16 MiB and 500,000 matches, keeping the last good matches; each list's state beside its line; a domain or address in the search traces the set and line it matches | Rule list refresh in the background loop; `/rules/match`; rule set files under the key | Every common list form; failed downloads keep matches; trace through lists | implemented |
+| PROF-01 | One subscription configuration: name, entry nodes, entry choice, update interval, DNS for direct domains, LAN direct and STUN blocking; saved from the strip with an unsaved count; the saved configuration previewed for each client with the nodes it cannot take; fleet nodes that publish nothing shown as a strip warning | `/subscription/profile` with If-Match, `/subscription/preview`; one renderer per client from the panel's templates | Preview equals delivery; each choice shapes each client; a target the client cannot take blocks | implemented |
+| SET-01 | One page of settings cards; shared draft, changed-row count, revert and save, validation that focuses the invalid field; backups by category on demand and on a schedule, listed with what they hold, download and delete; restores picked from them or a file, checked whole, of the categories chosen, with the repairs to the rest shown first, applied before the panel next opens its databases | Panel settings API/storage/bootstrap separation; backup archive version 6 with a readable manifest, `/panel/backups` and `/panel/restores` | Authenticated update, optimistic concurrency, invalid inputs, secrets redacted; tampered, newer and foreign backups and altered manifests refused; every table in one category; plan equals the applied repair; sessions never restored; nothing left out readable in a backup's file, running or stopped; scheduled history restored without raw samples | implemented |
 | SET-02 | Listen/address/domain, administrator credentials and optional GitHub token; independent email/new-password drafts, shared save; server-only secrets | Bootstrap/security settings and catalog client | Restart semantics, session invalidation, no token in response/log/browser persistence | implemented |
 | SET-03 | Each node's public host override, else the public IP it reports; hidden subscription source access values preserved; inbound credentials edited natively; protocol obfuscation stays protocol-specific | Node settings and native configuration | IPv4/IPv6/domain, a node without a host publishes nothing, loopback never exported, imported credentials unchanged | implemented |
 | SET-04 | Language, theme, six presets/custom color picker with HEX and explicit apply/cancel after closing; default #6D4ED1, radius 0–32 default12 | Persisted preferences and preview transaction | Save/reload; leaving with unsaved changes requires confirmation; cancellation retains draft, confirmed departure restores saved; reset only color/radius | implemented |
 | SET-05 | Theme links accent/background/border/focus/charts through the derivation and radius steps in [`DESIGN.md`](../DESIGN.md); badges/logo/status independent | Shared CSS tokens and accessible color derivation | Text contrast ≥4.5 for arbitrary light/dark colors, radius bounds, all component states | implemented |
 | LOG-01 | A node's core log tab shows its real-time core raw logs; timestamp muted, full message matches level; all native levels, file/date/level selectors consistent and right aligned; one top-right status pill toggles live output and pause, without a separate icon or surrounding container | Core log file/tail API | Real file reading/stream/reconnect/pause/filter, independent scroll | implemented |
-| LOG-02 | The panel's logs window lists the panel's own log (operation outcomes and panel and security events about no node, filtered by level); a node's logs window has its events (the panel log's entries about it, where it opens), its runtime states (filtered by state) and its core log, the tab kept in the address; each log's Clear deletes only its scope's entries and shrinks the log's file | `/logs/panel`, `/logs` and `/logs/usage` with `scope=panel` or `node_id`, and `/fleet/runtime/history`; the panel log in `logs.db` | Upgrade, shrink and fleet history store tests; consistent displayed/filter levels; pagination/filter; clear flow | implemented |
+| LOG-02 | The panel keeps no log: its events, with their sanitized context, go to its service output, text or JSON, and a node's to its own; the Web interface shows only the core log | Console event output; `logs.db` deleted at startup | Console event format and sanitization tests | implemented |
 | SYS-01 | Restart panel in the status line or `reboot` in the command line confirms, then the panel stops as a stop does and runs its program again in the same process; the readout's slot shows the restart until `/system/status` reports a later `started_at`, and says so when that takes over a minute; refused while an update runs or is staged | `/system/restart`, `/system/status`; `server` restart | Linux lifecycle test from the request to the re-execution; restart flow and command tests | implemented |
 
 ### Implementation and evidence map
@@ -333,11 +329,11 @@ below exercise the corresponding source, API and runtime boundaries.
 | DASH-01/02 | `pages/node-overview-page`, `internal/sing-box-node/host`, node `service/traffic.go` and `agent/reports.go`, `fleet/state.go`, `telemetry/nodes.go`, `httpapi/metrics_stream.go`, replicated runtime transitions; [observability guide](subscriptions-and-observability.md) | Node traffic accounting test, `fleet` state report, history and telemetry control test, per-node traffic store tests, chart and timeline tests, browser missing-data and layout review |
 | CORE-01/02 | `pages/cores-page`, `fleet` core commands, `corecache` archive cache, `internal/sing-box-node/service` core commands and runtime preflight; [core guide](core-versions.md) | `fleet` install and grant tests, node artifact verification and runtime tests; inline action and platform UI tests |
 | CFG-01/02 | `nodeconfig/file.go`, `store/configuration_file.go`, `internal/sing-box-node/service/configuration_runtime.go`, visual/JSON editors; [configuration guide](configuration-and-runtime.md) | File CAS and lossless tests; node `configuration_runtime_test.go`; real HTTP browser invalid-text save/reload; schema form union/unknown-field round trips |
-| SUB-01, NODE-01–04 | `subscription/source_parse.go`, `source_filter.go`, `pool.go`, `inbound_convert.go`, `store/subscription_pool.go`, pool and source panels | `source_parse_test.go`, `pool_test.go`, `service_sources_test.go`, `httpapi/subscription_nodes_test.go`, 1.14 inbound/TLS tests; `subscription-node-panel.test.tsx`, `subscription-source-panel.test.tsx`; browser pool order, display-name edit and source preview |
-| KEY-01 | Store key accounting, public delivery and key panel; [subscription guide](subscriptions-and-observability.md) | 24-request concurrency tests, cross-channel quota HTTP tests, expiry/revocation/304/failure accounting, explicit secret-read authorization, persistence and UI tests |
-| CHAN-01–03, RULE-01–04, TPL-01 | `subscription/channel_*`, `subscription/service_rule_sets.go`, `store/subscription_channels.go`, `store/subscription_rule_sets.go`, channel and rule set API, channel list, link popover, workspace and nested editors, `pages/subscriptions-page/rule-text.ts` | Native renderer, exit-rule, group match and URL tests in `subscription/channel_policy_test.go`; list summary counts in `subscription/service_test.go`; channel list and link tests; `httpapi/subscription_channel_policy_test.go`; rule set CRUD, icons and order in `httpapi/subscription_routes_test.go`; rule text, picker and workspace tests; browser persisted group/reference reload, nested return and preview/copy |
+| SUB-01, NODE-01–04 | `subscription/source_parse.go`, `source_filter.go`, `pool.go`, `inbound_convert.go`, `store/subscription_pool.go`, `pages/nodes-page` | `source_parse_test.go`, `pool_test.go`, `service_sources_test.go`, `httpapi/subscription_nodes_test.go`, 1.14 inbound/TLS tests; `subscription-node-panel.test.tsx`, `subscription-source-panel.test.tsx`; browser pool order, display-name edit and source preview |
+| KEY-01 | Store key accounting, public delivery and `pages/subscriptions-page/subscription-token-panel.tsx`; [subscription guide](subscriptions-and-observability.md) | 24-request concurrency tests, `httpapi/subscription_routes_test.go` public delivery, clients, addresses and rule set files, expiry/revocation/304/failure accounting, explicit secret-read authorization; `subscription-key-panel.test.tsx` |
+| RULE-01/02, PROF-01 | `subscription/rules.go`, `rule_lists.go`, `service_rules.go`, `render_profile.go`, `profile_template.go`, `service_profile.go`, `store/rules.go`, `store/subscription_profile.go`, `server/subscription_refresh.go`, `pages/rules-page`, `pages/subscriptions-page/subscription-profile-panel.tsx` | `rule_lists_test.go`, `render_profile_test.go`, `httpapi/subscription_profile_test.go` (strictness, CAS, preview equals delivery), `store/rules_test.go`; `rules-page.test.tsx`, `rule-lines.test.ts`, `subscriptions-page.test.tsx`; browser trace, library, configuration and preview at desktop and phone widths |
 | SET-01–05 | `settings/service_panel.go`, `service_backup.go`, `backup`, `store/backup_snapshot.go`, `store/backup_merge.go`, `store/panel_settings.go`, `pages/panel-settings-page`, `theme/appearance.ts` | CAS/redaction/validation tests; backup round trip, partial restore repair, altered manifest, table category, prune, HTTP and CLI tests; appearance contrast/bounds tests; browser preview, draft retention, save/reload, leaving restores saved appearance |
-| LOG-01/02 | `internal/sing-box-node/corelogs`, runtime output observer, `store/logs.go`, `store/panel_logs.go`, `store/runtime_history.go`, product log API, `components/panel-log`, `pages/node-logs-page` and `pages/panel-logs-page` | File/rotation/custom-output tests; operation logs/cursors and authenticated file API tests; frontend pause/filter and log rendering tests |
+| LOG-01/02 | `internal/sing-box-node/corelogs`, runtime output observer, `telemetry/logs.go`, `internal/cliui/console.go`, `store/runtime_history.go`, core log API, `pages/node-logs-page` | File/rotation/custom-output tests; operation event and authenticated file API tests; console event tests; frontend pause/filter and log rendering tests |
 
 Go paths in this table are relative to `internal/sing-box-panel/` unless they
 name another tree; Web paths are relative to `web/apps/panel/src/`. API details remain in `api/panel-openapi.yaml`; the owning guides describe
@@ -353,14 +349,13 @@ revisions, the cached core archives, subscription state, shared subscription
 node order, each node's runtime history, traffic samples, counter checkpoint
 and durable daily traffic accounting, login sessions, the node registry with
 node public keys, the hashes of unused enrollment tokens, each node's traffic quota and period, tags and its last state report,
-and operational records directly. `logs/` builds the log database `logs.db`,
-which holds the panel log apart from `panel.db` so that clearing it rewrites
-only that file; the second migration in `panel/` moved the log out of
-`panel.db`, the third gives each rule set an icon and a place in its client's
-order, the fourth drops the traffic sample interval index no query reads, and
-the fifth gives each source, channel and key a place in its list's order.
-The second migration in `logs/` indexes each entry by the node its metadata
-names; the panel's own entries name none. Each node keeps its
+and operational records directly. The second migration in `panel/` set the
+log aside for the log database the panel no longer keeps, the third gives each
+rule set an icon and a place in its client's order, the fourth drops the
+traffic sample interval index no query reads, the fifth gives each source,
+channel and key a place in its list's order, the sixth drops what the
+second set aside, and the seventh replaces channels, rule sets per client,
+users and grants with one rule list and one subscription configuration. Each node keeps its
 runtime evidence in its own `node.db`, built by
 `internal/sing-box-node/store/migrations/`; its second migration keeps the
 core log retention the panel last sent. Settings live in the selected
@@ -387,13 +382,13 @@ the command and checks that the binary reports the exact version. Core enable
 checks the node's platform before selection; runtime preflight checks the
 selected file before replacing the current process. Settings and configuration
 writes use optimistic concurrency. A backup holds the categories chosen of the
-saved settings file, the panel database and the log database.
+saved settings file and the panel database.
 Panel settings saves do not modify native inbound credentials.
 
 The CLI is limited to panel settings, the node registry and its enrollment codes,
 panel and systemd service control, installation maintenance and backups, and
 binary version/update commands. Core versions and runtime,
-subscriptions, logs, and metrics use the Web UI and authenticated HTTP API.
+subscriptions, core logs, and metrics use the Web UI and authenticated HTTP API.
 Configuration history, revision, diff and per-configuration restore commands remain absent.
 Rollback to the previous bundle is available only through the authenticated API.
 Internal immutable evidence remains for checked startup and runtime recovery. Unknown native configuration fields and numeric
@@ -424,17 +419,18 @@ underlying core inbound.
 ### Deliberate distinctions and validation limits
 
 - An invalid **core configuration** can be saved as text, but cannot launch.
-  An invalid **channel template** cannot be saved as an active template.
+  An invalid **rule list** or **subscription configuration** cannot be saved.
 - Runtime loaded state is independent from saved configuration state. Saving
   during a run does not silently restart or reconfigure the process.
 - The pool is independent from core execution: a node leaves it only when its
-  origin stops yielding it, and a channel publishes only the nodes its groups name.
-- Remote rule files are fetched by the subscribing client, never by the panel.
+  origin stops yielding it, and a subscription carries only the entries and the
+  nodes the rules target.
+- The panel downloads remote rule lists and serves them under the key, so
+  clients fetch their rule sets from the panel alone.
 - A node's source name is independent from its user-entered name and protocol.
-- Sing-box channel templates receive JSON syntax and reserved-field validation;
-  Mihomo templates YAML syntax, reserved-field and supported-option validation. A
-  live client runtime check has not been performed. Unsupported conversions return
-  diagnostics.
+- Each client's output is built from the panel's own template for that client;
+  a live client runtime check has not been performed. Unsupported conversions
+  return diagnostics.
 - Native installed-core lifecycle checks require Linux. Host-independent tests
   verify preflight and concurrency controls with controlled executors.
 - The node console's build reports its single bundle as a chunk over 500 kB;
@@ -515,7 +511,8 @@ return 429 with `Retry-After` in seconds. State is memory-only, bounded to 4096
 keys without evicting active entries, expires automatically, and resets on restart.
 
 Forwarded-IP headers are ignored, including behind a reverse proxy: users sharing
-a direct proxy/NAT peer share its budget. `server.external_origin`, when set,
+a direct proxy/NAT peer share its budget. Only the address a subscription download
+records takes a loopback reverse proxy's forwarded address, for display. `server.external_origin`, when set,
 establishes the enforced origin and cookie scheme, not trust in forwarded client IPs. Login JSON
 is bounded to 4 KiB; body reads, settings-lock waits and response writes share a
 five-second deadline. The write deadline is armed before admission, covers rejected
@@ -581,7 +578,7 @@ their one-time enrollment tokens and Ed25519 proofs, never by management
 sessions or CSRF tokens, accept connections only from loopback peers, and refuse
 a browser's WebSocket from another origin.
 
-Backups are version 5; earlier versions are rejected.
+Backups are version 6; earlier versions are rejected.
 
 ### Request and download protections
 
@@ -626,10 +623,10 @@ Use file or stdin inputs for secrets instead of command arguments.
 Configuration writes use revision preconditions. The editable file API accepts
 `{ revision, content }` in the `PUT /api/v1/nodes/{nodeId}/config/file` JSON body. A stale
 revision receives `412 Precondition Failed`
-and must be reviewed rather than overwritten automatically. Channel, rule set, source, pool node,
-user and user-grant mutations send the record's `updated_at` in `If-Match`; a
-pool, rule set, source, channel or key order whose list changed since it was
-read receives `409`;
+and must be reviewed rather than overwritten automatically. Rules, subscription
+configuration, source and pool node mutations send the record's `updated_at` in
+`If-Match`; a pool, source or key order whose list changed since it was read
+receives `409`;
 token mutations use their lifecycle preconditions.
 
 Compilation stores the raw JSON bytes together with the configuration revision,
@@ -640,11 +637,9 @@ the executable. Uploads have no expected `sha256` parameter. A candidate that
 fails the selected binary's `sing-box check` never becomes ready.
 
 Public subscription responses are rendered from one consistency read of the
-pool, channel and key. Inbounds from the nodes' applied configurations join
-the pool once nodes report those configurations to the panel.
-User-bound keys additionally require an enabled user and exact grants;
-independent keys use channel publication policies. Response bodies are not frozen
-into activation bundles.
+pool, the rules, the configuration and the key. Inbounds from the nodes' applied
+configurations join the pool once nodes report those configurations to the
+panel. Response bodies are not frozen into activation bundles.
 
 Management mutations return HTTP 200 after completion, with the resulting core
 artifact, catalog summary, refreshed source, checked startup artifact or

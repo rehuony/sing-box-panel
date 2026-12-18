@@ -7,28 +7,32 @@ import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@shared/components/ui/input-group';
-import { Check, CirclePlus, Copy, KeyRound, MoreHorizontal, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
+import { Check, CirclePlus, Copy, KeyRound, Link2, MoreHorizontal, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFields, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 
-import type { CreatedSubscriptionToken, SubscriptionToken } from '@/api/api-client';
+import type { CreatedSubscriptionToken, SubscriptionClient, SubscriptionToken } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
+import { subscriptionClients } from '@/api/api-client';
 import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
 import { DateTimeField } from '@/components/date-time-field';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
 import { SortableTableHead, SortableTableRow, SortContext, SortOverlay } from '@/components/sortable';
 
 import type { useSubscriptionTokens } from './use-subscription-tokens';
 
-import { SubscriptionContentState } from './subscription-content-state';
+import { QRCode } from './qr-code';
+import { buildPublicSubscriptionURL } from './public-subscription-url';
 
 type KeyAction = 'rotate' | 'delete';
 /** What a key action failed to do. */
@@ -192,6 +196,18 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
       if (generation === operationRef.current) setBusy(false);
     }
   }
+  /** Reads the key's secret and copies its link, which the client takes for its User-Agent. */
+  async function copyLink(key: SubscriptionToken) {
+    if (busy) return;
+    try {
+      const secret = await client.getSubscriptionTokenSecret(key.id);
+      await navigator.clipboard.writeText(buildPublicSubscriptionURL(secret.token));
+      toast.add({ title: t('subscriptions.token.secret.copied'), type: 'success' });
+    } catch (reason) {
+      report('copy', reason);
+    }
+  }
+
   async function copy(value: string) {
     const generation = operationRef.current;
     try {
@@ -205,7 +221,7 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
   }
 
   return (
-    <section className='min-h-full min-w-0 flex h-full min-h-0 flex-col' aria-label={t('subscriptions.tabs.tokens')}>
+    <section className='min-h-full min-w-0 flex h-full min-h-0 flex-col' aria-label={t('subscriptions.tabs.keys')}>
       <ToolbarActions active={active} target={toolbarTarget}>
         <div className='flex min-w-0 flex-1 items-center justify-end gap-2'>
           <StripAction
@@ -222,17 +238,19 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
         downloads end the readings and its actions end the row; a phone keeps the name, state and actions.
       */}
       <ScrollArea aria-busy={loading} className='min-h-0 flex-1' contentClassName='flex flex-col'>
-        <Table className='sm:min-w-236'>
+        <Table className='sm:min-w-236 md:min-w-276'>
           <TableHeader>
             <TableRow className='[&>th:nth-child(2)]:ps-1'>
               <SortableTableHead />
               <TableHead className='sm:w-56'>{t('subscriptions.common.name')}</TableHead>
               <TableHead className='w-24 sm:w-28'>{t('subscriptions.common.state')}</TableHead>
+              <TableHead className='w-28 max-sm:hidden'>{t('subscriptions.keys.client')}</TableHead>
+              <TableHead className='w-40 max-md:hidden'>{t('subscriptions.keys.address')}</TableHead>
               <TableHead className='w-48 max-sm:hidden'>{t('subscriptions.keys.lastUsed')}</TableHead>
               <TableHead className='w-48 max-sm:hidden'>{t('subscriptions.keys.expiry')}</TableHead>
               <TableHead className='w-28 text-end max-sm:hidden'>{t('subscriptions.keys.downloads')}</TableHead>
               {/* As wide as the cores list's actions, so the icons keep apart from the downloads. */}
-              <TableHead className='w-28 max-sm:w-24'><span className='sr-only'>{t('subscriptions.common.actions')}</span></TableHead>
+              <TableHead className='w-36 max-sm:w-32'><span className='sr-only'>{t('subscriptions.common.actions')}</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -283,6 +301,8 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
                         {state.label}
                       </span>
                     </TableCell>
+                    <TableCell className='max-sm:hidden' kind='data'>{key.last_client ?? EM_DASH}</TableCell>
+                    <TableCell className='max-md:hidden' kind='data' title={key.last_address}>{key.last_address ?? EM_DASH}</TableCell>
                     <TableCell className='max-sm:hidden' kind='data' title={lastUsed}>{lastUsed}</TableCell>
                     <TableCell
                       className={cn('max-sm:hidden', !key.expires_at && 'font-[family-name:var(--font-body)] text-sm')}
@@ -294,6 +314,13 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
                     <TableCell className='max-sm:hidden' kind='number'>{usage(key)}</TableCell>
                     <TableCell kind='actions'>
                       {/* A revoked key can only be deleted. */}
+                      {revoked
+                        ? null
+                        : (
+                            <IconAction disabled={busy || loading} label={t('subscriptions.keys.copyLink', { name: key.label })} onClick={() => void copyLink(key)}>
+                              <Link2 aria-hidden='true' />
+                            </IconAction>
+                          )}
                       {revoked
                         ? null
                         : (
@@ -465,7 +492,7 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
                   formatDate={formatDate}
                   formatTime={formatTime}
                   issued={issued}
-                  onCopy={() => void copy(issued.key.token)}
+                  onCopy={value => void copy(value)}
                   onDone={() => {
                     setIssued(null);
                     operationRef.current++;
@@ -525,7 +552,7 @@ function IssuedKey({ issued, state, copied, onCopy, onDone, formatDate, formatTi
   issued: { key: CreatedSubscriptionToken; kind: 'created' | 'rotated' | 'viewed' };
   state: { label: string; tone: string };
   copied: boolean;
-  onCopy: () => void;
+  onCopy: (link: string) => void;
   onDone: () => void;
   formatDate: (value?: string) => string;
   formatTime: (value: string) => string;
@@ -533,14 +560,16 @@ function IssuedKey({ issued, state, copied, onCopy, onDone, formatDate, formatTi
 }) {
   const { t } = useTranslation();
   const key = issued.key.metadata;
+  const [linkClient, setLinkClient] = useState<SubscriptionClient | ''>('');
+  const link = buildPublicSubscriptionURL(issued.key.token, linkClient || undefined);
   const secret = (
     // One line, cut at its end; the full key reads on hover and Copy takes all of it. Without
     // min-w-0 the dialog's grid would widen to the whole key instead.
     <div className='flex h-11 min-w-0 items-center gap-3 rounded-lg border bg-[var(--color-surface-raised)] ps-3.5 pe-1.5'>
-      <code className='min-w-0 flex-1 truncate font-[family-name:var(--font-data)] text-compact' title={issued.key.token}>{issued.key.token}</code>
+      <code className='min-w-0 flex-1 truncate font-[family-name:var(--font-data)] text-compact' title={link}>{link}</code>
       <Button
         className={cn('flex-none', copied && 'text-[var(--color-success-text)] hover:text-[var(--color-success-text)]')}
-        onClick={onCopy}
+        onClick={() => onCopy(link)}
         size='sm'
         type='button'
         variant='outline'
@@ -563,13 +592,24 @@ function IssuedKey({ issued, state, copied, onCopy, onDone, formatDate, formatTi
           </DialogTitle>
           <DialogDescription className='sr-only'>{t('subscriptions.keys.key')}</DialogDescription>
         </DialogHeader>
+        <Tabs onValueChange={value => setLinkClient(value as SubscriptionClient | '')} value={linkClient}>
+          <TabsList aria-label={t('subscriptions.keys.linkClient')} className='w-full' variant='default'>
+            <TabsTrigger value=''>{t('subscriptions.keys.anyClient')}</TabsTrigger>
+            {subscriptionClients.map(value => (
+              <TabsTrigger key={value} value={value}>{value}</TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         {secret}
-        <dl className='grid grid-cols-2 gap-x-4 gap-y-3.5 max-[520px]:grid-cols-1'>
-          <KeyFact data label={t('subscriptions.keys.createdAt')} value={formatTime(key.created_at)} />
-          <KeyFact data label={t('subscriptions.keys.lastUsed')} value={key.last_used_at ? formatTime(key.last_used_at) : EM_DASH} />
-          <KeyFact data={Boolean(key.expires_at)} label={t('subscriptions.keys.expiry')} value={formatDate(key.expires_at)} />
-          <KeyFact data label={t('subscriptions.keys.downloads')} value={usage(key)} />
-        </dl>
+        <div className='flex items-start gap-4 max-[520px]:flex-col'>
+          <QRCode label={t('subscriptions.keys.qrCode')} value={link} />
+          <dl className='grid min-w-0 flex-1 grid-cols-1 gap-y-3.5'>
+            <KeyFact data label={t('subscriptions.keys.createdAt')} value={formatTime(key.created_at)} />
+            <KeyFact data label={t('subscriptions.keys.lastUsed')} value={key.last_used_at ? formatTime(key.last_used_at) : EM_DASH} />
+            <KeyFact data={Boolean(key.expires_at)} label={t('subscriptions.keys.expiry')} value={formatDate(key.expires_at)} />
+            <KeyFact data label={t('subscriptions.keys.downloads')} value={usage(key)} />
+          </dl>
+        </div>
       </>
     );
   }

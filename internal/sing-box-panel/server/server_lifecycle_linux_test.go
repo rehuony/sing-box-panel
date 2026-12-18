@@ -29,7 +29,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
 )
 
-func TestServerStopsWithOpenLogStream(t *testing.T) {
+func TestServerStopsWithOpenFleetStream(t *testing.T) {
 	address, settingsPath, _ := prepareTestPanel(t)
 	ctx, cancel := context.WithCancel(cliui.WithConsole(t.Context(), io.Discard, false))
 	done := make(chan struct{})
@@ -51,7 +51,7 @@ func TestServerStopsWithOpenLogStream(t *testing.T) {
 	})
 	waitForPanel(t, address, done)
 	client, _ := loginPanel(t, t.Context(), address)
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/api/v1/logs/stream", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/api/v1/fleet/stream", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

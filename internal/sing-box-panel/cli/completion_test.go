@@ -194,7 +194,7 @@ func TestSystemAndSystemdCompletionHaveSeparateCommands(t *testing.T) {
 		want  string
 	}{
 		{"system", "backup df prune restore"},
-		{"systemd", "install logs restart start status stop uninstall"},
+		{"systemd", "install restart start status stop uninstall"},
 	} {
 		t.Run(test.group, func(t *testing.T) {
 			stdout, _, err := execute(t, cobra.ShellCompRequestCmd, test.group, "")

@@ -381,8 +381,8 @@ func (application *Service) RefreshDueSubscriptionSources(ctx context.Context) e
 	return nil
 }
 
-// DeleteSubscriptionSource deletes a source; its nodes leave the pool, every
-// channel and grant with it.
+// DeleteSubscriptionSource deletes a source; its nodes leave the pool and
+// the entries and rule targets that named them.
 func (application *Service) DeleteSubscriptionSource(ctx context.Context, sourceID string, expected time.Time) error {
 	if err := application.database.DeleteSubscriptionSource(ctx, strings.TrimSpace(sourceID), expected); err != nil {
 		return err

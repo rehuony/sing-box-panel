@@ -3,7 +3,7 @@ import type { PagePath } from '@/routes/page-loaders';
 import { nodePath, nodeTabs } from './node-path';
 
 /** The panel scope's windows, in the order the status line numbers them. */
-export const panelWindows = ['nodes', 'subscriptions', 'logs', 'settings'] as const;
+export const panelWindows = ['nodes', 'rules', 'subscriptions', 'settings'] as const;
 export type PanelWindow = typeof panelWindows[number];
 
 /** One node's windows, in the order the status line numbers them. */
@@ -17,6 +17,7 @@ export const windowNameKeys: Record<NodeWindow | PanelWindow, string> = {
   logs: 'nav.logs',
   nodes: 'nav.nodes',
   overview: 'node.tabs.overview',
+  rules: 'nav.rules',
   settings: 'nav.settings',
   subscriptions: 'nav.subscriptions',
 };
@@ -27,8 +28,8 @@ export type ShellScope
     | { kind: 'node'; nodeId: string; window: NodeWindow | null };
 
 export const panelWindowPages: Record<PanelWindow, PagePath> = {
-  logs: 'logs',
   nodes: 'nodes',
+  rules: 'rules',
   settings: 'settings',
   subscriptions: 'subscriptions',
 };

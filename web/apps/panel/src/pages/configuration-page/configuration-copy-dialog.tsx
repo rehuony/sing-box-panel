@@ -16,9 +16,9 @@ import type { FleetNode } from '@/api/api-client';
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
 import { LoadingState } from '@/components/loading-state';
+import { formatLogTimeCompact } from '@/utils/format-time';
 import { useCurrentNode } from '@/stores/current-node.store';
 import { RegionError, RegionState } from '@/components/region-state';
-import { formatLogTimeCompact } from '@/utils/panel-log-presentation';
 
 import { ConfigurationDiff } from './configuration-diff';
 import { ConfigurationDiffPanel } from './configuration-diff-panel';

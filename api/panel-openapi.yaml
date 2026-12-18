@@ -179,9 +179,9 @@ paths:
       responses:
         "201":
           description: >-
-            A manual backup of the saved settings and the panel database, and
-            the log database when asked, in the backups directory; encrypted
-            with age when a passphrase is given.
+            A manual backup of the saved settings and the panel database in
+            the backups directory; encrypted with age when a passphrase is
+            given.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PanelBackupInfo'}
@@ -850,20 +850,6 @@ paths:
           $ref: "#/components/responses/RuntimeHistoryPage"
         default:
           $ref: "#/components/responses/Problem"
-    delete:
-      operationId: clearCoreRuntimeHistory
-      description: >-
-        Deletes the node's runtime history except the newest entry of each of
-        its node instances, which gives the current state and where the node
-        resumes reporting, and records one runtime.history.cleared entry about
-        the node with the number deleted. Panel log entries are not affected.
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-      responses:
-        "200":
-          $ref: "#/components/responses/RuntimeHistoryClearResult"
-        default:
-          $ref: "#/components/responses/Problem"
   /nodes/{nodeId}/core/check:
     parameters:
       - $ref: '#/components/parameters/NodeID'
@@ -1062,41 +1048,6 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
-  /fleet/runtime/history:
-    get:
-      operationId: listFleetRuntimeHistory
-      summary: Every node's runtime transitions, newest first
-      description: The runtime history the nodes reported, with each transition's node, paged by offset.
-      parameters:
-        - $ref: "#/components/parameters/PageOffset"
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/RuntimeTransitionStateFilter"
-        - name: node_id
-          in: query
-          schema: {type: string, minLength: 1, maxLength: 128}
-          description: Keeps only this node's transitions.
-        - name: search
-          in: query
-          schema: {type: string, maxLength: 256}
-          description: Case-insensitive substring of the node's name or of the reason. Combined with search_codes using OR.
-        - name: search_codes
-          in: query
-          description: Exact reasons matching translated reason names. ORed with search, then intersected with the other filters before counting and pagination.
-          style: form
-          explode: false
-          schema:
-            type: array
-            minItems: 1
-            maxItems: 256
-            items: {type: string, maxLength: 128, pattern: '^[a-z][a-z0-9_.-]*$'}
-      responses:
-        "200":
-          description: A page of the runtime history across nodes.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/FleetRuntimeHistoryPage'}
-        default:
-          $ref: "#/components/responses/Problem"
   /nodes:
     get:
       operationId: listNodes
@@ -1219,6 +1170,58 @@ paths:
           $ref: '#/components/responses/NoContent'
         default:
           $ref: '#/components/responses/Problem'
+  /rules:
+    get:
+      operationId: getRules
+      description: >-
+        The rule list: rule sets in their order, then where the rest of the
+        traffic goes, with the state of each remote list the sets name.
+        updated_at is the version for If-Match.
+      responses:
+        "200":
+          $ref: "#/components/responses/Rules"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: saveRules
+      description: >-
+        Replaces the rule list at the version If-Match names. A set without an
+        ID is new and gets one. Lines are normalized: domains are lowercased,
+        a suffix loses its leading dot and an address becomes a range. A list
+        the sets no longer name is forgotten, and one they newly name is
+        downloaded in the background. A target naming a pool node that is
+        gone answers 422 subscription_reference_invalid.
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RulesSave"}
+      responses:
+        "200":
+          $ref: "#/components/responses/Rules"
+        default:
+          $ref: "#/components/responses/Problem"
+  /rules/match:
+    get:
+      operationId: matchRule
+      description: >-
+        Where the saved rules take traffic to a domain or an address: the
+        first rule set with a matching line, testing remote lists as the panel
+        last downloaded them, or the rest of the traffic.
+      parameters:
+        - name: target
+          in: query
+          required: true
+          schema: {type: string, maxLength: 253}
+      responses:
+        "200":
+          description: The rule set and line that match, or the target of the rest of the traffic.
+          content: {application/json: {schema: {$ref: "#/components/schemas/RuleMatch"}}}
+        default:
+          $ref: "#/components/responses/Problem"
   /subscription/nodes:
     get:
       operationId: listSubscriptionNodes
@@ -1227,8 +1230,10 @@ paths:
         nodes publish and every node their sources keep after filtering. The pool
         is synchronized when a node applies a configuration, changes its public
         host or is deleted, and when a source's content, filter or existence
-        changes; a node that disappears is deleted together with its channel
-        memberships and grants, and new nodes are appended in origin order.
+        changes. A node that disappears is deleted: an entry that named it is
+        dropped, a rule set sending traffic to it blocks, the rest of the traffic
+        goes direct, and it stops being a backup. New nodes are appended in
+        origin order.
       parameters:
         - $ref: "#/components/parameters/IfNoneMatch"
       responses:
@@ -1281,7 +1286,7 @@ paths:
           $ref: '#/components/responses/Problem'
     put:
       operationId: updateSubscriptionNode
-      description: Changes the node's display name, the name channels publish it under.
+      description: Changes the node's display name, the name subscriptions publish it under.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRFToken"
@@ -1299,73 +1304,21 @@ paths:
           content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
         default:
           $ref: '#/components/responses/Problem'
-  /subscription/users:
+  /subscription/profile:
     get:
-      operationId: listSubscriptionUsers
-      parameters:
-        - $ref: "#/components/parameters/BeforeTime"
-        - $ref: "#/components/parameters/BeforeID"
-        - $ref: "#/components/parameters/Limit"
+      operationId: getSubscriptionProfile
+      description: The one subscription configuration every key downloads. updated_at is the version for If-Match.
       responses:
         "200":
-          $ref: "#/components/responses/SubscriptionUserPage"
-        default:
-          $ref: "#/components/responses/Problem"
-    post:
-      operationId: createSubscriptionUser
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        $ref: "#/components/requestBodies/SubscriptionUser"
-      responses:
-        "201":
-          $ref: "#/components/responses/SubscriptionUser"
-        default:
-          $ref: "#/components/responses/Problem"
-  /subscription/users/{userId}:
-    parameters:
-      - $ref: "#/components/parameters/UserID"
-    get:
-      operationId: getSubscriptionUser
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionUser"
+          $ref: "#/components/responses/SubscriptionProfile"
         default:
           $ref: "#/components/responses/Problem"
     put:
-      operationId: updateSubscriptionUser
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        $ref: "#/components/requestBodies/SubscriptionUser"
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionUser"
-        default:
-          $ref: "#/components/responses/Problem"
-    delete:
-      operationId: deleteSubscriptionUser
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
-        - $ref: "#/components/parameters/CSRFToken"
-      responses:
-        "204":
-          $ref: "#/components/responses/NoContent"
-        default:
-          $ref: "#/components/responses/Problem"
-  /subscription/users/{userId}/grants:
-    parameters:
-      - $ref: "#/components/parameters/UserID"
-    get:
-      operationId: getSubscriptionUserGrants
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionUserGrants"
-        default:
-          $ref: "#/components/responses/Problem"
-    put:
-      operationId: replaceSubscriptionUserGrants
+      operationId: saveSubscriptionProfile
+      description: >-
+        Replaces the configuration at the version If-Match names. Entries must
+        be pool nodes published by fleet nodes; another answers 422
+        subscription_reference_invalid.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRFToken"
@@ -1373,213 +1326,26 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [grants]
-              properties:
-                grants:
-                  type: array
-                  description: Subscription node IDs the user may receive.
-                  items:
-                    type: string
+            schema: {$ref: "#/components/schemas/SubscriptionProfileSave"}
       responses:
         "200":
-          $ref: "#/components/responses/SubscriptionUserGrants"
+          $ref: "#/components/responses/SubscriptionProfile"
         default:
           $ref: "#/components/responses/Problem"
-  /subscription/channels:
+  /subscription/preview:
     get:
-      operationId: listSubscriptionChannels
-      description: Every channel in the channels' saved order; a new channel joins the end.
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionChannelList"
-        default:
-          $ref: "#/components/responses/Problem"
-    post:
-      operationId: createSubscriptionChannel
+      operationId: previewSubscription
       description: >-
-        Creates a channel, which joins the end of the channels' order. The
-        channel is rendered from the current pool and its rule sets first, as
-        a preview of it would be, and one that would not render is refused with
-        the preview's problem.
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        $ref: "#/components/requestBodies/SubscriptionChannel"
-      responses:
-        "201":
-          $ref: "#/components/responses/SubscriptionChannel"
-        default:
-          $ref: "#/components/responses/Problem"
-  /subscription/channel-order:
-    put:
-      operationId: setSubscriptionChannelOrder
-      description: >-
-        Saves the order of the channels. The IDs must be exactly the current
-        channels, each once; otherwise they changed since they were read and the
-        request answers 409. Saving an order changes no channel's updated_at.
-      parameters: [{$ref: "#/components/parameters/CSRFToken"}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/SubscriptionChannelOrder"}
-      responses:
-        "204":
-          $ref: "#/components/responses/NoContent"
-        "409":
-          description: The channels changed since they were read; reload them before saving the order
-          content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
-        default:
-          $ref: '#/components/responses/Problem'
-  /subscription/channels/{channelId}:
-    parameters:
-      - $ref: "#/components/parameters/ChannelID"
-    get:
-      operationId: getSubscriptionChannel
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionChannel"
-        default:
-          $ref: "#/components/responses/Problem"
-    put:
-      operationId: updateSubscriptionChannel
-      description: >-
-        Replaces a channel at the version If-Match names. The channel is
-        rendered from the current pool and its rule sets first, as a preview of
-        it would be, and one that would not render is refused with the
-        preview's problem, so saving needs no preview of its own.
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        $ref: "#/components/requestBodies/SubscriptionChannel"
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionChannel"
-        default:
-          $ref: "#/components/responses/Problem"
-    delete:
-      operationId: deleteSubscriptionChannel
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
-        - $ref: "#/components/parameters/CSRFToken"
-      responses:
-        "204":
-          $ref: "#/components/responses/NoContent"
-        default:
-          $ref: "#/components/responses/Problem"
-  /subscription/channels/{channelId}/preview:
-    parameters:
-      - $ref: "#/components/parameters/ChannelID"
-    post:
-      operationId: previewSubscriptionChannel
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                user_id:
-                  type: string
-                draft:
-                  $ref: "#/components/schemas/SubscriptionDraftPreview"
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionPreview"
-        default:
-          $ref: "#/components/responses/Problem"
-  /subscription/rule-sets:
-    get:
-      operationId: listSubscriptionRuleSets
-      description: Every rule set, or one client's, each client's sets in their saved order.
+        What a key downloads for a client, with KEY in place of the key in the
+        links to its rule set files, and the nodes the client cannot take.
       parameters:
         - name: client
           in: query
-          required: false
-          schema: {type: string, enum: [sing-box, mihomo, loon]}
+          required: true
+          schema: {$ref: "#/components/schemas/SubscriptionClient"}
       responses:
         "200":
-          $ref: "#/components/responses/SubscriptionRuleSetList"
-        default:
-          $ref: "#/components/responses/Problem"
-    post:
-      operationId: createSubscriptionRuleSet
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        $ref: "#/components/requestBodies/SubscriptionRuleSetCreate"
-      responses:
-        "201":
-          $ref: "#/components/responses/SubscriptionRuleSet"
-        default:
-          $ref: "#/components/responses/Problem"
-  /subscription/rule-set-order:
-    put:
-      operationId: setSubscriptionRuleSetOrder
-      description: >-
-        Saves the order of one client's rule sets. The IDs must be exactly that
-        client's current rule sets, each once; otherwise its sets changed since
-        they were read and the request answers 409. Saving an order changes no
-        set's updated_at.
-      parameters: [{$ref: "#/components/parameters/CSRFToken"}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/SubscriptionRuleSetOrder"}
-      responses:
-        "204":
-          $ref: "#/components/responses/NoContent"
-        "409":
-          description: The client's rule sets changed since they were read; reload them before saving the order
-          content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
-        default:
-          $ref: '#/components/responses/Problem'
-  /subscription/rule-sets/{ruleSetId}:
-    parameters:
-      - $ref: "#/components/parameters/RuleSetID"
-    get:
-      operationId: getSubscriptionRuleSet
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionRuleSet"
-        default:
-          $ref: "#/components/responses/Problem"
-    put:
-      operationId: updateSubscriptionRuleSet
-      description: >-
-        Replaces the rule set's name, icon and rules; every channel that routes by it
-        publishes the new rules at once. Its client never changes. An update is
-        refused with rules: too_many_rules when a channel using the set would
-        expand to more than 20000 rules.
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
-        - $ref: "#/components/parameters/CSRFToken"
-      requestBody:
-        $ref: "#/components/requestBodies/SubscriptionRuleSetUpdate"
-      responses:
-        "200":
-          $ref: "#/components/responses/SubscriptionRuleSet"
-        default:
-          $ref: "#/components/responses/Problem"
-    delete:
-      operationId: deleteSubscriptionRuleSet
-      description: >-
-        Deletes the rule set and the exit rules of every channel that routes by it;
-        those channels' updated_at advances, so an edit opened before refuses with 412.
-      parameters:
-        - $ref: "#/components/parameters/IfMatch"
-        - $ref: "#/components/parameters/CSRFToken"
-      responses:
-        "204":
-          $ref: "#/components/responses/NoContent"
+          $ref: "#/components/responses/SubscriptionPreview"
         default:
           $ref: "#/components/responses/Problem"
   /subscription/sources:
@@ -1680,7 +1446,7 @@ paths:
           $ref: "#/components/responses/Problem"
     delete:
       operationId: deleteSubscriptionSource
-      description: Deletes the source and removes its nodes from the pool and every channel.
+      description: Deletes the source and removes its nodes from the pool and the rules.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRFToken"
@@ -1846,7 +1612,7 @@ paths:
           $ref: "#/components/responses/SubscriptionToken"
         default:
           $ref: "#/components/responses/Problem"
-  /sub/{token}/{channelId}:
+  /sub/{token}:
     servers:
       - url: /
     parameters:
@@ -1855,31 +1621,81 @@ paths:
         required: true
         schema:
           type: string
-      - $ref: "#/components/parameters/ChannelID"
     get:
       operationId: downloadSubscription
       security: []
       description: >-
-        Successful responses include the recorded traffic of the fleet nodes whose
-        inbounds the channel publishes, each in that node's current period, the sum
-        of their quotas as total and the key's expiry as expire. Settings or
-        traffic-storage failures return 503 without consuming download quota. The
-        final authorization recheck must pass before traffic
-        metadata is exposed. Traffic changes do not change the body ETag.
+        The subscription configuration for a client: the one named by client,
+        else the one the User-Agent names (sing-box and its apps, mihomo,
+        Clash and Stash, Loon); another answers 400 subscription_client_unknown.
+        Each download records the client and the address it came from: the
+        peer's, or, when the peer is this host, the address a local reverse
+        proxy forwards in X-Forwarded-For or X-Real-IP. Successful responses
+        include the recorded traffic of the fleet nodes the subscription
+        carries, each in that node's current period, the sum of their quotas
+        as total and the key's expiry as expire. Settings or traffic-storage
+        failures return 503 without consuming download quota. The final
+        authorization recheck must pass before traffic metadata is exposed.
+        Traffic changes do not change the body ETag.
+      parameters:
+        - name: client
+          in: query
+          required: false
+          schema: {$ref: "#/components/schemas/SubscriptionClient"}
       responses:
         "200":
-          description: Rendered subscription for the key's channel scope and policy, retaining live grants for legacy user-scoped keys.
+          description: The rendered subscription. Rule sets that name remote lists link to their files under rules/.
           headers:
             Subscription-Userinfo:
               $ref: '#/components/headers/SubscriptionUserinfo'
+            Profile-Update-Interval:
+              description: Hours between the client's updates.
+              schema: {type: integer, enum: [6, 12, 24, 72]}
+            Content-Disposition:
+              description: The configuration's name as the file name.
+              schema: {type: string}
         "304":
-          description: The current live publication matches If-None-Match. Includes refreshed traffic metadata and consumes no body download quota.
+          description: The current publication matches If-None-Match. Includes refreshed traffic metadata and consumes no body download quota.
           headers:
             Subscription-Userinfo:
               $ref: '#/components/headers/SubscriptionUserinfo'
+        "400":
+          $ref: '#/components/responses/Problem'
         "404":
           $ref: '#/components/responses/Problem'
         "503":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /sub/{token}/rules/{file}:
+    servers:
+      - url: /
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: file
+        in: path
+        required: true
+        description: A rule set's ID with .json for sing-box source format or .list for classical rule text.
+        schema: {type: string}
+    get:
+      operationId: downloadRuleSet
+      security: []
+      description: >-
+        A rule set's lines with the remote lists it names as last downloaded,
+        for the key's clients to fetch. It is not counted as a download.
+      responses:
+        "200":
+          description: The rule set file.
+          content:
+            application/json: {schema: {type: object}}
+            text/plain: {schema: {type: string}}
+        "304":
+          description: The file matches If-None-Match.
+        "404":
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -1987,136 +1803,6 @@ paths:
             text/event-stream:
               schema: {type: string}
         default: {$ref: '#/components/responses/Problem'}
-  /logs/panel:
-    get:
-      operationId: listPanelLogs
-      summary: Panel log entries, newest first
-      parameters:
-        - $ref: "#/components/parameters/PageOffset"
-        - $ref: '#/components/parameters/LogLevel'
-        - $ref: '#/components/parameters/Since'
-        - $ref: '#/components/parameters/Until'
-        - $ref: '#/components/parameters/Limit'
-        - name: before_time
-          in: query
-          schema: {type: string, format: date-time}
-        - name: before_id
-          in: query
-          schema: {type: string}
-        - name: search
-          in: query
-          schema: {type: string, maxLength: 256}
-          description: Case-insensitive substring of the original message or event code. Combined with search_codes using OR.
-        - $ref: '#/components/parameters/LogScope'
-        - $ref: '#/components/parameters/LogNodeID'
-        - name: search_codes
-          in: query
-          description: Exact event codes matching translated event names. ORed with search, then intersected with other filters before counting and pagination. The complete encoded query is limited to 128 KiB, allowing the full code range even with percent encoding.
-          style: form
-          explode: false
-          schema:
-            type: array
-            minItems: 1
-            maxItems: 256
-            items: {type: string, maxLength: 128, pattern: '^[a-z][a-z0-9_.-]*$'}
-      responses:
-        '200':
-          description: A page of the panel log.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/PanelLogPage'}
-        default: {$ref: '#/components/responses/Problem'}
-  /logs/usage:
-    get:
-      operationId: getLogUsage
-      parameters:
-        - $ref: "#/components/parameters/LogScope"
-        - $ref: "#/components/parameters/LogNodeID"
-      responses:
-        "200":
-          $ref: "#/components/responses/LogUsage"
-        default:
-          $ref: "#/components/responses/Problem"
-  /logs:
-    get:
-      operationId: listLogs
-      parameters:
-        - $ref: "#/components/parameters/LogSource"
-        - $ref: "#/components/parameters/LogLevel"
-        - $ref: "#/components/parameters/LogCode"
-        - $ref: "#/components/parameters/Since"
-        - $ref: "#/components/parameters/Until"
-        - $ref: "#/components/parameters/AfterTime"
-        - $ref: "#/components/parameters/AfterID"
-        - $ref: "#/components/parameters/Limit"
-      responses:
-        "200":
-          $ref: "#/components/responses/LogPage"
-        default:
-          $ref: "#/components/responses/Problem"
-    delete:
-      operationId: clearLogs
-      description: >-
-        Deletes the log entries the filters select, then shrinks the log
-        database's files on disk and records one logs.cleared entry with the
-        number deleted and the bytes freed, about the node when node_id
-        selected one. Runtime history is not affected.
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-        - $ref: "#/components/parameters/LogSource"
-        - $ref: "#/components/parameters/Before"
-        - $ref: "#/components/parameters/LogScope"
-        - $ref: "#/components/parameters/LogNodeID"
-      responses:
-        "200":
-          $ref: "#/components/responses/LogClearResult"
-        default:
-          $ref: "#/components/responses/Problem"
-  /logs/stream:
-    get:
-      operationId: streamLogs
-      description: >-
-        Sanitized log entries as `log` events whose IDs resume the stream
-        through Last-Event-ID. The stream ends within a minute with a
-        `control` event of type `reconnect`, so the client reconnects and
-        authenticates again.
-      parameters:
-        - $ref: "#/components/parameters/LogSource"
-        - $ref: "#/components/parameters/LogLevel"
-        - $ref: "#/components/parameters/LogCode"
-        - $ref: "#/components/parameters/Since"
-        - $ref: "#/components/parameters/AfterTime"
-        - $ref: "#/components/parameters/AfterID"
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/LastEventID"
-      responses:
-        "200":
-          description: Sanitized durable log stream.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-        default:
-          $ref: '#/components/responses/Problem'
-  /logs/{logId}:
-    parameters:
-      - $ref: "#/components/parameters/LogID"
-    get:
-      operationId: getLog
-      responses:
-        "200":
-          $ref: "#/components/responses/LogEntry"
-        default:
-          $ref: "#/components/responses/Problem"
-    delete:
-      operationId: deleteLog
-      parameters:
-        - $ref: "#/components/parameters/CSRFToken"
-      responses:
-        "200":
-          $ref: "#/components/responses/LogDeleteResult"
-        default:
-          $ref: "#/components/responses/Problem"
   /nodes/{nodeId}/metrics:
     parameters:
       - $ref: '#/components/parameters/NodeID'
@@ -2412,71 +2098,6 @@ components:
       schema:
         type: string
         enum: [official, user_verified]
-    LogSource:
-      name: source
-      in: query
-      schema:
-        type: string
-        enum: [panel, core, security]
-    LogScope:
-      name: scope
-      in: query
-      description: With panel, keeps only the panel's own entries, about no node. Not combined with node_id.
-      schema:
-        type: string
-        enum: [panel]
-    LogNodeID:
-      name: node_id
-      in: query
-      description: Keeps only the entries about this node, such as the operations on it and its connections. Not combined with scope.
-      schema: {type: string, maxLength: 128}
-    PageOffset:
-      name: offset
-      in: query
-      description: Zero-based row offset for numbered pages. Cannot be combined with before_time or before_id. Existing cursor pagination remains supported.
-      schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}
-    LogLevel:
-      name: level
-      in: query
-      schema:
-        type: string
-        enum: [trace, debug, info, warn, error, fatal]
-    LogCode:
-      name: code
-      in: query
-      schema:
-        type: string
-    Since:
-      name: since
-      in: query
-      schema:
-        type: string
-        format: date-time
-    Until:
-      name: until
-      in: query
-      schema:
-        type: string
-        format: date-time
-    Before:
-      name: before
-      in: query
-      schema:
-        type: string
-        format: date-time
-    AfterTime:
-      name: after_time
-      in: query
-      description: Must be supplied together with after_id.
-      schema:
-        type: string
-        format: date-time
-    AfterID:
-      name: after_id
-      in: query
-      description: Must be supplied together with after_time.
-      schema:
-        type: string
     LastEventID:
       name: Last-Event-ID
       in: header
@@ -2541,12 +2162,6 @@ components:
       required: true
       schema:
         type: string
-    UserID:
-      name: userId
-      in: path
-      required: true
-      schema:
-        type: string
     BackupName:
       name: name
       in: path
@@ -2567,20 +2182,8 @@ components:
         is disconnected, since commands are not queued, and 502
         node_result_unknown when its session ends before it answers.
       schema: {type: string}
-    ChannelID:
-      name: channelId
-      in: path
-      required: true
-      schema:
-        type: string
     SourceID:
       name: sourceId
-      in: path
-      required: true
-      schema:
-        type: string
-    RuleSetID:
-      name: ruleSetId
       in: path
       required: true
       schema:
@@ -2594,12 +2197,6 @@ components:
         type: string
     TokenID:
       name: tokenId
-      in: path
-      required: true
-      schema:
-        type: string
-    LogID:
-      name: logId
       in: path
       required: true
       schema:
@@ -2622,36 +2219,12 @@ components:
             properties:
               startup_artifact_id:
                 type: string
-    SubscriptionUser:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/SubscriptionUserInput"
-    SubscriptionChannel:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/SubscriptionChannelInput"
     SubscriptionSourceCreate:
       required: true
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/SubscriptionSourceCreate"
-    SubscriptionRuleSetCreate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/SubscriptionRuleSetCreate"
-    SubscriptionRuleSetUpdate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/SubscriptionRuleSetUpdate"
     SubscriptionSourceUpdate:
       required: true
       content:
@@ -2697,29 +2270,17 @@ components:
     RuntimeHistoryPage:
       description: Stable newest-first page of durable runtime transitions.
       content: {application/json: {schema: {$ref: "#/components/schemas/RuntimeHistoryPage"}}}
-    RuntimeHistoryClearResult:
-      description: Count of deleted runtime transitions.
-      content: {application/json: {schema: {$ref: "#/components/schemas/RuntimeHistoryClearResult"}}}
     SubscriptionNodeList:
       description: The subscription node pool in its saved order.
       content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionNodeList"}}}
-    SubscriptionUserPage:
-      description: Page of subscription users.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionUserPage"}}}
-    SubscriptionUser:
-      description: Subscription user.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionUser"}}}
-    SubscriptionUserGrants:
-      description: Subscription user and live node grants.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionUserGrants"}}}
-    SubscriptionChannelList:
-      description: Subscription channels in their saved order.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionChannelList"}}}
-    SubscriptionChannel:
-      description: Subscription channel.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionChannel"}}}
+    Rules:
+      description: The rule list. ETag carries updated_at.
+      content: {application/json: {schema: {$ref: "#/components/schemas/Rules"}}}
+    SubscriptionProfile:
+      description: The subscription configuration. ETag carries updated_at.
+      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionProfile"}}}
     SubscriptionPreview:
-      description: Rendered subscription preview and provenance.
+      description: What a key downloads for the client.
       content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionPreview"}}}
     SubscriptionSourceList:
       description: Subscription sources in their saved order.
@@ -2727,12 +2288,6 @@ components:
     SubscriptionSource:
       description: Subscription source.
       content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionSource"}}}
-    SubscriptionRuleSetList:
-      description: Rule sets, each client's in their saved order.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionRuleSetList"}}}
-    SubscriptionRuleSet:
-      description: Rule set.
-      content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionRuleSet"}}}
     SubscriptionTokenList:
       description: Subscription token metadata in the keys' saved order.
       content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionTokenList"}}}
@@ -2745,21 +2300,6 @@ components:
     SubscriptionTokenRotation:
       description: Revoked token, replacement metadata, and plaintext token.
       content: {application/json: {schema: {$ref: "#/components/schemas/SubscriptionTokenRotation"}}}
-    LogPage:
-      description: Page of sanitized durable logs.
-      content: {application/json: {schema: {$ref: "#/components/schemas/LogPage"}}}
-    LogClearResult:
-      description: Count of deleted log entries and the bytes clearing freed.
-      content: {application/json: {schema: {$ref: "#/components/schemas/LogClearResult"}}}
-    LogUsage:
-      description: The entries the scope selects and the size of the whole log's files on disk.
-      content: {application/json: {schema: {$ref: "#/components/schemas/LogUsage"}}}
-    LogEntry:
-      description: Sanitized durable log entry.
-      content: {application/json: {schema: {$ref: "#/components/schemas/LogEntry"}}}
-    LogDeleteResult:
-      description: Deleted log identity.
-      content: {application/json: {schema: {$ref: "#/components/schemas/LogDeleteResult"}}}
     MetricsSnapshot:
       description: The node's latest reported metrics and recorded traffic.
       content: {application/json: {schema: {$ref: "#/components/schemas/MetricsSnapshot"}}}
@@ -3188,22 +2728,21 @@ components:
       description: >-
         A part of the panel a backup holds and a restore replaces on its own:
         the settings file; the fleet with the panel identity; subscription
-        sources, the node pool and channels; rule sets; keys with their users
-        and grants; nodes' traffic and runtime records; the panel log.
-      enum: [settings, nodes, subscriptions, rule_sets, keys, history, logs]
+        sources, the node pool and the subscription configuration; the rule
+        list with its downloaded remote lists; keys; nodes' traffic and
+        runtime records.
+      enum: [settings, nodes, subscriptions, rule_sets, keys, history]
     PanelBackupCounts:
       type: object
       additionalProperties: false
-      required: [nodes, sources, channels, rule_sets, keys, history_days, log_entries]
+      required: [nodes, sources, rule_sets, keys, history_days]
       description: Records a backup holds, 0 for a category it does not hold.
       properties:
         nodes: {type: integer, minimum: 0}
         sources: {type: integer, minimum: 0}
-        channels: {type: integer, minimum: 0}
         rule_sets: {type: integer, minimum: 0}
         keys: {type: integer, minimum: 0}
         history_days: {type: integer, minimum: 0, description: Days with a node's traffic recorded.}
-        log_entries: {type: integer, minimum: 0}
     PanelBackupKind:
       type: string
       enum: [manual, scheduled, pre_restore]
@@ -3255,14 +2794,12 @@ components:
           description: >-
             Records the restore changes in the categories it keeps, following
             the schema's rules: what refers to a removed record goes with it,
-            and an exit that named a removed pool node falls back.
-          required: [pool_nodes, exit_rules, rejected_exits, direct_exits, grants, history_nodes]
+            and a target that named a removed pool node falls back.
+          required: [pool_nodes, blocked_rule_sets, direct_final, history_nodes]
           properties:
             pool_nodes: {type: integer, minimum: 0, description: Pool nodes published from fleet nodes that are gone.}
-            exit_rules: {type: integer, minimum: 0, description: Exit rules whose rule set is gone.}
-            rejected_exits: {type: integer, minimum: 0, description: Exit rules whose exit node is gone; they reject.}
-            direct_exits: {type: integer, minimum: 0, description: Channels whose final exit node is gone; they go direct.}
-            grants: {type: integer, minimum: 0, description: Users' grants of pool nodes that are gone.}
+            blocked_rule_sets: {type: integer, minimum: 0, description: Rule sets whose target node is gone; they block.}
+            direct_final: {type: integer, minimum: 0, maximum: 1, description: 1 when the rest of the traffic named a node that is gone; it goes direct.}
             history_nodes: {type: integer, minimum: 0, description: Nodes that are gone whose records go with them.}
         signs_out:
           type: boolean
@@ -3320,7 +2857,7 @@ components:
       required: [format, version, created_at, kind, panel_version, encrypted, categories, snapshot, files]
       properties:
         format: {type: string, enum: [sing-box-panel-backup]}
-        version: {type: integer, enum: [5]}
+        version: {type: integer, enum: [6]}
         created_at: {type: string, format: date-time}
         kind: {$ref: '#/components/schemas/PanelBackupKind'}
         panel_version: {type: string}
@@ -3336,7 +2873,6 @@ components:
           properties:
             panel_id: {type: string}
             schema_version: {type: integer, minimum: 1}
-            logs_schema_version: {type: integer, minimum: 1}
             counts: {$ref: '#/components/schemas/PanelBackupCounts'}
         files:
           type: array
@@ -3345,7 +2881,7 @@ components:
             additionalProperties: false
             required: [name, size, sha256]
             properties:
-              name: {type: string, enum: [setting.json, panel.db, logs.db]}
+              name: {type: string, enum: [setting.json, panel.db]}
               size: {type: integer, format: int64, minimum: 0}
               sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     PanelServiceSettings:
@@ -3394,8 +2930,7 @@ components:
           description: >-
             Days the panel keeps each node's runtime history; a daily pass
             deletes older transitions, keeping each node instance's newest.
-            The panel log is kept until it is cleared. Omitted writes preserve
-            the saved policy.
+            Omitted writes preserve the saved policy.
         backup_interval_hours:
           type: integer
           minimum: 0
@@ -3599,12 +3134,6 @@ components:
       properties:
         occurred_at: {type: string, format: date-time}
         id: {type: integer, format: int64, minimum: 1}
-    RuntimeHistoryClearResult:
-      type: object
-      additionalProperties: false
-      required: [deleted]
-      properties:
-        deleted: {type: integer, format: int64, minimum: 0}
     RuntimeHistoryPage:
       type: object
       additionalProperties: false
@@ -3616,29 +3145,6 @@ components:
         next: {$ref: "#/components/schemas/RuntimeTransitionCursor"}
         preceding: {$ref: "#/components/schemas/RuntimeTransition"}
         history_started_at: {type: string, format: date-time}
-    NodeRuntimeTransition:
-      type: object
-      additionalProperties: false
-      required: [node_id, node_name, id, state, reason, occurred_at]
-      properties:
-        node_id: {type: string}
-        node_name: {type: string}
-        id: {type: integer, format: int64, minimum: 1}
-        state: {type: string, enum: [running, stopped, failed, unknown]}
-        reason: {type: string}
-        activation_bundle_id: {type: string}
-        generation: {type: integer, format: int64, minimum: 0}
-        pid: {type: integer, minimum: 1}
-        process_started_at: {type: string, format: date-time}
-        occurred_at: {type: string, format: date-time}
-        uncertain_since: {type: string, format: date-time}
-    FleetRuntimeHistoryPage:
-      type: object
-      additionalProperties: false
-      required: [items, total]
-      properties:
-        total: {type: integer, minimum: 0, description: Total matching transitions before offset pagination.}
-        items: {type: array, items: {$ref: '#/components/schemas/NodeRuntimeTransition'}}
     ExactCoreVersion:
       type: string
       pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -3825,278 +3331,12 @@ components:
         state: {type: string, enum: [pending, ready, failed]}
         checked_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
-    SubscriptionCursor:
-      $ref: "#/components/schemas/CreatedAtCursor"
-    SubscriptionUser:
-      type: object
-      additionalProperties: false
-      required: [id, name, description, enabled, created_at, updated_at]
-      properties:
-        id: {type: string}
-        name: {type: string}
-        description: {type: string}
-        enabled: {type: boolean}
-        created_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
-    SubscriptionUserPage:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items: {type: array, items: {$ref: "#/components/schemas/SubscriptionUser"}}
-        next: {$ref: "#/components/schemas/SubscriptionCursor"}
-    SubscriptionUserGrants:
-      type: object
-      additionalProperties: false
-      required: [user, grants]
-      properties:
-        user: {$ref: "#/components/schemas/SubscriptionUser"}
-        grants: {type: array, items: {type: string}}
-    SubscriptionChannelSummary:
-      type: object
-      additionalProperties: false
-      required: [id, name, format, enabled, node_count, route_count, final_exit, created_at, updated_at]
-      properties:
-        id: {type: string}
-        name: {type: string}
-        format: {type: string, enum: [sing-box, mihomo, loon]}
-        enabled: {type: boolean}
-        node_count: {type: integer, minimum: 0, description: "The pool nodes its enabled groups, exit rules and final exit publish."}
-        route_count: {type: integer, minimum: 0, description: Its exit rules.}
-        final_exit: {$ref: "#/components/schemas/ChannelFinalExit"}
-        created_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
-    ChannelFinalExit:
-      type: object
-      additionalProperties: false
-      description: Where the channel sends what no exit rule matches.
-      required: [kind]
-      properties:
-        kind: {type: string, enum: [direct, reject, node, group]}
-        name: {type: string, description: "The group's or node's name; DIRECT and REJECT have none."}
-    SubscriptionChannel:
-      type: object
-      additionalProperties: false
-      required: [id, name, format, config, enabled, created_at, updated_at]
-      properties:
-        id: {type: string}
-        name: {type: string}
-        format: {type: string, enum: [sing-box, mihomo, loon]}
-        config: {$ref: "#/components/schemas/SubscriptionChannelConfig"}
-        enabled: {type: boolean}
-        created_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
-    SubscriptionChannelConfig:
-      type: object
-      additionalProperties: false
-      description: >-
-        A channel publishes only the pool nodes its enabled groups name as members
-        or match, its exit rules' exits or its final exit, in pool order and under
-        their display names. Traffic follows the first enabled exit rule that
-        matches, in order, and the final exit when none does. Serialized
-        configuration is limited to 640 KiB.
-      required: [groups, routes, default_exit]
-      properties:
-        incompatible_nodes: {type: string, enum: [skip, error], default: skip, description: "Conversion failure handling; omitted nodes are reported in diagnostics."}
-        groups: {type: array, maxItems: 256, items: {$ref: "#/components/schemas/ChannelRuleGroup"}}
-        routes:
-          type: array
-          maxItems: 5000
-          description: >-
-            The channel's exit rules in matching order. Their rules, with each rule
-            set expanded, number at most 20000 (routes: too_many_rules).
-          items: {$ref: "#/components/schemas/ChannelRoute"}
-        default_exit:
-          $ref: "#/components/schemas/ChannelRouteExit"
-          description: The final exit, for traffic no exit rule matches.
-        template: {$ref: "#/components/schemas/ChannelNativeTemplate"}
-    SubscriptionDraftPreview:
-      type: object
-      additionalProperties: false
-      required: [format, config]
-      properties:
-        format: {type: string, enum: [sing-box, mihomo, loon]}
-        config: {$ref: "#/components/schemas/SubscriptionChannelConfig"}
-    ChannelRouteExit:
-      type: object
-      additionalProperties: false
-      required: [kind]
-      properties:
-        kind: {type: string, enum: [direct, reject, node, group]}
-        id: {type: string}
-    ChannelRuleGroup:
-      type: object
-      additionalProperties: false
-      required: [id, name, enabled, type, members]
-      properties:
-        id: {type: string, maxLength: 128}
-        name: {type: string, maxLength: 128}
-        enabled: {type: boolean}
-        type: {type: string, enum: [select, url-test, fallback], description: "Fallback is supported by mihomo and loon."}
-        match: {$ref: "#/components/schemas/ChannelGroupMatch"}
-        health_check: {$ref: "#/components/schemas/ChannelGroupHealthCheck"}
-        members:
-          type: array
-          maxItems: 10002
-          description: >-
-            Candidates in display and output order; the first is the initial manual
-            selection. Each appears once. Reject requires Mihomo or Loon, and Loon
-            auto groups take no built-in candidates. Group members must be other
-            enabled groups of this channel; self references and cycles are rejected.
-          items: {$ref: "#/components/schemas/ChannelGroupMember"}
-    ChannelGroupMatch:
-      type: object
-      additionalProperties: false
-      required: [include, exclude, origins, protocols]
-      description: >-
-        Pool nodes the group takes besides its members, after them in pool order
-        and each once: nodes from one of the origins, when any are named, of one
-        of the protocols, when any are named, whose display name the name rules
-        keep. Name rules work as a source's filter. A match that names nothing
-        takes no nodes.
-      properties:
-        include: {type: array, maxItems: 256, items: {type: string, minLength: 1, maxLength: 512}}
-        exclude: {type: array, maxItems: 256, items: {type: string, minLength: 1, maxLength: 512}}
-        origins:
-          type: array
-          maxItems: 256
-          description: "fleet for the fleet's inbounds, or source:<id> for one source's nodes."
-          items: {type: string, minLength: 1, maxLength: 160}
-        protocols: {type: array, maxItems: 32, items: {type: string, minLength: 1, maxLength: 32}}
-    ChannelGroupMember:
-      type: object
-      additionalProperties: false
-      required: [kind, id]
-      properties:
-        kind: {type: string, enum: [node, builtin, group]}
-        id: {type: string, maxLength: 128, description: "A pool node ID, direct or reject, or a group ID of this channel."}
-    ChannelGroupHealthCheck:
-      type: object
-      additionalProperties: false
-      required: [url, interval, tolerance]
-      description: "Client-side checks for url-test/fallback. If omitted: gstatic generate_204, 300 seconds, 50 ms. Tolerance applies only to url-test."
-      properties:
-        url: {type: string, maxLength: 4096}
-        interval: {type: integer, minimum: 60, maximum: 86400}
-        tolerance: {type: integer, minimum: 0, maximum: 65535}
-    ChannelRoute:
-      type: object
-      additionalProperties: false
-      required: [id, enabled, exit]
-      description: >-
-        One exit rule: a rule set of the channel's client, whose rules all take
-        this exit in their order, or one rule of the channel's own. Exactly one of
-        rule_set_id and rule is present.
-      properties:
-        id: {type: string, maxLength: 128}
-        enabled: {type: boolean}
-        rule_set_id: {type: string, maxLength: 128}
-        rule: {$ref: "#/components/schemas/SubscriptionRule"}
-        exit: {$ref: "#/components/schemas/ChannelRouteExit"}
-    SubscriptionRule:
-      type: object
-      additionalProperties: false
-      required: [kind]
-      description: A match on a domain, part of one or an IP range, or a remote rule set the client fetches.
-      properties:
-        kind: {type: string, enum: [domain, domain_suffix, domain_keyword, ip_cidr, remote]}
-        value: {type: string, maxLength: 128, description: "Every kind but remote."}
-        remote: {$ref: "#/components/schemas/ChannelRemoteRuleSet"}
-    SubscriptionRuleSet:
-      type: object
-      additionalProperties: false
-      required: [id, client, name, icon, rules, channels, created_at, updated_at]
-      description: >-
-        A client's reusable list of rules; channels of that client route by it.
-        updated_at is its version for If-Match.
-      properties:
-        id: {type: string}
-        client: {type: string, enum: [sing-box, mihomo, loon]}
-        name: {type: string, maxLength: 128, description: "Unique among the client's rule sets, ignoring case."}
-        icon: {$ref: "#/components/schemas/SubscriptionRuleSetIcon"}
-        rules: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/SubscriptionRule"}}
-        channels:
-          type: array
-          description: The channels whose exit rules use it, in name order.
-          items:
-            type: object
-            additionalProperties: false
-            required: [id, name]
-            properties:
-              id: {type: string}
-              name: {type: string}
-        created_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
-    SubscriptionRuleSetCreate:
-      type: object
-      additionalProperties: false
-      required: [client, name, rules]
-      description: A new rule set joins the end of its client's order; its icon is layers unless given.
-      properties:
-        client: {type: string, enum: [sing-box, mihomo, loon]}
-        name: {type: string, minLength: 1, maxLength: 128}
-        icon: {$ref: "#/components/schemas/SubscriptionRuleSetIcon"}
-        rules: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/SubscriptionRule"}}
-    SubscriptionRuleSetUpdate:
-      type: object
-      additionalProperties: false
-      required: [name, rules]
-      properties:
-        name: {type: string, minLength: 1, maxLength: 128}
-        icon:
-          allOf: [{$ref: "#/components/schemas/SubscriptionRuleSetIcon"}]
-          description: Omitted keeps the current icon.
-        rules: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/SubscriptionRule"}}
     SubscriptionRuleSetIcon:
       type: string
       pattern: '^[a-z][a-z0-9-]{0,31}$'
       description: >-
         The key of the icon the Web application draws for the set; an unknown
         key draws the default, layers.
-    SubscriptionRuleSetOrder:
-      type: object
-      additionalProperties: false
-      required: [client, ids]
-      properties:
-        client: {type: string, enum: [sing-box, mihomo, loon]}
-        ids: {type: array, maxItems: 10000, uniqueItems: true, items: {type: string}}
-    SubscriptionRuleSetList:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items: {type: array, items: {$ref: "#/components/schemas/SubscriptionRuleSet"}}
-    ChannelRemoteRuleSet:
-      description: "Names must be unique within a rule set and among a channel's own rules. Output merges remote rule sets with the same name and metadata and renames the later of two that differ. Metadata only; remote content is fetched and refreshed by the subscriber. The loon format requires native loon rules and is distinct from mihomo text lists."
-      type: object
-      additionalProperties: false
-      required: [name, url, format, accelerated]
-      properties:
-        name: {type: string, maxLength: 128}
-        url: {type: string, maxLength: 4096}
-        format: {type: string, enum: [source, binary, yaml, text, mrs, loon]}
-        behavior: {type: string, enum: [domain, ipcidr, classical]}
-        accelerated: {type: boolean}
-    ChannelNativeTemplate:
-      description: "Complete channel base configuration, never deep-merged with defaults. Native JSON for sing-box, YAML for Mihomo, General/Host/MITM sections for Loon. Generated nodes, groups and routing fields are reserved. Omission uses the shared client default template; explicit empty templates remain empty."
-      type: object
-      additionalProperties: false
-      required: [format, content]
-      properties:
-        format: {type: string, enum: [sing-box, mihomo, loon]}
-        content: {type: string, maxLength: 262144}
-    SubscriptionChannelList:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items: {type: array, items: {$ref: "#/components/schemas/SubscriptionChannelSummary"}}
-    SubscriptionChannelOrder:
-      type: object
-      additionalProperties: false
-      required: [ids]
-      properties:
-        ids: {type: array, maxItems: 10000, uniqueItems: true, items: {type: string}}
     SubscriptionSourceKind:
       type: string
       enum: [url, file]
@@ -4213,7 +3453,7 @@ components:
       required: [id, display_name, origin_name, protocol, origin, updated_at]
       properties:
         id: {type: string, description: "Stable ID derived from the origin: a fleet node with its inbound and credential, or a source with the node's name there."}
-        display_name: {type: string, description: Unique in the pool; channels publish the node under it.}
+        display_name: {type: string, description: Unique in the pool; subscriptions publish the node under it.}
         origin_name: {type: string, description: "The node's name at its origin; a new node takes it as its display name, prefixed with the fleet node's name for an inbound."}
         protocol: {type: string}
         origin: {$ref: "#/components/schemas/SubscriptionNodeOrigin"}
@@ -4265,13 +3505,150 @@ components:
         items: {type: array, items: {$ref: "#/components/schemas/SubscriptionNode"}}
         node_publications: {type: array, items: {$ref: "#/components/schemas/NodePublication"}}
         diagnostics: {type: array, items: {$ref: "#/components/schemas/SubscriptionDiagnostic"}}
+    SubscriptionClient:
+      type: string
+      enum: [sing-box, mihomo, loon]
+    RuleLine:
+      type: object
+      additionalProperties: false
+      required: [kind, value]
+      description: >-
+        One match: a whole domain, a domain and its subdomains, a part of a
+        domain, an address range, or a remote list named geosite:<name>,
+        geoip:<name> or by an http(s) URL. Domains are ASCII; write an
+        internationalized one in its xn-- form.
+      properties:
+        kind: {type: string, enum: [domain, domain_suffix, domain_keyword, ip_cidr, list]}
+        value: {type: string, minLength: 1, maxLength: 2048}
+    RuleTarget:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: >-
+        Where matching traffic goes: through the entry the client picks,
+        straight from the client, nowhere, or to a pool node, with a backup
+        node the client falls back to. A removed node's set blocks, and the
+        rest of the traffic goes direct.
+      properties:
+        kind: {type: string, enum: [auto, direct, block, node]}
+        node_id: {type: string, description: The pool node; only and always with node.}
+        backup_node_id: {type: string, description: Another pool node; only with node.}
+    RuleSet:
+      type: object
+      additionalProperties: false
+      required: [id, name, icon, lines, target]
+      properties:
+        id: {type: string, description: Empty or omitted for a new set.}
+        name: {type: string, minLength: 1, maxLength: 128, description: Unique ignoring case.}
+        icon: {$ref: "#/components/schemas/SubscriptionRuleSetIcon"}
+        lines: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/RuleLine"}}
+        target: {$ref: "#/components/schemas/RuleTarget"}
+    RuleListStatus:
+      type: object
+      additionalProperties: false
+      required: [source, entry_count]
+      description: A remote list's last download; it is downloaded again every day, and an hour after a failure.
+      properties:
+        source: {type: string}
+        entry_count: {type: integer, minimum: 0}
+        fetched_at: {type: string, format: date-time, description: When the last successful download read it.}
+        last_attempt_at: {type: string, format: date-time}
+        last_error: {type: string, description: "Why the last attempt failed, as a fixed code."}
+    Rules:
+      type: object
+      additionalProperties: false
+      required: [sets, final, lists, updated_at]
+      properties:
+        sets: {type: array, maxItems: 256, items: {$ref: "#/components/schemas/RuleSet"}}
+        final: {$ref: "#/components/schemas/RuleTarget"}
+        lists: {type: array, items: {$ref: "#/components/schemas/RuleListStatus"}}
+        updated_at: {type: string, format: date-time}
+    RulesSave:
+      type: object
+      additionalProperties: false
+      required: [sets, final]
+      properties:
+        sets:
+          type: array
+          maxItems: 256
+          description: At most 20000 lines and 64 remote lists in all.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, icon, lines, target]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              icon: {$ref: "#/components/schemas/SubscriptionRuleSetIcon"}
+              lines: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/RuleLine"}}
+              target: {$ref: "#/components/schemas/RuleTarget"}
+        final: {$ref: "#/components/schemas/RuleTarget"}
+    RuleMatch:
+      type: object
+      additionalProperties: false
+      required: [target]
+      properties:
+        set_id: {type: string, description: Omitted when no set matches and the rest of the traffic applies.}
+        line: {$ref: "#/components/schemas/RuleLine"}
+        list: {type: string, description: The remote list whose entry matched.}
+        target: {$ref: "#/components/schemas/RuleTarget"}
+    SubscriptionProfile:
+      type: object
+      additionalProperties: false
+      required: [name, entries, entry_selection, update_hours, direct_dns, lan_direct, block_stun, updated_at]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128, description: The name clients show for the configuration.}
+        entries:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          description: Pool nodes of fleet nodes the client enters through; empty means every fleet node, or every node without one.
+          items: {type: string}
+        entry_selection:
+          type: string
+          enum: [auto, manual]
+          description: Whether the client picks the fastest entry or lets the user choose.
+        update_hours: {type: integer, enum: [6, 12, 24, 72]}
+        direct_dns: {type: string, enum: [alidns, dnspod, system], description: The resolver for direct traffic.}
+        lan_direct: {type: boolean, description: Send private and local addresses direct.}
+        block_stun: {type: boolean, description: "Refuse STUN, which can reveal the real address."}
+        updated_at: {type: string, format: date-time}
+    SubscriptionProfileSave:
+      type: object
+      additionalProperties: false
+      required: [name, entries, entry_selection, update_hours, direct_dns, lan_direct, block_stun]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128, description: The name clients show for the configuration.}
+        entries:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          description: Pool nodes of fleet nodes the client enters through; empty means every fleet node, or every node without one.
+          items: {type: string}
+        entry_selection:
+          type: string
+          enum: [auto, manual]
+          description: Whether the client picks the fastest entry or lets the user choose.
+        update_hours: {type: integer, enum: [6, 12, 24, 72]}
+        direct_dns: {type: string, enum: [alidns, dnspod, system], description: The resolver for direct traffic.}
+        lan_direct: {type: boolean, description: Send private and local addresses direct.}
+        block_stun: {type: boolean, description: "Refuse STUN, which can reveal the real address."}
+    SubscriptionPreview:
+      type: object
+      additionalProperties: false
+      required: [client, media_type, content, node_count, diagnostics]
+      properties:
+        client: {$ref: "#/components/schemas/SubscriptionClient"}
+        media_type: {type: string}
+        content: {type: string}
+        node_count: {type: integer, minimum: 0}
+        diagnostics: {type: array, items: {$ref: "#/components/schemas/SubscriptionPreviewDiagnostic"}}
     SubscriptionToken:
       type: object
       additionalProperties: false
       required: [id, label, enabled, successful_request_count, body_response_count, bytes_served, created_at, active]
       properties:
         id: {type: string}
-        user_id: {type: string, description: Legacy user scope; omitted for channel-scoped keys.}
         download_limit: {type: integer, format: int64, minimum: 1, maximum: 1000000000}
         label: {type: string}
         enabled: {type: boolean}
@@ -4281,8 +3658,21 @@ components:
         body_response_count: {type: integer, format: int64, minimum: 0}
         bytes_served: {type: integer, format: int64, minimum: 0}
         last_used_at: {type: string, format: date-time}
+        last_address: {type: string, maxLength: 64, description: The address the last download came from.}
+        last_client: {$ref: "#/components/schemas/SubscriptionClient"}
         created_at: {type: string, format: date-time}
         active: {type: boolean}
+    SubscriptionTokenCreate:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        download_limit: {type: [integer, "null"], format: int64, minimum: 1, maximum: 1000000000}
+        label:
+          type: string
+        expires_at:
+          type: [string, "null"]
+          format: date-time
     SubscriptionTokenList:
       type: object
       additionalProperties: false
@@ -4342,24 +3732,6 @@ components:
         node_type: {type: string}
         field_path: {type: string}
         reason: {type: string, description: Fixed detail code for client-side localization.}
-    SubscriptionPreview:
-      type: object
-      additionalProperties: false
-      required: [user_id, channel, node_publications, result]
-      properties:
-        user_id: {type: string}
-        channel: {$ref: "#/components/schemas/SubscriptionChannel"}
-        node_publications: {type: array, items: {$ref: "#/components/schemas/NodePublication"}}
-        result:
-          type: object
-          additionalProperties: false
-          required: [format, media_type, content, node_count, diagnostics]
-          properties:
-            format: {type: string, enum: [sing-box, mihomo, loon]}
-            media_type: {type: string}
-            content: {type: string, format: byte}
-            node_count: {type: integer, minimum: 0}
-            diagnostics: {type: array, items: {$ref: "#/components/schemas/SubscriptionPreviewDiagnostic"}}
     CoreLogFile:
       type: object
       additionalProperties: false
@@ -4387,73 +3759,6 @@ components:
           description: If true, discard the previous display; this chunk starts at byte zero of a new generation.
         next_offset: {type: integer, format: int64, minimum: 0}
         size: {type: integer, format: int64, minimum: 0}
-    PanelLogPage:
-      type: object
-      additionalProperties: false
-      required: [items, total]
-      properties:
-        total: {type: integer, minimum: 0, description: Total matching entries before cursor or offset pagination.}
-        items: {type: array, items: {$ref: '#/components/schemas/LogEntry'}}
-        next: {$ref: '#/components/schemas/LogCursor'}
-    LogEntry:
-      type: object
-      additionalProperties: false
-      required: [id, time, source, level, code, message, metadata]
-      properties:
-        id: {type: string}
-        time: {type: string, format: date-time}
-        source: {type: string, enum: [panel, core, security]}
-        level: {type: string, enum: [trace, debug, info, warn, error, fatal]}
-        code: {type: string}
-        message: {type: string}
-        metadata: {$ref: "#/components/schemas/DynamicObject"}
-    LogCursor:
-      type: object
-      additionalProperties: false
-      required: [time, id]
-      properties:
-        time: {type: string, format: date-time}
-        id: {type: string}
-    LogPage:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items: {type: array, items: {$ref: "#/components/schemas/LogEntry"}}
-        next: {$ref: "#/components/schemas/LogCursor"}
-    LogClearResult:
-      type: object
-      additionalProperties: false
-      required: [deleted, freed_bytes]
-      properties:
-        deleted: {type: integer, format: int64, minimum: 0}
-        freed_bytes:
-          type: integer
-          format: int64
-          minimum: 0
-          description: How much smaller the log database's files became.
-    LogUsage:
-      type: object
-      additionalProperties: false
-      required: [entries, bytes]
-      properties:
-        entries:
-          type: integer
-          format: int64
-          minimum: 0
-          description: Entries in the requested scope.
-        bytes:
-          type: integer
-          format: int64
-          minimum: 0
-          description: Size of the whole log database file and its write-ahead log on disk, whatever the scope.
-    LogDeleteResult:
-      type: object
-      additionalProperties: false
-      required: [id, deleted]
-      properties:
-        id: {type: string}
-        deleted: {type: boolean, const: true}
     TrafficPeriod:
       type: object
       additionalProperties: false
@@ -4723,7 +4028,7 @@ components:
     DashboardStreamSnapshot:
       type: object
       additionalProperties: false
-      required: [collected_at, history_1h, history_24h, runtime_24h, activity]
+      required: [collected_at, history_1h, history_24h, runtime_24h]
       properties:
         persisted_through:
           type: [string, "null"]
@@ -4733,7 +4038,6 @@ components:
         history_1h: {$ref: '#/components/schemas/MetricsHistory'}
         history_24h: {$ref: '#/components/schemas/MetricsHistory'}
         runtime_24h: {$ref: '#/components/schemas/RuntimeHistoryPage'}
-        activity: {$ref: '#/components/schemas/PanelLogPage'}
     TrafficPeriodCursor:
       type: object
       additionalProperties: false
@@ -4748,31 +4052,6 @@ components:
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/TrafficPeriod"}}
         next: {$ref: "#/components/schemas/TrafficPeriodCursor"}
-    SubscriptionUserInput:
-      type: object
-      additionalProperties: false
-      required: [name, description, enabled]
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-        enabled:
-          type: boolean
-    SubscriptionChannelInput:
-      type: object
-      additionalProperties: false
-      required: [name, format, config, enabled]
-      properties:
-        name:
-          type: string
-        format:
-          type: string
-          enum: [sing-box, mihomo, loon]
-        config:
-          $ref: "#/components/schemas/SubscriptionChannelConfig"
-        enabled:
-          type: boolean
     SubscriptionSourceCreate:
       type: object
       additionalProperties: false
@@ -4811,16 +4090,3 @@ components:
         content: {type: string, maxLength: 4194304}
         format: {$ref: "#/components/schemas/SubscriptionSourceFormatChoice"}
         filter: {$ref: "#/components/schemas/SubscriptionSourceFilter"}
-    SubscriptionTokenCreate:
-      type: object
-      additionalProperties: false
-      required: [label]
-      properties:
-        download_limit: {type: [integer, "null"], format: int64, minimum: 1, maximum: 1000000000}
-        user_id:
-          type: string
-        label:
-          type: string
-        expires_at:
-          type: [string, "null"]
-          format: date-time

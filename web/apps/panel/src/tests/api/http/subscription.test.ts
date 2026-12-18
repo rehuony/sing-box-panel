@@ -7,34 +7,22 @@ describe('createHttpApiClient subscription domain', () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
     const client = createHttpApiClient({ fetcher });
     await client.setSubscriptionSourceOrder(['source-b', 'source-a']);
-    await client.setSubscriptionChannelOrder(['channel-b', 'channel-a']);
     await client.setSubscriptionTokenOrder(['token-b', 'token-a']);
     expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
       ['/api/v1/subscription/source-order', 'PUT', '{"ids":["source-b","source-a"]}'],
-      ['/api/v1/subscription/channel-order', 'PUT', '{"ids":["channel-b","channel-a"]}'],
       ['/api/v1/subscription/token-order', 'PUT', '{"ids":["token-b","token-a"]}'],
     ]);
   });
 
-  it('decodes UTF-8 preview bytes and sends isolated unsaved template input', async () => {
-    const text = '{"outbounds":[{"tag":"香港"}]}';
-    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ result: { content: encoded } }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
+  it('reads a client\'s preview and matches a target through the query', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
     const client = createHttpApiClient({ fetcher });
-    const draft = { format: 'sing-box' as const, config: { groups: [], routes: [], default_exit: { kind: 'direct' as const } } };
-    const result = await client.previewSubscriptionChannel('channel/one', '', undefined, draft);
-    expect(result.result.content).toBe(text);
-    expect(fetcher).toHaveBeenCalledWith(
-      '/api/v1/subscription/channels/channel%2Fone/preview',
-      expect.objectContaining({ body: JSON.stringify({ user_id: '', draft }) }),
-    );
+    await client.previewSubscription('loon');
+    await client.matchRule('chat.openai.com');
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/subscription/preview?client=loon',
+      '/api/v1/rules/match?target=chat.openai.com',
+    ]);
   });
 
   it('reads token metadata by encoded identifier', async () => {
@@ -64,7 +52,7 @@ describe('createHttpApiClient subscription domain', () => {
         ),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: 'channel_1' }), {
+        new Response(JSON.stringify({ sets: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -78,21 +66,12 @@ describe('createHttpApiClient subscription domain', () => {
     const client = createHttpApiClient({ fetcher });
 
     await client.login({ email: 'admin@example.com', password: 'test-password-123' });
-    await client.updateSubscriptionChannel(
-      'channel/1',
-      {
-        name: 'Primary',
-        format: 'sing-box',
-        config: { groups: [], routes: [], default_exit: { kind: 'direct' } },
-        enabled: true,
-      },
-      '2026-08-26T07:05:00.000000001Z',
-    );
-    await client.createSubscriptionToken({ userID: 'user_1', label: 'phone' });
+    await client.saveRules({ sets: [], final: { kind: 'direct' } }, '2026-08-26T07:05:00.000000001Z');
+    await client.createSubscriptionToken({ label: 'phone' });
 
     expect(fetcher).toHaveBeenNthCalledWith(
       2,
-      '/api/v1/subscription/channels/channel%2F1',
+      '/api/v1/rules',
       expect.objectContaining({
         method: 'PUT',
         headers: expect.objectContaining({

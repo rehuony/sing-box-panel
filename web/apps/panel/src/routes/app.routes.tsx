@@ -13,14 +13,14 @@ import { ConfigurationSessionsProvider } from '@/stores/configuration-session-pr
 
 import { loadPage } from './page-loaders';
 
-const FleetPage = lazy(() => loadPage('nodes'));
+const NodesPage = lazy(() => loadPage('nodes'));
 const NodeOverviewPage = lazy(() => loadPage('node-overview'));
 const CoresPage = lazy(() => loadPage('node-cores'));
 const ConfigurationPage = lazy(() => loadPage('node-configuration'));
 const NodeLogsPage = lazy(() => loadPage('node-logs'));
 const NodeSettingsPage = lazy(() => loadPage('node-settings'));
+const RulesPage = lazy(() => loadPage('rules'));
 const SubscriptionsPage = lazy(() => loadPage('subscriptions'));
-const PanelLogsPage = lazy(() => loadPage('logs'));
 const PanelSettingsPage = lazy(() => loadPage('settings'));
 
 function RouteLoadingState() {
@@ -63,7 +63,7 @@ export function AppRoutes() {
           <Route element={<AppShell />}>
             <Route element={<Navigate replace to='/nodes' />} index />
             <Route element={<Navigate replace to='/nodes' />} path='overview' />
-            <Route element={<FleetPage />} path='nodes' />
+            <Route element={<NodesPage />} path='nodes' />
             <Route element={<NodeWorkspace />} path='nodes/:nodeId'>
               <Route element={<NodeOverviewPage />} index />
               <Route element={<CoresPage />} path='cores' />
@@ -72,8 +72,8 @@ export function AppRoutes() {
               <Route element={<NodeSettingsPage />} path='settings' />
               <Route element={<NotFoundPage />} path='*' />
             </Route>
+            <Route element={<RulesPage />} path='rules' />
             <Route element={<SubscriptionsPage />} path='subscriptions' />
-            <Route element={<PanelLogsPage />} path='logs' />
             <Route element={<PanelSettingsPage />} path='settings' />
             <Route element={<NotFoundPage />} path='*' />
           </Route>

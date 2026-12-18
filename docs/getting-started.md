@@ -47,7 +47,7 @@ are preserved unless `--force` is explicitly requested.
 - creates `admin@example.com` and a random password; stores only its Argon2id hash;
 - writes the settings atomically with mode `0600`;
 - creates the data directory with mode `0700`; and
-- creates `panel.db` and the panel log's `logs.db` with the current schema in that data directory.
+- creates `panel.db` with the current schema in that data directory.
 
 Do not commit the settings file, administrator password, database, exported
 configuration, or subscription data.
@@ -91,7 +91,7 @@ user it is `$XDG_DATA_HOME/sing-box-panel`, or
 
 The settings file is the single source for all panel settings. The Web UI,
 `config init/show/get/set/verify`, and manual edits use this same file. Shared fields retain
-their existing sections; `panel` holds the language and appearance. The Web form exposes service paths, version check interval, metric, runtime states and sing-box log retention, and the backup schedule; each node's published host and traffic quota belong to that node's settings. The panel log is kept until it is cleared; subscription source policy remains a file/API setting. Inbound credentials are edited directly in the native sing-box configuration. Changing `data_dir` moves
+their existing sections; `panel` holds the language and appearance. The Web form exposes service paths, version check interval, metric, runtime history and sing-box log retention, and the backup schedule; each node's published host and traffic quota belong to that node's settings. Subscription source policy remains a file/API setting. Inbound credentials are edited directly in the native sing-box configuration. Changing `data_dir` moves
 existing storage on the next explicit start, with interruption recovery.
 Sing-box documents, subscriptions and runtime evidence remain in SQLite.
 See the [complete field mapping](configuration-and-runtime.md#shared-settings-file).

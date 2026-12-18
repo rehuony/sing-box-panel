@@ -64,13 +64,13 @@ server.
 - **Checked configuration.** Each node has one sing-box JSON document, checked
   with the node's own binary before it runs and edited in a form built from the
   schema of its sing-box release line.
-- **Subscriptions.** Publish authorized subscriptions in sing-box, Mihomo and
-  Loon formats from a pool of fleet nodes and third-party sources, with
-  per-channel groups and routing rules.
+- **Subscriptions.** One rule list and one configuration, rendered for
+  sing-box, Mihomo and Loon from a pool of fleet nodes and third-party sources;
+  the panel downloads the remote rule lists, and each key's link serves every
+  client.
 - **Live operations.** Live traffic and connections, per-node quotas and
-  periods, a runtime timeline, the panel's log and each node's events and core
-  log, and batch start, stop, restart and update from the panel or its command
-  line.
+  periods, a runtime timeline and each node's core log, and batch start, stop,
+  restart and update from the panel or its command line.
 - **Signed one-way updates.** The panel and its nodes update themselves to a
   newer signed release from the interface or the command line, and their
   systemd units install it before the service starts again.

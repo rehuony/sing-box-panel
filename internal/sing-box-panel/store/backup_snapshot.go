@@ -27,11 +27,11 @@ const (
 	// their enrollments and their configurations.
 	CategoryNodes Category = "nodes"
 	// CategorySubscriptions is the subscription sources, the node pool and
-	// the channels with their groups and exit rules.
+	// the subscription configuration with its entries.
 	CategorySubscriptions Category = "subscriptions"
-	// CategoryRuleSets is the channels' shared rule sets.
+	// CategoryRuleSets is the rule list and the remote lists it names.
 	CategoryRuleSets Category = "rule_sets"
-	// CategoryKeys is the subscription keys and their users and grants.
+	// CategoryKeys is the subscription keys.
 	CategoryKeys Category = "keys"
 	// CategoryHistory is the nodes' traffic and runtime records. A snapshot
 	// may hold it without the raw traffic samples.
@@ -45,9 +45,9 @@ var Categories = []Category{CategoryNodes, CategorySubscriptions, CategoryRuleSe
 // database belongs to one category or to installationTables.
 var categoryTables = map[Category][]string{
 	CategoryNodes:         {"fleet_identity", "nodes", "node_enrollments", "canonical_revisions", "node_configurations"},
-	CategorySubscriptions: {"subscription_sources", "subscription_nodes", "subscription_channels", "subscription_channel_groups", "subscription_channel_members", "subscription_channel_routes"},
-	CategoryRuleSets:      {"subscription_rule_sets"},
-	CategoryKeys:          {"subscription_users", "subscription_user_grants", "subscription_tokens", "subscription_token_secrets"},
+	CategorySubscriptions: {"subscription_sources", "subscription_nodes", "subscription_profile", "subscription_entries"},
+	CategoryRuleSets:      {"rule_sets", "rule_final", "rule_lists"},
+	CategoryKeys:          {"subscription_tokens", "subscription_token_secrets"},
 	CategoryHistory:       {"runtime_transitions", trafficSamplesTable, "traffic_checkpoint", "traffic_days", "traffic_periods"},
 }
 
@@ -68,11 +68,9 @@ type SnapshotInfo struct {
 	// PanelID is the identity nodes bind their sessions to; empty before any
 	// node was enrolled.
 	PanelID string `json:"panel_id"`
-	// SchemaVersion and LogsSchemaVersion are the databases' migration
-	// levels, each 0 without its database.
-	SchemaVersion     int            `json:"schema_version,omitempty"`
-	LogsSchemaVersion int            `json:"logs_schema_version,omitempty"`
-	Counts            SnapshotCounts `json:"counts"`
+	// SchemaVersion is the panel database's migration level, 0 without it.
+	SchemaVersion int            `json:"schema_version,omitempty"`
+	Counts        SnapshotCounts `json:"counts"`
 }
 
 // SnapshotCounts are the records a snapshot holds that an operator
@@ -80,22 +78,19 @@ type SnapshotInfo struct {
 type SnapshotCounts struct {
 	Nodes    int `json:"nodes"`
 	Sources  int `json:"sources"`
-	Channels int `json:"channels"`
 	RuleSets int `json:"rule_sets"`
 	Keys     int `json:"keys"`
 	// HistoryDays is the days with a node's traffic recorded.
 	HistoryDays int `json:"history_days"`
-	LogEntries  int `json:"log_entries"`
 }
 
 // Snapshot writes into dir the panel database of dataDir with only the
-// categories given, when any is, and with logs the log database, each under
-// its own name. withoutSamples leaves the raw traffic samples out of the
+// categories given, when any is, under its own name. withoutSamples leaves the raw traffic samples out of the
 // history category, which keeps its daily traffic, periods and runtime
 // records. It never holds installation tables, and nothing it leaves out
 // stays readable in its file. While the panel runs it reads through
 // read-only connections; while it is stopped the caller holds its lease.
-func Snapshot(ctx context.Context, dataDir, dir string, categories []Category, includeLogs, withoutSamples bool) (SnapshotInfo, error) {
+func Snapshot(ctx context.Context, dataDir, dir string, categories []Category, withoutSamples bool) (SnapshotInfo, error) {
 	panelID := ""
 	if len(categories) > 0 {
 		panel := filepath.Join(dir, PanelFile)
@@ -114,11 +109,6 @@ func Snapshot(ctx context.Context, dataDir, dir string, categories []Category, i
 		}
 		if panelID, err = leaveOut(ctx, panel, left, fresh); err != nil {
 			return SnapshotInfo{}, fmt.Errorf("leave unselected records out of the snapshot: %w", err)
-		}
-	}
-	if includeLogs {
-		if _, err := database.Snapshot(ctx, filepath.Join(dataDir, LogsFile), filepath.Join(dir, LogsFile)); err != nil {
-			return SnapshotInfo{}, fmt.Errorf("snapshot log database: %w", err)
 		}
 	}
 	info, err := InspectSnapshot(ctx, dir)
@@ -237,8 +227,7 @@ func InspectSnapshot(ctx context.Context, dir string) (SnapshotInfo, error) {
 		}{
 			{&info.Counts.Nodes, `SELECT count(*) FROM nodes`},
 			{&info.Counts.Sources, `SELECT count(*) FROM subscription_sources`},
-			{&info.Counts.Channels, `SELECT count(*) FROM subscription_channels`},
-			{&info.Counts.RuleSets, `SELECT count(*) FROM subscription_rule_sets`},
+			{&info.Counts.RuleSets, `SELECT count(*) FROM rule_sets`},
 			{&info.Counts.Keys, `SELECT count(*) FROM subscription_tokens`},
 			{&info.Counts.HistoryDays, `SELECT count(DISTINCT day_start) FROM traffic_days`},
 		} {
@@ -250,13 +239,6 @@ func InspectSnapshot(ctx context.Context, dir string) (SnapshotInfo, error) {
 	})
 	if err != nil {
 		return SnapshotInfo{}, fmt.Errorf("panel database: %w", err)
-	}
-	err = inspect(ctx, filepath.Join(dir, LogsFile), LogSchema, func(db *sql.DB, version int) error {
-		info.LogsSchemaVersion = version
-		return db.QueryRowContext(ctx, `SELECT count(*) FROM log_entries`).Scan(&info.Counts.LogEntries)
-	})
-	if err != nil {
-		return SnapshotInfo{}, fmt.Errorf("log database: %w", err)
 	}
 	return info, nil
 }

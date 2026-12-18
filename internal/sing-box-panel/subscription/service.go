@@ -19,8 +19,8 @@ type Options struct {
 	Random func([]byte) (int, error)
 }
 
-// Service owns the subscription node pool, sources, channels, keys and
-// users, and renders subscriptions for preview and public delivery.
+// Service owns the subscription node pool, sources, rules, configuration
+// and keys, and renders subscriptions for preview and public delivery.
 type Service struct {
 	database     *store.Store
 	settings     *settings.Service
@@ -37,14 +37,16 @@ type Service struct {
 	// poolRequests holds the one pending RequestPoolSync, which the refresh
 	// loop serves.
 	poolRequests chan struct{}
-	// renders keeps recent channel renderings.
+	// listRequests holds the one pending RequestRuleListRefresh.
+	listRequests chan struct{}
+	// renders keeps recent renderings.
 	renders renderCache
 }
 
 func New(database *store.Store, panelSettings *settings.Service, records *telemetry.Service, options Options) *Service {
 	service := &Service{
 		database: database, settings: panelSettings, telemetry: records,
-		refreshSlots: make(chan struct{}, 3), poolRequests: make(chan struct{}, 1), now: time.Now, random: rand.Read,
+		refreshSlots: make(chan struct{}, 3), poolRequests: make(chan struct{}, 1), listRequests: make(chan struct{}, 1), now: time.Now, random: rand.Read,
 	}
 	if options.Now != nil {
 		service.now = options.Now

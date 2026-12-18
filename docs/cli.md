@@ -2,7 +2,7 @@
 
 The sing-box-panel CLI manages panel settings, node registration, the panel
 service, systemd integration, installation files, backups, and the panel executable. Manage sing-box
-versions and runtime, subscriptions, logs, and metrics through the Web UI.
+versions and runtime, subscriptions, core logs, and metrics through the Web UI.
 Running the root command or a command group without a leaf prints help.
 
 ## Command hierarchy
@@ -12,7 +12,7 @@ sing-box-panel
 ├─ init | version | update
 ├─ system df | prune | backup | restore
 ├─ server start | stop | status
-├─ systemd install | uninstall | status | start | stop | restart | logs
+├─ systemd install | uninstall | status | start | stop | restart
 ├─ config init | show | get | set | verify
 ├─ node add | list | enroll | rename | remove
 └─ completion bash | zsh | fish
@@ -25,7 +25,7 @@ sing-box-node
 ├─ version | enroll | update
 ├─ system df | prune
 ├─ server start | stop | status
-├─ systemd install | uninstall | status | start | stop | restart | logs
+├─ systemd install | uninstall | status | start | stop | restart
 ├─ config init | show | get | set | verify
 └─ completion bash | zsh | fish
 ```
@@ -38,7 +38,7 @@ Every command is at most two words deep; each group adds one verb.
 `server start` runs the panel in the current terminal. Background
 operation belongs to the `systemd` service commands.
 
-Core versions, configuration, subscriptions, logs and telemetry are managed in
+Core versions, configuration, subscriptions, core logs and telemetry are managed in
 the Web UI, per node where they belong to one; automation can use the
 authenticated [HTTP API](../api/panel-openapi.yaml). `version` reports the panel executable's version and `update` updates that
 executable; sing-box version management belongs to the Web UI.
@@ -79,8 +79,8 @@ Repeated flags use the last supplied value.
 
 Selecting a settings path does not load it. Help (including bare command groups),
 `version`, shell completion, and `update` do not read
-panel settings or open its database. `systemd uninstall`, `start`, `stop`,
-`restart`, and `logs` operate on the selected service scope without loading the
+panel settings or open its database. `systemd uninstall`, `start`, `stop`
+and `restart` operate on the selected service scope without loading the
 CLI settings file. Start/restart can read the installed unit's own settings to
 prepare a requested data relocation or restore missing resources. System uninstall
 also reads that installation's data locations to protect retained data before
@@ -132,7 +132,7 @@ initialization or service activation fails, stderr still carries the one-time
 credentials; the failure does not claim service readiness.
 It does not repeat the summary when the file already exists. Once the server is
 ready, it prints `sing-box-panel is running` with aligned `Panel URL`, `Settings`,
-and `Data directory` rows, followed by the stop shortcut and Web logs guidance.
+and `Data directory` rows, followed by the stop shortcut.
 Color is limited to text on a terminal
 and respects `NO_COLOR` and `TERM`. In JSON/JSONL mode, stderr receives one event
 with `event: "settings_initialized"`, `settings_path`, `data_dir`,
@@ -157,8 +157,9 @@ Text output has one layout in both binaries:
   `Expected:` the same way.
 - Notices written into a stream, such as the settings created on first start
   and the server's ready banner, have a blank line before and after them.
-  Foreground server logs print the time, the level (cyan for info, yellow
-  for warnings, red for errors) and the message.
+  Foreground server events print the time, the level (cyan for info, yellow
+  for warnings, red for errors), the message and the event's context as
+  `key=value` pairs.
 - Color is limited to text on a terminal and respects `NO_COLOR` and `TERM`.
   Paths inside the current user's home show as `~/...` only on a terminal;
   redirected output, such as a service's journal, keeps absolute paths. Text errors
@@ -442,7 +443,7 @@ sing-box-panel server stop --config ./setting.json --timeout 30s
 ```
 
 After the listener is ready, `start` prints the actual panel URL, settings and data
-paths and log location, then streams sanitized panel logs. Color is enabled only
+paths, then streams sanitized panel events. Color is enabled only
 for a terminal and can be disabled with `NO_COLOR`; JSON output remains structured.
 
 `start` occupies the current terminal until `Ctrl+C`, `SIGTERM`, or a separate
@@ -506,8 +507,8 @@ sing-box-panel system restore ./panel.tar.gz --passphrase-file ./passphrase --ca
 
 `backup` writes a manual backup of the selected instance into
 `<data_dir>/backups`. `--categories` names what it holds, from `settings`,
-`nodes`, `subscriptions`, `rule_sets`, `keys`, `history` and `logs`, or `all`;
-without it the backup holds every category but `logs`. The categories are
+`nodes`, `subscriptions`, `rule_sets`, `keys` and `history`, or `all`;
+without it the backup holds every category. The categories are
 described in [Backup and restore](configuration-and-runtime.md#backup-and-restore).
 It runs whether the panel runs or not; while the panel is stopped the command
 holds its lease, so the panel cannot start meanwhile. `--passphrase-file`
@@ -717,8 +718,8 @@ rewrites it, and `systemd start` and `restart` refuse such a unit.
 
 `settings_file` (`source: "settings file on disk"`) reads the file at
 `unit_file.settings_path` as it exists now. `state: loaded` means its location
-was read successfully, and supplies `data_dir`, `database_path`,
-`logs_database_path`, and `configuration.database_path`; it does not certify
+was read successfully, and supplies `data_dir`, `database_path`
+and `configuration.database_path`; it does not certify
 the full runtime settings.
 `unavailable` means the file or its location could not be read or validated;
 `unknown` means no path was determined. Neither case hides the unit state,

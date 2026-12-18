@@ -5,7 +5,6 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -154,7 +153,7 @@ func TestPoolFollowsRenamedNodesAndNormalizesNames(t *testing.T) {
 	source := createFileSource(t, app, "provider", "socks5://a.example:1080#Left,%201x\n"+
 		"socks5://b.example:1080#Twin\nsocks5://c.example:1080#Twin\nsocks5://d.example:1080#Kept\n")
 	names, before := poolSummary(t, app)
-	// A comma, which no channel can publish, gives way to a space.
+	// A comma, which no client can publish, gives way to a space.
 	if want := []string{"Left 1x", "Twin", "Twin 2", "Kept"}; !slices.Equal(names, want) {
 		t.Fatalf("pool = %v, want %v", names, want)
 	}
@@ -175,87 +174,48 @@ func TestPoolFollowsRenamedNodesAndNormalizesNames(t *testing.T) {
 	}
 }
 
-func TestPoolRemovalLeavesChannelsAndGrants(t *testing.T) {
+func TestPoolRemovalReleasesRuleTargets(t *testing.T) {
 	ctx := t.Context()
 	_, app := newPoolTestApplication(t)
 	source := createFileSource(t, app, "source", "socks5://a.example:1080#A\nsocks5://b.example:1080#B\n")
 	_, nodes := poolSummary(t, app)
 	a, b := nodes["A"].ID, nodes["B"].ID
-	config, _ := json.Marshal(map[string]any{
-		"groups": []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select",
-			"members": []any{map[string]any{"kind": "node", "id": a}, map[string]any{"kind": "node", "id": b}},
-		}},
-		"routes":       []any{map[string]any{"id": "rule", "enabled": true, "rule": map[string]any{"kind": "domain", "value": "example.org"}, "exit": map[string]any{"kind": "node", "id": a}}},
-		"default_exit": map[string]any{"kind": "node", "id": a},
-	})
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{Name: "channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true})
+	current, err := app.Rules(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := app.CreateSubscriptionUser(ctx, CreateSubscriptionUserRequest{Name: "user", Enabled: true})
+	if _, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{{Name: "Unknown", Icon: "layers", Target: RuleTarget{Kind: TargetNode, NodeID: "sn_unknown"}}},
+		Final: RuleTarget{Kind: TargetAuto}, ExpectedUpdatedAt: current.UpdatedAt}); !errors.As(err, new(*store.SubscriptionReferenceError)) {
+		t.Fatalf("a rule set named a node outside the pool: %v", err)
+	}
+	saved, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{
+		{Name: "To A", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.org"}}, Target: RuleTarget{Kind: TargetNode, NodeID: a, BackupNodeID: b}},
+		{Name: "To B", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.net"}}, Target: RuleTarget{Kind: TargetNode, NodeID: b, BackupNodeID: a}},
+	}, Final: RuleTarget{Kind: TargetNode, NodeID: a}, ExpectedUpdatedAt: current.UpdatedAt})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.ReplaceSubscriptionUserGrants(ctx, user.ID, []string{"sn_unknown"}, user.UpdatedAt); !errors.As(err, new(*store.SubscriptionReferenceError)) {
-		t.Fatalf("a grant named a node outside the pool: %v", err)
-	}
-	if _, err := app.ReplaceSubscriptionUserGrants(ctx, user.ID, []string{a, b}, user.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 
 	replaceContent(t, app, source.ID, "socks5://b.example:1080#B\n")
-	stored, err := app.SubscriptionChannel(ctx, channel.ID)
+	rules, err := app.Rules(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	group := stored.Config.Groups[0]
-	if len(group.Members) != 1 || group.Members[0].ID != b || stored.Config.Routes[0].Exit != (RouteExit{Kind: "reject"}) ||
-		stored.Config.DefaultExit != (RouteExit{Kind: "direct"}) {
-		t.Fatalf("channel after removal = %+v", stored.Config)
-	}
-	grants, err := app.SubscriptionUserGrants(ctx, user.ID)
-	if err != nil || !slices.Equal(grants.Grants, []string{b}) {
-		t.Fatalf("grants after removal = %v, %v", grants.Grants, err)
+	if rules.Sets[0].ID != saved.Sets[0].ID || rules.Sets[0].Target != (RuleTarget{Kind: TargetBlock}) ||
+		rules.Sets[1].Target != (RuleTarget{Kind: TargetNode, NodeID: b}) || rules.Final != (RuleTarget{Kind: TargetDirect}) {
+		t.Fatalf("rules after removal = %+v, final %+v", rules.Sets, rules.Final)
 	}
 
-	// A node that returns is new: it joins the end of the order and no channel.
-	if _, err := app.SetSubscriptionNodeOrder(ctx, []string{b}); err != nil {
-		t.Fatal(err)
-	}
-	replaceContent(t, app, source.ID, "socks5://a.example:1080#A\nsocks5://b.example:1080#B\n")
-	names, nodes := poolSummary(t, app)
-	if !slices.Equal(names, []string{"B", "A"}) || nodes["A"].ID != a {
-		t.Fatalf("pool = %v", names)
-	}
-	stored, err = app.SubscriptionChannel(ctx, channel.ID)
-	if err != nil || len(stored.Config.Groups[0].Members) != 1 {
-		t.Fatalf("a returning node rejoined a channel: %+v, %v", stored.Config, err)
-	}
-
-	// Deleting the source releases exits that name its nodes the same way.
-	config, _ = json.Marshal(map[string]any{
-		"groups":       []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select", "members": []any{}}},
-		"routes":       []any{map[string]any{"id": "rule", "enabled": true, "rule": map[string]any{"kind": "domain", "value": "example.org"}, "exit": map[string]any{"kind": "node", "id": b}}},
-		"default_exit": map[string]any{"kind": "node", "id": a},
-	})
-	if _, err := app.UpdateSubscriptionChannel(ctx, channel.ID, UpdateSubscriptionChannelRequest{
-		Name: "channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true, ExpectedUpdatedAt: stored.UpdatedAt,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	current, err := app.SubscriptionSource(ctx, source.ID)
+	// Deleting the source releases the targets that name its nodes the same way.
+	source, err = app.SubscriptionSource(ctx, source.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.DeleteSubscriptionSource(ctx, source.ID, current.UpdatedAt); err != nil {
+	if err := app.DeleteSubscriptionSource(ctx, source.ID, source.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	stored, err = app.SubscriptionChannel(ctx, channel.ID)
-	if err != nil || stored.Config.Routes[0].Exit != (RouteExit{Kind: "reject"}) || stored.Config.DefaultExit != (RouteExit{Kind: "direct"}) {
-		t.Fatalf("channel after source deletion = %+v, %v", stored.Config, err)
-	}
-	if grants, err := app.SubscriptionUserGrants(ctx, user.ID); err != nil || len(grants.Grants) != 0 {
-		t.Fatalf("grants after source deletion = %v, %v", grants.Grants, err)
+	if rules, err = app.Rules(ctx); err != nil || rules.Sets[1].Target != (RuleTarget{Kind: TargetBlock}) {
+		t.Fatalf("rules after source deletion = %+v, %v", rules.Sets, err)
 	}
 }
 
@@ -390,13 +350,12 @@ func TestPoolKeepsNodesOfAFleetNodeThatCannotPublish(t *testing.T) {
 	app.PoolInputsChanged(ctx)
 	_, nodes := poolSummary(t, app)
 	edge := nodes["edge · vless-in"]
-	config, _ := json.Marshal(map[string]any{
-		"groups": []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select",
-			"members": []any{map[string]any{"kind": "node", "id": edge.ID}}}},
-		"routes": []any{}, "default_exit": map[string]any{"kind": "direct"},
-	})
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{Name: "channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true})
+	profile, err := app.SubscriptionProfile(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveSubscriptionProfile(ctx, SaveSubscriptionProfileRequest{Name: profile.Name, Entries: []string{edge.ID}, EntrySelection: "auto",
+		UpdateHours: 24, DirectDNS: "alidns", ExpectedUpdatedAt: profile.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
 	moveHost := func(host string) {
@@ -412,25 +371,24 @@ func TestPoolKeepsNodesOfAFleetNodeThatCannotPublish(t *testing.T) {
 		}
 		app.PoolInputsChanged(ctx)
 	}
-	members := func() []GroupMember {
+	entries := func() []string {
 		t.Helper()
-		stored, err := app.SubscriptionChannel(ctx, channel.ID)
+		profile, err := app.SubscriptionProfile(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return stored.Config.Groups[0].Members
+		return profile.Entries
 	}
 
-	// With neither a public host nor a reported IP the node cannot publish: its pool node stays, in its channel.
+	// With neither a public host nor a reported IP the node cannot publish: its pool node stays, an entry.
 	moveHost("")
 	_, kept := poolSummary(t, app)
-	if kept["edge · vless-in"].ID != edge.ID || kept["edge · vless-in"].Server != "edge.example" || len(members()) != 1 {
-		t.Fatalf("pool = %+v, members = %+v", kept, members())
+	if kept["edge · vless-in"].ID != edge.ID || kept["edge · vless-in"].Server != "edge.example" || !slices.Equal(entries(), []string{edge.ID}) {
+		t.Fatalf("pool = %+v, entries = %v", kept, entries())
 	}
 	moveHost("moved.example")
 	_, moved := poolSummary(t, app)
-	if moved["edge · vless-in"].ID != edge.ID || moved["edge · vless-in"].Server != "moved.example" ||
-		!slices.Equal(members(), []GroupMember{{Kind: "node", ID: edge.ID}}) {
-		t.Fatalf("pool = %+v, members = %+v", moved, members())
+	if moved["edge · vless-in"].ID != edge.ID || moved["edge · vless-in"].Server != "moved.example" || !slices.Equal(entries(), []string{edge.ID}) {
+		t.Fatalf("pool = %+v, entries = %v", moved, entries())
 	}
 }

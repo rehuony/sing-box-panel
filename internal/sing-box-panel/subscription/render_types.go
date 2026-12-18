@@ -12,8 +12,8 @@ import (
 const maximumOutbounds = MaximumNodes
 
 var (
-	ErrInvalidStartup = errors.New("invalid final startup JSON")
-	ErrInvalidChannel = errors.New("invalid subscription channel")
+	ErrInvalidStartup      = errors.New("invalid final startup JSON")
+	ErrInvalidSubscription = errors.New("invalid subscription")
 )
 
 // RenderFormat identifies a public subscription wire format.
@@ -25,8 +25,8 @@ const (
 	RenderFormatLoon    RenderFormat = "loon"
 )
 
-// RenderChannel is the renderer input a channel controls.
-type RenderChannel struct {
+// RenderRequest names the client a rendering of a fleet node's configuration is for.
+type RenderRequest struct {
 	Format RenderFormat
 }
 
@@ -49,7 +49,7 @@ type RenderResult struct {
 	// PreviewDiagnostics is explicitly projected only by authenticated preview.
 	// Public output and diagnostic serialization never include node identities.
 	PreviewDiagnostics []PreviewDiagnostic `json:"-"`
-	// carried holds the pool node IDs the channel's output contains.
+	// carried holds the pool node IDs the output contains.
 	carried map[string]bool
 }
 
@@ -94,6 +94,6 @@ func invalidStartup(code string) error {
 	return &RenderValidationError{scope: ErrInvalidStartup, code: code}
 }
 
-func invalidChannel(code string) error {
-	return &RenderValidationError{scope: ErrInvalidChannel, code: code}
+func invalidSubscription(code string) error {
+	return &RenderValidationError{scope: ErrInvalidSubscription, code: code}
 }

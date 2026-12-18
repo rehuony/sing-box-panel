@@ -36,13 +36,6 @@ export const dashboard = {
     historyStale: '历史数据延迟 · 上次更新 {{time}}',
     historyLoading: '正在加载匹配的历史数据…',
     runtimeLoading: '正在加载运行历史…',
-    activityLoading: '正在加载最近活动…',
-  },
-  activity: {
-    empty: '暂无活动记录',
-
-    title: '最近活动',
-    viewAll: '查看全部',
   },
   timeline: {
     ariaLabel: '所选时间范围内已观测的运行状态',

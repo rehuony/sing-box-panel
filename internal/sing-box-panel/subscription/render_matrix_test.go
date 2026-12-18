@@ -22,7 +22,7 @@ func TestRenderHandlesWireGuardEndpointAcrossFormats(t *testing.T) {
       ]
     }`)
 
-	singBox, err := Render(startup, RenderChannel{Format: RenderFormatSingBox})
+	singBox, err := Render(startup, RenderRequest{Format: RenderFormatSingBox})
 	if err != nil {
 		t.Fatalf("Render sing-box: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestRenderHandlesWireGuardEndpointAcrossFormats(t *testing.T) {
 	}
 
 	for _, format := range []RenderFormat{RenderFormatMihomo, RenderFormatLoon} {
-		result, err := Render(startup, RenderChannel{Format: format})
+		result, err := Render(startup, RenderRequest{Format: format})
 		if err != nil {
 			t.Fatalf("Render %s: %v", format, err)
 		}
@@ -56,7 +56,7 @@ func TestDuplicateTagAcrossEndpointAndOutboundOmitsBoth(t *testing.T) {
       "endpoints":[{"type":"wireguard","tag":"same","address":["10.0.0.2/32"],"private_key":"private","peers":[{"address":"wg.example","port":51820,"public_key":"public","allowed_ips":["0.0.0.0/0"]}]}],
       "outbounds":[{"type":"shadowsocks","tag":"same","server":"ss.example","server_port":443,"method":"aes-128-gcm","password":"pass"}]
     }`)
-	result, err := Render(startup, RenderChannel{Format: RenderFormatSingBox})
+	result, err := Render(startup, RenderRequest{Format: RenderFormatSingBox})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -81,11 +81,11 @@ func TestRenderStableOrderDoesNotDependOnStartupOrder(t *testing.T) {
 	second := []byte(`{"outbounds":[` + alpha + `,` + zulu + `]}`)
 
 	for _, format := range []RenderFormat{RenderFormatSingBox, RenderFormatMihomo, RenderFormatLoon} {
-		firstResult, err := Render(first, RenderChannel{Format: format})
+		firstResult, err := Render(first, RenderRequest{Format: format})
 		if err != nil {
 			t.Fatalf("Render first %s: %v", format, err)
 		}
-		secondResult, err := Render(second, RenderChannel{Format: format})
+		secondResult, err := Render(second, RenderRequest{Format: format})
 		if err != nil {
 			t.Fatalf("Render second %s: %v", format, err)
 		}
@@ -164,7 +164,7 @@ func TestSupportedRendererProtocolMatrix(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			result, err := Render([]byte(`{"outbounds":[`+test.outbound+`]}`), RenderChannel{Format: test.format})
+			result, err := Render([]byte(`{"outbounds":[`+test.outbound+`]}`), RenderRequest{Format: test.format})
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -173,14 +173,14 @@ func TestSupportedRendererProtocolMatrix(t *testing.T) {
 			}
 			scalar := strings.ReplaceAll(test.outbound, `"alpn":["h2"]`, `"alpn":"h2"`)
 			if scalar != test.outbound {
-				same, err := Render([]byte(`{"outbounds":[`+scalar+`]}`), RenderChannel{Format: test.format})
+				same, err := Render([]byte(`{"outbounds":[`+scalar+`]}`), RenderRequest{Format: test.format})
 				if err != nil || string(same.Content) != string(result.Content) || same.NodeCount != result.NodeCount || len(same.Diagnostics) != 0 {
 					t.Fatalf("scalar/list ALPN contract differs: %+v %v", same, err)
 				}
 			}
 			if test.format == RenderFormatLoon && strings.Contains(test.outbound, `"alpn"`) {
 				multiple := strings.ReplaceAll(test.outbound, `"alpn":["h2"]`, `"alpn":["h2","http/1.1"]`)
-				converted, err := Render([]byte(`{"outbounds":[`+multiple+`]}`), RenderChannel{Format: test.format})
+				converted, err := Render([]byte(`{"outbounds":[`+multiple+`]}`), RenderRequest{Format: test.format})
 				if err != nil || converted.NodeCount != 1 || len(converted.Diagnostics) != 0 || !strings.Contains(string(converted.Content), `alpn="h2,http/1.1"`) {
 					t.Fatalf("multiple ALPN conversion: %s, %v, %v", converted.Content, converted.Diagnostics, err)
 				}
@@ -217,7 +217,7 @@ func TestConversionFailuresUseStableCodes(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			result, err := Render([]byte(`{"outbounds":[`+test.outbound+`]}`), RenderChannel{Format: test.format})
+			result, err := Render([]byte(`{"outbounds":[`+test.outbound+`]}`), RenderRequest{Format: test.format})
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
@@ -242,7 +242,7 @@ func TestRenderEmptyOutbounds(t *testing.T) {
 	for _, test := range tests {
 		t.Run(string(test.format), func(t *testing.T) {
 			t.Parallel()
-			result, err := Render([]byte(`{"log":{"level":"info"}}`), RenderChannel{Format: test.format})
+			result, err := Render([]byte(`{"log":{"level":"info"}}`), RenderRequest{Format: test.format})
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}

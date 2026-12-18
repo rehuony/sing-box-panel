@@ -28,14 +28,15 @@ export function retryableRead(error: unknown): boolean {
 }
 
 type QueryRoot
-  = | 'catalog' | 'channels' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'installed' | 'nodes' | 'nodeSettings'
-    | 'panelBackups' | 'ruleSets' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
+  = | 'catalog' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'installed' | 'nodes' | 'nodeSettings'
+    | 'panelBackups' | 'preview' | 'profile' | 'rules' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
 
 const runtimeChange: readonly QueryRoot[] = ['runtime', 'nodes', 'installed'];
 const coreArtifactChange: readonly QueryRoot[] = ['installed', 'schema'];
-const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'channels'];
-const nodeChange: readonly QueryRoot[] = ['nodes', 'channels'];
-const fleetChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus', 'nodes'];
+// A pool node that goes takes its rule targets and its entry with it.
+const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'rules', 'profile', 'preview'];
+const nodeChange: readonly QueryRoot[] = ['nodes', 'preview'];
+const fleetChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus', 'nodes', 'rules', 'profile', 'preview'];
 const releaseChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus'];
 
 // Keyed by ApiClient method, so renaming or removing a write is a type error
@@ -55,14 +56,10 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   updateSubscriptionSource: sourceChange,
   deleteSubscriptionSource: sourceChange,
   refreshSubscriptionSource: sourceChange,
-  createSubscriptionRuleSet: ['ruleSets'],
-  updateSubscriptionRuleSet: ['ruleSets', 'channels'],
-  deleteSubscriptionRuleSet: ['ruleSets', 'channels'],
+  saveRules: ['rules', 'preview'],
+  saveSubscriptionProfile: ['profile', 'preview'],
   updateSubscriptionNode: nodeChange,
   setSubscriptionNodeOrder: nodeChange,
-  createSubscriptionChannel: ['channels', 'ruleSets'],
-  updateSubscriptionChannel: ['channels', 'ruleSets'],
-  deleteSubscriptionChannel: ['channels', 'ruleSets'],
   createSubscriptionToken: ['tokens'],
   deleteSubscriptionToken: ['tokens'],
   rotateSubscriptionToken: ['tokens'],

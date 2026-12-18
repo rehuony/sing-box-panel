@@ -52,7 +52,7 @@ func (service *Service) receiveEvent(ctx context.Context, current *session, even
 	if err == nil || ctx.Err() != nil {
 		return nil
 	}
-	service.recordNodeEvent(store.LogLevelWarn, code, "A node report could not be recorded", current.nodeID)
+	service.recordNodeEvent(telemetry.LogLevelWarn, code, "A node report could not be recorded", current.nodeID)
 	if opening {
 		return nodeapi.Errorf(nodeapi.CodeUnavailable, "the panel could not record the session's first state report")
 	}
@@ -109,7 +109,7 @@ func (service *Service) seedConfiguration(ctx context.Context, nodeID string, ex
 	}
 	if _, err := service.configs.SeedConfigurationFile(ctx, nodeID, file.Revision,
 		existing.GetRevisionId(), string(existing.GetContent())); err == nil {
-		service.recordNodeEvent(store.LogLevelInfo, "node.configuration_seeded", "Node configuration taken from the configuration it runs", nodeID)
+		service.recordNodeEvent(telemetry.LogLevelInfo, "node.configuration_seeded", "Node configuration taken from the configuration it runs", nodeID)
 	}
 }
 

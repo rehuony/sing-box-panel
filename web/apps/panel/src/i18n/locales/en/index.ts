@@ -1,6 +1,6 @@
 import { cores } from './cores';
 import { login } from './login';
-import { channels } from './channels';
+import { rules } from './rules';
 import { notFound } from './not-found';
 import { dashboard } from './dashboard';
 import { telemetry } from './telemetry';
@@ -21,7 +21,6 @@ export const en = {
   productLogs,
   filesystem,
   account,
-  channels,
   bootstrap,
   command,
   common,
@@ -38,6 +37,7 @@ export const en = {
   panelSettings,
   shell,
   terminal,
+  rules,
   subscriptions,
   tags,
   telemetry,

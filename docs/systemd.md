@@ -10,7 +10,7 @@ container test described below verifies real account creation and removal.
 
 Each binary exposes its own templates through its `systemd` command group:
 `sing-box-panel systemd` and `sing-box-node systemd`, with the same `install`,
-`uninstall`, `status`, `start`, `stop`, `restart` and `logs` commands. Both
+`uninstall`, `status`, `start`, `stop` and `restart` commands. Both
 run one shared lifecycle, `internal/systemd`. Each service's state is its
 settings file, named by `--config` in the unit's `ExecStart`, and the settings
 select its data directory: the panel's database, or the node's enrollment,
@@ -199,8 +199,10 @@ including global `service.d/` ones that some container hosts add to every
 service, unreadable units, several effective commands, or
 unresolved specifiers leave the unit-file settings path unknown rather than
 guessed, a unit edited after loading is flagged stale, and the running
-process's settings are never inspected or claimed. `systemd logs --lines N
-[--since VALUE]` performs one bounded journal query.
+process's settings are never inspected or claimed. A service's events go to its
+journal: read them with `journalctl -u <unit>` for a system service or
+`journalctl --user-unit <unit>` for a user service, where the unit is
+`sing-box-panel` or `sing-box-node`.
 
 ## System service
 

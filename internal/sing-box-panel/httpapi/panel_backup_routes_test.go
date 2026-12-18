@@ -70,10 +70,10 @@ func TestPanelBackupsCreateDownloadStageAndRequestRestore(t *testing.T) {
 			t.Fatalf("create %s: %d %s", body, got.Code, got.Body.String())
 		}
 	}
-	created := send(http.MethodPost, "/panel/backups", "application/json", []byte(`{"categories":["logs","settings","nodes"]}`))
+	created := send(http.MethodPost, "/panel/backups", "application/json", []byte(`{"categories":["history","settings","nodes"]}`))
 	var info backup.Info
 	if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &info) != nil || info.Kind != backup.KindManual ||
-		!slices.Equal(info.Categories, []backup.Category{backup.CategorySettings, backup.CategoryNodes, backup.CategoryLogs}) {
+		!slices.Equal(info.Categories, []backup.Category{backup.CategorySettings, backup.CategoryNodes, backup.CategoryHistory}) {
 		t.Fatalf("create: %d %s", created.Code, created.Body.String())
 	}
 	var list PanelBackupList
@@ -85,7 +85,7 @@ func TestPanelBackupsCreateDownloadStageAndRequestRestore(t *testing.T) {
 		t.Fatalf("download: %d %v", download.Code, download.Header())
 	}
 	var staged backup.Staged
-	if got := send(http.MethodPost, "/panel/backups/"+info.Name+"/restore", "application/json", []byte(`{}`)); got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &staged) != nil || !staged.Manifest.Holds(backup.CategoryLogs) {
+	if got := send(http.MethodPost, "/panel/backups/"+info.Name+"/restore", "application/json", []byte(`{}`)); got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &staged) != nil || !staged.Manifest.Holds(backup.CategoryHistory) {
 		t.Fatalf("stage stored: %d %s", got.Code, got.Body.String())
 	}
 	var form bytes.Buffer

@@ -320,27 +320,6 @@ func mustRead(t *testing.T, path string) string {
 	return string(data)
 }
 
-func TestLogsPassesSinceAsOneArgumentAndPreservesCommandFailure(t *testing.T) {
-	fixture := newManagerFixture(t, 1000)
-	fixture.runner.run = func(name string, args []string) (systemd.CommandResult, error) {
-		if name != "journalctl" {
-			t.Fatalf("name = %q", name)
-		}
-		return systemd.CommandResult{Stderr: []byte("journal unavailable\n")}, errors.New("exit status 1")
-	}
-	since := "2026-08-26 12:00:00; touch /tmp/not-run"
-	_, err := fixture.manager.Logs(context.Background(), systemd.LogsRequest{Scope: systemd.ScopeUser, Lines: 20, Since: since})
-	var commandErr *systemd.CommandError
-	if !errors.As(err, &commandErr) || commandErr.Stderr != "journal unavailable" {
-		t.Fatalf("Logs() error = %#v", err)
-	}
-	call := fixture.runner.calls[0]
-	wantArgs := []string{"--no-pager", "--output=short-iso", "--lines=20", "--user-unit=" + UnitName, "--since", since}
-	if !reflect.DeepEqual(call.args, wantArgs) {
-		t.Fatalf("journal args = %#v, want %#v", call.args, wantArgs)
-	}
-}
-
 func TestManagerIsLinuxOnly(t *testing.T) {
 	fixture := newManagerFixture(t, 1000)
 	fixture.options.GOOS = "darwin"

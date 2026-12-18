@@ -345,7 +345,7 @@ func publishReviewConfiguration(t *testing.T, database *store.Store, id string, 
 
 // seedReviewSubscriptions uploads a source of linkCount share links across
 // the supported protocols, with an unnamed link and a filter that drops
-// expired ones, and a channel with two strategy groups over the pool.
+// expired ones, rule sets with every kind of target, and a key.
 func seedReviewSubscriptions(t *testing.T, services app.Services, linkCount int) {
 	t.Helper()
 	ctx := t.Context()
@@ -399,35 +399,33 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, linkCount int)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := []map[string]string{}
-	auto := []map[string]string{}
+	imported := []string{}
 	for _, node := range pool.Items {
-		if node.Origin.SourceID == source.ID && len(auto) < 4 {
-			auto = append(auto, map[string]string{"kind": "node", "id": node.ID})
-		}
-		if node.Origin.Kind == "inbound" || len(proxy) < 6 {
-			proxy = append(proxy, map[string]string{"kind": "node", "id": node.ID})
+		if node.Origin.SourceID == source.ID {
+			imported = append(imported, node.ID)
 		}
 	}
-	proxy = append([]map[string]string{{"kind": "group", "id": "auto"}}, append(proxy, map[string]string{"kind": "builtin", "id": "direct"})...)
-	config, err := json.Marshal(map[string]any{
-		"incompatible_nodes": "skip",
-		"groups": []any{
-			map[string]any{"id": "proxy", "name": "Proxy", "enabled": true, "type": "select", "members": proxy},
-			map[string]any{"id": "auto", "name": "Auto", "enabled": true, "type": "url-test", "members": auto},
-		},
-		"routes": []any{
-			map[string]any{"id": "google", "enabled": true, "rule": map[string]any{"kind": "domain_suffix", "value": "google.com"}, "exit": map[string]any{"kind": "group", "id": "proxy"}},
-			map[string]any{"id": "lan", "enabled": true, "rule": map[string]any{"kind": "ip_cidr", "value": "192.168.0.0/16"}, "exit": map[string]any{"kind": "direct"}},
-		},
-		"default_exit": map[string]any{"kind": "group", "id": "proxy"},
-	})
+	current, err := services.Subscriptions.Rules(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := services.Subscriptions.CreateSubscriptionChannel(ctx, subscription.CreateSubscriptionChannelRequest{
-		Name: "Review channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true,
-	}); err != nil {
+	line := func(kind, value string) subscription.RuleLine { return subscription.RuleLine{Kind: kind, Value: value} }
+	sets := []subscription.RuleSet{
+		{Name: "广告拦截", Icon: "shield", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:category-ads-all")}, Target: subscription.RuleTarget{Kind: subscription.TargetBlock}},
+		{Name: "AI 服务", Icon: "sparkles", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:openai"), line(subscription.LineList, "geosite:anthropic"),
+			line(subscription.LineDomainSuffix, "gemini.google.com")}, Target: subscription.RuleTarget{Kind: subscription.TargetAuto}},
+		{Name: "局域网", Icon: "house", Lines: []subscription.RuleLine{line(subscription.LineIPCIDR, "192.168.0.0/16"), line(subscription.LineDomainSuffix, "lan")},
+			Target: subscription.RuleTarget{Kind: subscription.TargetDirect}},
+	}
+	if len(imported) > 1 {
+		sets = append(sets, subscription.RuleSet{Name: "流媒体", Icon: "film", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:netflix"),
+			line(subscription.LineDomainKeyword, "youtube")}, Target: subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: imported[0], BackupNodeID: imported[1]}})
+	}
+	if _, err := services.Subscriptions.SaveRules(ctx, subscription.SaveRulesRequest{Sets: sets, Final: subscription.RuleTarget{Kind: subscription.TargetAuto},
+		ExpectedUpdatedAt: current.UpdatedAt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "Review phone"}); err != nil {
 		t.Fatal(err)
 	}
 }

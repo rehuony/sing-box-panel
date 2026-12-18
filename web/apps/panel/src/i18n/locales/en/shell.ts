@@ -48,6 +48,11 @@ export const shell = {
 } as const;
 
 export const nodes = {
+  tabs: {
+    label: 'Node sections',
+    own: 'My nodes',
+    imported: 'Imported nodes',
+  },
   loadFailed: 'Nodes could not be loaded.',
   notSelected: 'Add a node to manage its cores and configuration.',
   state: {
@@ -59,6 +64,7 @@ export const nodes = {
 export const nav = {
   logs: 'Logs',
   nodes: 'Nodes',
+  rules: 'Rules',
   settings: 'Settings',
   subscriptions: 'Subscriptions',
 } as const;

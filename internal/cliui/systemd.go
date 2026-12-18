@@ -44,7 +44,7 @@ func Systemd[T any](options SystemdOptions[T]) *cobra.Command {
 	root.AddCommand(
 		installCommand(options), uninstallCommand(options), statusCommand(options),
 		controlCommand(options, systemd.ActionStart), controlCommand(options, systemd.ActionStop),
-		controlCommand(options, systemd.ActionRestart), logsCommand(options),
+		controlCommand(options, systemd.ActionRestart),
 	)
 	return root
 }
@@ -288,38 +288,6 @@ func controlCommand[T any](options SystemdOptions[T], action systemd.Action) *co
 		},
 	}
 	AddScopeFlag(command, &rawScope)
-	return command
-}
-
-func logsCommand[T any](options SystemdOptions[T]) *cobra.Command {
-	var rawScope, since string
-	var lines int
-	command := &cobra.Command{
-		Use:   "logs",
-		Short: "Read bounded journal entries for the systemd unit",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if options.Service == nil {
-				return systemdUnavailable()
-			}
-			scope, err := ParseScope(rawScope)
-			if err != nil {
-				return err
-			}
-			result, err := options.Service.Logs(cmd.Context(), systemd.LogsRequest{Scope: scope, Lines: lines, Since: since})
-			if err != nil {
-				return SystemdError("system_logs_failed", err)
-			}
-			text := result.Text
-			if text == "" {
-				text = "No journal entries"
-			}
-			return Write(cmd.OutOrStdout(), *options.Format, result, text)
-		},
-	}
-	AddScopeFlag(command, &rawScope)
-	command.Flags().IntVar(&lines, "lines", 100, "maximum journal entries to return (1-100000)")
-	command.Flags().StringVar(&since, "since", "", "journalctl time expression passed as one literal argument")
 	return command
 }
 

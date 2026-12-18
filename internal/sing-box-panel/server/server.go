@@ -143,19 +143,21 @@ func serve(ctx context.Context, settingsPath string, build buildinfo.Info, asset
 	}
 	output := cliui.ConsoleFrom(ctx)
 	services = app.New(database, configuration, app.Options{
-		Build: build, Observe: func(entry store.LogEntry) { output.Event(entry.Time, string(entry.Level), entry.Code, entry.Message) },
+		Build: build, Observe: func(entry telemetry.LogEntry) {
+			output.Event(entry.Time, string(entry.Level), entry.Code, entry.Message, entry.Metadata)
+		},
 		Releases: releases.Options{Exit: restart.exitForUpdate},
 	})
 	records := services.Telemetry
 	restart.bind(services.Releases, records, build.Version)
 	recordRestore(records, restored)
 	defer func() {
-		level, code, message := store.LogLevelInfo, "panel.stopped", "Panel server stopped"
+		level, code, message := telemetry.LogLevelInfo, "panel.stopped", "Panel server stopped"
 		if runErr != nil {
-			level, code, message = store.LogLevelError, "panel.failed", "Panel server stopped after an error"
+			level, code, message = telemetry.LogLevelError, "panel.failed", "Panel server stopped after an error"
 		}
 		records.RecordEvent(telemetry.LogRecordRequest{
-			Source: store.LogSourcePanel, Level: level, Code: code, Message: message,
+			Level: level, Code: code, Message: message,
 			Metadata: telemetry.LogMetadata(map[string]any{"version": build.Version}),
 		})
 	}()
@@ -168,13 +170,13 @@ func serve(ctx context.Context, settingsPath string, build buildinfo.Info, asset
 	uploadGC, uploadGCErr := services.Cores.GarbageCollectCoreUploads(ctx)
 	if uploadGCErr != nil {
 		records.RecordEvent(telemetry.LogRecordRequest{
-			Source: store.LogSourcePanel, Level: store.LogLevelWarn, Code: "core_upload.gc_aborted",
+			Level: telemetry.LogLevelWarn, Code: "core_upload.gc_aborted",
 			Message:  "Staged core upload cleanup was skipped because the staging directory could not be inspected",
 			Metadata: telemetry.LogMetadata(map[string]any{"error": uploadGCErr.Error()}),
 		})
 	} else if uploadGC.Deleted > 0 {
 		records.RecordEvent(telemetry.LogRecordRequest{
-			Source: store.LogSourcePanel, Level: store.LogLevelInfo, Code: "core_upload.gc_completed",
+			Level: telemetry.LogLevelInfo, Code: "core_upload.gc_completed",
 			Message:  "Unreferenced staged core uploads were removed",
 			Metadata: telemetry.LogMetadata(map[string]any{"deleted": uploadGC.Deleted, "retained": uploadGC.Retained}),
 		})
@@ -246,7 +248,7 @@ func serve(ctx context.Context, settingsPath string, build buildinfo.Info, asset
 	go func() { defer close(releasesDone); services.Releases.Run(releaseContext) }()
 	defer func() { stopReleases(); <-releasesDone }()
 	records.RecordEvent(telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelInfo, Code: "panel.ready",
+		Level: telemetry.LogLevelInfo, Code: "panel.ready",
 		Message:  "Panel HTTP server is ready",
 		Metadata: telemetry.LogMetadata(map[string]any{"version": build.Version}),
 	})
@@ -261,9 +263,9 @@ func serve(ctx context.Context, settingsPath string, build buildinfo.Info, asset
 		{Label: "Panel URL", Value: style.Accent(panelURL)},
 		{Label: "Settings", Value: style.Path(settingsPath)},
 		{Label: "Data directory", Value: style.Path(configuration.DataDir)},
-	}, "Press Ctrl+C to stop. View logs in the panel.", map[string]string{
+	}, "Press Ctrl+C to stop.", map[string]string{
 		"event": "server_ready", "panel_url": panelURL, "settings_path": settingsPath,
-		"data_dir": configuration.DataDir, "panel_logs": filepath.Join(configuration.DataDir, store.LogsFile),
+		"data_dir": configuration.DataDir,
 	})
 
 	select {

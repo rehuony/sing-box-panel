@@ -20,7 +20,6 @@ type DashboardStreamSnapshot struct {
 	History1H        store.MetricsHistory `json:"history_1h"`
 	History24H       store.MetricsHistory `json:"history_24h"`
 	Runtime24H       RuntimeHistoryPage   `json:"runtime_24h"`
-	Activity         store.PanelLogPage   `json:"activity"`
 }
 
 // DashboardSnapshot is one node's dashboard projection, every bucket of its
@@ -42,17 +41,12 @@ func (application *Service) dashboardSnapshot(ctx context.Context, nodeID string
 	if err != nil {
 		return DashboardStreamSnapshot{}, err
 	}
-	activity, err := application.PanelLogs(ctx, store.PanelLogFilter{Limit: 2, NodeID: nodeID})
-	if err != nil {
-		return DashboardStreamSnapshot{}, err
-	}
 	return DashboardStreamSnapshot{
 		CollectedAt:      collectedAt,
 		PersistedThrough: watermark,
 		History1H:        history1H,
 		History24H:       history24H,
 		Runtime24H:       runtime24H,
-		Activity:         activity,
 	}, nil
 }
 

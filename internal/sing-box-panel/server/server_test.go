@@ -67,18 +67,18 @@ func TestRuntimeExecutorLeaseExcludesSecondOwner(t *testing.T) {
 func TestOperationLoggingOmitsSensitiveErrorText(t *testing.T) {
 	ctx := context.Background()
 	database := openRunnerStore(t, ctx)
-	commands := app.New(database, settings.Settings{}, app.Options{})
-	commands.Telemetry.RecordOperation(ctx, "core.install", "Core installation", errors.New("token=must-not-be-persisted"), telemetry.OperationLogContext{})
-	page, err := commands.Telemetry.ListLogs(ctx, telemetry.LogListRequest{Source: store.LogSourcePanel, Limit: 10})
-	if err != nil || len(page.Items) != 1 || page.Items[0].Code != "core.install.failed" {
-		t.Fatalf("logs: %+v %v", page, err)
+	var entries []telemetry.LogEntry
+	commands := app.New(database, settings.Settings{}, app.Options{Observe: func(entry telemetry.LogEntry) { entries = append(entries, entry) }})
+	commands.Telemetry.RecordOperation(ctx, "core.install", "Core installation", errors.New("token=must-not-be-written"), telemetry.OperationLogContext{})
+	if len(entries) != 1 || entries[0].Code != "core.install.failed" {
+		t.Fatalf("events: %+v", entries)
 	}
-	encoded, err := json.Marshal(page.Items)
+	encoded, err := json.Marshal(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(encoded), "must-not-be-persisted") {
-		t.Fatalf("unsafe logs: %s", encoded)
+	if strings.Contains(string(encoded), "must-not-be-written") {
+		t.Fatalf("unsafe events: %s", encoded)
 	}
 }
 

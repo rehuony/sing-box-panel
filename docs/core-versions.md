@@ -82,8 +82,8 @@ The running server checks in the background without delaying HTTP readiness.
 A refresh runs on the panel until it finishes or reaches its deadline, whether
 or not the browser that asked for it still waits, and a refresh asked for while
 one runs shares that one's outcome. A core download likewise finishes and stays
-cached when the browser stops waiting for the installation. The panel log
-records each refresh and download with its duration and, when it fails, its
+cached when the browser stops waiting for the installation. The panel's
+service output records each refresh and download with its duration and, when it fails, its
 failure code and any HTTP status.
 
 Opening Web version management reads the cache and initializes it only if missing.

@@ -29,8 +29,8 @@ import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
 import { toastFailure } from '@/components/error-notice';
 import { LoadingState } from '@/components/loading-state';
+import { formatLogTimeCompact } from '@/utils/format-time';
 import { RegionError, RegionState } from '@/components/region-state';
-import { formatLogTimeCompact } from '@/utils/panel-log-presentation';
 import { SettingsCard, SettingsField } from '@/components/settings-field';
 
 import { contentsLabel, downloadBackup } from './panel-backup';

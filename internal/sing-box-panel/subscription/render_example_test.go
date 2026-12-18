@@ -11,7 +11,7 @@ import (
 func ExampleRender() {
 	result, err := subscription.Render(
 		[]byte(`{"outbounds":[{"type":"shadowsocks","tag":"edge","server":"proxy.example","server_port":443,"method":"aes-128-gcm","password":"secret"}]}`),
-		subscription.RenderChannel{Format: subscription.RenderFormatMihomo},
+		subscription.RenderRequest{Format: subscription.RenderFormatMihomo},
 	)
 	if err != nil {
 		panic(err)

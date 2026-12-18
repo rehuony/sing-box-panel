@@ -19,8 +19,9 @@ func TestDashboardSnapshotFitsFrameLimitAndPreservesOmittedHistory(t *testing.T)
 	nodeID := testutil.CreateNode(t, database, "edge")
 	now := time.Now().UTC()
 	started := now.Add(-25 * time.Hour)
-	for index := range 4100 {
-		at := now.Add(-24*time.Hour + time.Duration(index+1)*20*time.Second)
+	// Well over the frame limit whatever length the timestamps format to.
+	for index := range 5000 {
+		at := now.Add(-24*time.Hour + time.Duration(index+1)*15*time.Second)
 		err := database.RecordRuntimeTransition(t.Context(), store.RuntimeTransitionInput{
 			NodeID: nodeID, InstanceID: "instance", SourceID: int64(index + 1),
 			State: store.RuntimeTransitionUnknown, Reason: "inspection_unavailable",
@@ -115,15 +116,11 @@ func TestDashboardSnapshotEncodingPreservesSmallSnapshots(t *testing.T) {
 }
 
 func TestDashboardSnapshotEncodingRejectsUnshrinkableFrames(t *testing.T) {
-	snapshot := telemetry.DashboardStreamSnapshot{
-		Activity: store.PanelLogPage{Items: []store.LogEntry{{Message: strings.Repeat("x", dashboardFrameLimit)}}},
-	}
+	// The transition before the range is kept whatever the frame holds.
+	snapshot := telemetry.DashboardStreamSnapshot{Runtime24H: telemetry.RuntimeHistoryPage{
+		Preceding: &telemetry.RuntimeTransition{Reason: strings.Repeat("x", dashboardFrameLimit)},
+	}}
 	if _, err := encodeDashboardSnapshot(snapshot); err == nil {
 		t.Fatal("unshrinkable snapshot exceeded the frame limit without an error")
-	}
-	snapshot.Activity.Items[0].Message = ""
-	snapshot.Activity.Items[0].Metadata = json.RawMessage(`not-json`)
-	if _, err := encodeDashboardSnapshot(snapshot); err == nil {
-		t.Fatal("invalid snapshot JSON did not produce an encoding error")
 	}
 }

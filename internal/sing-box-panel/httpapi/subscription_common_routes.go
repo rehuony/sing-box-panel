@@ -17,22 +17,6 @@ func (handler *Handler) subscriptionReadRequest(w http.ResponseWriter, request *
 	return ok
 }
 
-func (handler *Handler) subscriptionListRequest(w http.ResponseWriter, request *http.Request) (subscription.SubscriptionListRequest, bool) {
-	query, ok := strictCoreQuery(w, request, "limit", "before_time", "before_id")
-	if !ok {
-		return subscription.SubscriptionListRequest{}, false
-	}
-	limit, ok := optionalLimit(w, request)
-	if !ok {
-		return subscription.SubscriptionListRequest{}, false
-	}
-	cursor, ok := listCursor(w, request, query.Get("before_time"), query.Get("before_id"))
-	if !ok {
-		return subscription.SubscriptionListRequest{}, false
-	}
-	return subscription.SubscriptionListRequest{Cursor: cursor, Limit: limit}, true
-}
-
 // subscriptionOrderRequest reads the IDs of a list's order to save.
 func (handler *Handler) subscriptionOrderRequest(w http.ResponseWriter, request *http.Request) ([]string, bool) {
 	if !handler.subscriptionMutationRequest(w, request) {
@@ -49,28 +33,6 @@ func (handler *Handler) subscriptionOrderRequest(w http.ResponseWriter, request 
 		return nil, false
 	}
 	return input.IDs, true
-}
-
-// listCursor parses the before_time and before_id keyset cursor of a list.
-func listCursor(
-	w http.ResponseWriter,
-	request *http.Request,
-	rawTime string,
-	identifier string,
-) (*subscription.SubscriptionCursor, bool) {
-	if rawTime == "" && identifier == "" {
-		return nil, true
-	}
-	if rawTime == "" || identifier == "" || !store.ValidIdentifier(identifier) {
-		writeProblem(w, request, http.StatusBadRequest, "query_invalid", "Query invalid", "before_time and before_id must be supplied together.")
-		return nil, false
-	}
-	createdAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawTime))
-	if err != nil {
-		writeProblem(w, request, http.StatusBadRequest, "query_invalid", "Query invalid", "before_time must be an RFC 3339 timestamp.")
-		return nil, false
-	}
-	return &subscription.SubscriptionCursor{CreatedAt: createdAt.UTC(), ID: identifier}, true
 }
 
 func (handler *Handler) subscriptionMutationRequest(w http.ResponseWriter, request *http.Request) bool {
@@ -107,7 +69,8 @@ func writeSubscriptionInvalid(w http.ResponseWriter, request *http.Request) {
 func writeSubscriptionProblem(w http.ResponseWriter, request *http.Request, code string, err error) {
 	var policy *subscription.PolicyError
 	if errors.As(err, &policy) {
-		writeProblem(w, request, http.StatusUnprocessableEntity, "subscription_policy_invalid", "Channel configuration invalid", policy.Error())
+		writeProblemFields(w, request, http.StatusUnprocessableEntity, "subscription_policy_invalid", "Subscription settings invalid", policy.Error(),
+			map[string]string{policy.Path: policy.Code})
 		return
 	}
 	var parse *subscription.SourceParseError
@@ -140,29 +103,22 @@ func writeSubscriptionProblem(w http.ResponseWriter, request *http.Request, code
 		writeProblem(w, request, http.StatusUnprocessableEntity, "subscription_node_name_invalid", "Display name invalid", "A display name is 1 to 256 bytes without surrounding spaces, control characters or commas.")
 	case errors.Is(err, store.ErrSubscriptionNodeNameTaken):
 		writeProblem(w, request, http.StatusConflict, "subscription_node_name_taken", "Display name taken", "Another node already uses this display name.")
-	case errors.Is(err, store.ErrSubscriptionRuleSetsChanged):
-		writeProblem(w, request, http.StatusConflict, "subscription_rule_sets_changed", "Rule sets changed", "The client's rule sets changed since they were read; reload them and retry.")
 	case errors.Is(err, store.ErrSubscriptionSourcesChanged):
 		writeProblem(w, request, http.StatusConflict, "subscription_sources_changed", "Sources changed", "The sources changed since they were read; reload them and retry.")
-	case errors.Is(err, store.ErrSubscriptionChannelsChanged):
-		writeProblem(w, request, http.StatusConflict, "subscription_channels_changed", "Channels changed", "The channels changed since they were read; reload them and retry.")
 	case errors.Is(err, store.ErrSubscriptionTokensChanged):
 		writeProblem(w, request, http.StatusConflict, "subscription_tokens_changed", "Keys changed", "The keys changed since they were read; reload them and retry.")
 	case errors.Is(err, store.ErrSubscriptionPoolChanged), errors.Is(err, store.ErrSubscriptionPoolInputsChanged):
 		writeProblem(w, request, http.StatusConflict, "subscription_pool_changed", "Node pool changed", "The node pool changed since it was read; reload it and retry.")
 	case errors.Is(err, store.ErrSubscriptionTokenSecretUnavailable):
-		writeProblem(w, request, http.StatusConflict, "subscription_token_secret_unavailable", "Key cannot be revealed", "This key predates recoverable storage. Rotate it and update channel bindings to export links.")
+		writeProblem(w, request, http.StatusConflict, "subscription_token_secret_unavailable", "Key cannot be revealed", "This key predates recoverable storage. Rotate it to export its link.")
 	case errors.Is(err, store.ErrInvalidSubscriptionToken):
 		writeSubscriptionInvalid(w, request)
-	case errors.Is(err, store.ErrSubscriptionNodeNotFound), errors.Is(err, store.ErrSubscriptionChannelNotFound), errors.Is(err, store.ErrSubscriptionSourceNotFound),
-		errors.Is(err, store.ErrSubscriptionRuleSetNotFound), errors.Is(err, store.ErrSubscriptionUserNotFound),
+	case errors.Is(err, store.ErrSubscriptionNodeNotFound), errors.Is(err, store.ErrSubscriptionSourceNotFound),
 		errors.Is(err, store.ErrSubscriptionTokenNotFound):
 		writeProblem(w, request, http.StatusNotFound, "subscription_resource_not_found", "Subscription resource not found", "The requested subscription resource does not exist.")
 	case errors.Is(err, store.ErrSubscriptionConflict):
 		writeProblem(w, request, http.StatusPreconditionFailed, "subscription_version_conflict", "Subscription version conflict", "The subscription resource changed; load its current ETag and retry.")
-	case errors.Is(err, store.ErrSubscriptionChannelExists), errors.Is(err, store.ErrSubscriptionSourceExists),
-		errors.Is(err, store.ErrSubscriptionRuleSetExists), errors.Is(err, store.ErrSubscriptionUserExists),
-		errors.Is(err, store.ErrSubscriptionTokenExists):
+	case errors.Is(err, store.ErrSubscriptionSourceExists), errors.Is(err, store.ErrSubscriptionTokenExists):
 		writeProblem(w, request, http.StatusConflict, "subscription_resource_exists", "Subscription resource conflict", "A subscription resource with that identity already exists.")
 	case errors.Is(err, store.ErrSubscriptionLimitExceeded):
 		writeProblem(w, request, http.StatusUnprocessableEntity, "subscription_limit_exceeded", "Subscription limit exceeded", "The subscription inputs exceed the supported count or byte budget.")
@@ -170,7 +126,7 @@ func writeSubscriptionProblem(w http.ResponseWriter, request *http.Request, code
 		writeProblem(w, request, http.StatusConflict, "subscription_token_inactive", "Subscription token inactive", "The subscription token is expired or revoked.")
 	default:
 		// Validation errors at this boundary are intentionally not reflected: a
-		// source or channel may contain credentials or other operator-only values.
+		// source may contain credentials or other operator-only values.
 		if strings.Contains(err.Error(), "subscription ") || strings.Contains(err.Error(), "invalid subscription") {
 			writeSubscriptionInvalid(w, request)
 			return

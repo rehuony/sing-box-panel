@@ -252,7 +252,6 @@ describe('useTelemetry', () => {
     expect(result.current.runtimeStatus).toBe(testRuntimeStatus);
     expect(client.getRuntimeStatus).not.toHaveBeenCalled();
     expect(client.getFleetStatus).not.toHaveBeenCalled();
-    expect(client.listPanelLogs).not.toHaveBeenCalled();
   });
 
   it('refreshes metrics once after a settings save without restarting the stream', async () => {

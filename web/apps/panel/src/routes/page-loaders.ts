@@ -1,12 +1,12 @@
 export const pageLoaders = {
-  'nodes': () => import('@/pages/fleet-page/fleet-page').then(page => ({ default: page.FleetPage })),
+  'nodes': () => import('@/pages/nodes-page/nodes-page').then(page => ({ default: page.NodesPage })),
   'node-overview': () => import('@/pages/node-overview-page/node-overview-page').then(page => ({ default: page.NodeOverviewPage })),
   'node-cores': () => import('@/pages/cores-page/cores-page').then(page => ({ default: page.CoresPage })),
   'node-configuration': () => import('@/pages/configuration-page/configuration-page').then(page => ({ default: page.ConfigurationPage })),
   'node-logs': () => import('@/pages/node-logs-page/node-logs-page').then(page => ({ default: page.NodeLogsPage })),
   'node-settings': () => import('@/pages/node-settings-page/node-settings-page').then(page => ({ default: page.NodeSettingsPage })),
+  'rules': () => import('@/pages/rules-page/rules-page').then(page => ({ default: page.RulesPage })),
   'subscriptions': () => import('@/pages/subscriptions-page/subscriptions-page').then(page => ({ default: page.SubscriptionsPage })),
-  'logs': () => import('@/pages/panel-logs-page/panel-logs-page').then(page => ({ default: page.PanelLogsPage })),
   'settings': () => import('@/pages/panel-settings-page/panel-settings-page').then(page => ({ default: page.PanelSettingsPage })),
 };
 

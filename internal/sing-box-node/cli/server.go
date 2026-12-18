@@ -72,7 +72,7 @@ func newServerStartCommand(deps Dependencies, state *options) *cobra.Command {
 			}
 			defer listener.Close()
 			output := cliui.ConsoleFrom(cliui.WithConsole(cmd.Context(), cmd.ErrOrStderr(), state.format != cliui.Text))
-			log := func(level, message string) { output.Event(time.Now(), level, "", message) }
+			log := func(level, message string) { output.Event(time.Now(), level, "", message, nil) }
 			options := agent.Options{
 				Log: log,
 				Control: &procctl.Status{

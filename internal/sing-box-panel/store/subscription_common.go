@@ -21,24 +21,15 @@ const (
 	// MaximumSubscriptionNodes bounds the node pool and one source's nodes.
 	MaximumSubscriptionNodes = 10_000
 
-	MaximumEnabledSubscriptionChannels = 256
 	// MaximumSubscriptionSources bounds the sources, whose stored contents
 	// together stay within MaximumSubscriptionInputBytes.
 	MaximumSubscriptionSources          = 256
 	MaximumSubscriptionInputBytes int64 = 32 << 20
-
-	// MaximumChannelRules bounds the rules a channel's enabled exit rules
-	// hold together, counting every rule of each rule set they route by.
-	MaximumChannelRules = 20_000
 )
 
 var (
-	ErrSubscriptionChannelNotFound        = errors.New("subscription channel not found")
-	ErrSubscriptionChannelExists          = errors.New("subscription channel already exists")
 	ErrSubscriptionSourceNotFound         = errors.New("subscription source not found")
 	ErrSubscriptionSourceExists           = errors.New("subscription source already exists")
-	ErrSubscriptionRuleSetNotFound        = errors.New("subscription rule set not found")
-	ErrSubscriptionRuleSetExists          = errors.New("subscription rule set already exists")
 	ErrInvalidSubscriptionToken           = errors.New("invalid subscription token")
 	ErrSubscriptionTokenSecretUnavailable = errors.New("subscription token secret unavailable")
 	ErrSubscriptionTokenNotFound          = errors.New("subscription token not found")
@@ -48,17 +39,15 @@ var (
 	ErrSubscriptionLimitExceeded          = errors.New("subscription resource limit exceeded")
 	ErrSubscriptionReference              = errors.New("subscription reference is invalid")
 
-	// ErrSubscriptionSourcesChanged, ErrSubscriptionChannelsChanged and
-	// ErrSubscriptionTokensChanged refuse an order that does not name exactly
-	// the current sources, channels or keys.
-	ErrSubscriptionSourcesChanged  = errors.New("subscription sources changed")
-	ErrSubscriptionChannelsChanged = errors.New("subscription channels changed")
-	ErrSubscriptionTokensChanged   = errors.New("subscription tokens changed")
+	// ErrSubscriptionSourcesChanged and ErrSubscriptionTokensChanged refuse
+	// an order that does not name exactly the current sources or keys.
+	ErrSubscriptionSourcesChanged = errors.New("subscription sources changed")
+	ErrSubscriptionTokensChanged  = errors.New("subscription tokens changed")
 )
 
-// SubscriptionReferenceError names a reference to a pool node or rule set
-// that does not exist, a rule set of another client, or rules a channel
-// cannot hold. Path locates it in the request, Code is fixed.
+// SubscriptionReferenceError names a reference to a pool node that does
+// not exist or cannot serve where it is named. Path locates it in the
+// request, Code is fixed.
 type SubscriptionReferenceError struct {
 	Path string
 	Code string
@@ -90,55 +79,6 @@ func (err *SubscriptionConflictError) Error() string {
 }
 
 func (err *SubscriptionConflictError) Unwrap() error { return ErrSubscriptionConflict }
-
-func ensureSubscriptionChannelLimits(
-	ctx context.Context,
-	q queryRower,
-	excludeID string,
-	enabled bool,
-) error {
-	if !enabled {
-		return nil
-	}
-	var count int64
-	if err := q.QueryRowContext(
-		ctx,
-		`SELECT count(*) FROM subscription_channels WHERE enabled = 1 AND id <> ?`,
-		excludeID,
-	).Scan(&count); err != nil {
-		return fmt.Errorf("count enabled subscription channels: %w", err)
-	}
-	if count >= MaximumEnabledSubscriptionChannels {
-		return fmt.Errorf("%w: enabled channel count exceeds %d", ErrSubscriptionLimitExceeded, MaximumEnabledSubscriptionChannels)
-	}
-	return nil
-}
-
-func ensureChannelIdentityAvailable(
-	ctx context.Context,
-	q queryRower,
-	id string,
-	name string,
-	excludeID string,
-) error {
-	var existingID string
-	err := q.QueryRowContext(
-		ctx,
-		`SELECT id FROM subscription_channels
-          WHERE (id = ? OR name = ?) AND id <> ?
-          ORDER BY id LIMIT 1`,
-		id,
-		name,
-		excludeID,
-	).Scan(&existingID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("check subscription channel identity: %w", err)
-	}
-	return fmt.Errorf("%w: id or name belongs to %s", ErrSubscriptionChannelExists, existingID)
-}
 
 func ensureSourceIdentityAvailable(
 	ctx context.Context,
@@ -239,19 +179,18 @@ func insertSubscriptionToken(ctx context.Context, tx *sql.Tx, token Subscription
 	_, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO subscription_tokens(
-			id, user_id, label, token_sha256, enabled, expires_at, revoked_at, created_at, download_limit,
-            successful_request_count, body_response_count, bytes_served, last_used_at, position
-		 ) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?,
+			id, label, token_sha256, enabled, expires_at, revoked_at, created_at, download_limit,
+            successful_request_count, body_response_count, bytes_served, last_used_at, last_address, last_client, position
+		 ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''),
             coalesce(?, (SELECT coalesce(max(position) + 1, 0) FROM subscription_tokens)))`,
 		token.ID,
-		token.UserID,
 		token.Label,
 		token.TokenSHA256,
 		boolInt(token.Enabled),
 		nullableTime(token.ExpiresAt),
 		formatTime(token.CreatedAt),
 		token.DownloadLimit, token.SuccessfulRequestCount, token.BodyResponseCount, token.BytesServed, nullableTime(token.LastUsedAt),
-		position,
+		token.LastAddress, token.LastClient, position,
 	)
 	if err != nil {
 		return fmt.Errorf("insert subscription token: %w", err)
@@ -283,6 +222,15 @@ func validateSubscriptionName(value string) error {
 	}
 	return nil
 }
+
+// SubscriptionFormat names a client a subscription is written for.
+type SubscriptionFormat string
+
+const (
+	SubscriptionFormatSingBox SubscriptionFormat = "sing-box"
+	SubscriptionFormatMihomo  SubscriptionFormat = "mihomo"
+	SubscriptionFormatLoon    SubscriptionFormat = "loon"
+)
 
 func validSubscriptionFormat(value SubscriptionFormat) bool {
 	return value == SubscriptionFormatSingBox || value == SubscriptionFormatMihomo || value == SubscriptionFormatLoon

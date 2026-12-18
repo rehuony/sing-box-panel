@@ -11,7 +11,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func FuzzChannelYAMLUnicodeRoundTrip(f *testing.F) {
+func FuzzYAMLUnicodeRoundTrip(f *testing.F) {
 	for _, value := range []string{"", "🏠 🔑 🚀 🐟 ✨", "𠮷 👩🏽‍💻 🇯🇵", `"\U0001F3E0" \\U0001F511`, "line\nnext\t\"quoted\"\x00\r\n", "\U00010000\U0010FFFF"} {
 		f.Add(value)
 	}
@@ -24,11 +24,11 @@ func FuzzChannelYAMLUnicodeRoundTrip(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		template, err := parseChannelTemplate(&NativeTemplate{Format: RenderFormatMihomo, Content: string(input)}, RenderFormatMihomo)
-		if err != nil {
+		var document yaml.Node
+		if err := yaml.Unmarshal(input, &document); err != nil {
 			t.Fatal(err)
 		}
-		content, err := template.render(RenderFormatMihomo, nil)
+		content, err := clientTemplate{yaml: &document}.render(RenderFormatMihomo, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,8 +59,8 @@ func FuzzRenderIsPureAndDeterministic(f *testing.F) {
 		}
 		original := bytes.Clone(input)
 		for _, format := range []RenderFormat{RenderFormatSingBox, RenderFormatMihomo, RenderFormatLoon} {
-			first, firstErr := Render(input, RenderChannel{Format: format})
-			second, secondErr := Render(input, RenderChannel{Format: format})
+			first, firstErr := Render(input, RenderRequest{Format: format})
+			second, secondErr := Render(input, RenderRequest{Format: format})
 			if (firstErr == nil) != (secondErr == nil) {
 				t.Fatalf("%s error determinism: %v then %v", format, firstErr, secondErr)
 			}

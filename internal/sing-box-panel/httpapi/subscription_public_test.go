@@ -4,7 +4,6 @@ package httpapi
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -16,26 +15,19 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
 )
 
-func TestPublicSubscriptionTrafficRefreshesOn304AndIsSharedAcrossChannels(t *testing.T) {
+func TestPublicSubscriptionTrafficRefreshesOn304AndIsSharedAcrossClients(t *testing.T) {
 	ctx := t.Context()
-	db, app, handler, channel, publish := newSubscriptionPublicationHTTPFixture(t, "/panel")
+	db, app, handler, publish := newSubscriptionPublicationHTTPFixture(t, "/panel")
 	// The header reports the node's quota as the total and the key's expiry.
 	nodeID := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "edge.example", "")
 	quota := int64(100)
 	if _, err := db.SaveNodeSettings(ctx, nodeID, 2, store.NodeSettings{PublicHost: "edge.example", Traffic: store.NodeTrafficSettings{QuotaGiB: &quota, PeriodMonths: 1, ResetDay: 1}}); err != nil {
 		t.Fatal(err)
 	}
+	// The fleet node is the entry; the imported node is no target, so the
+	// subscription carries only the fleet node.
 	publish()
-	inbound := syncInboundNode(t, app.Subscriptions, nodeID)
-	current, err := app.Subscriptions.SubscriptionChannel(ctx, channel.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.Subscriptions.UpdateSubscriptionChannel(ctx, channel.ID, subscription.UpdateSubscriptionChannelRequest{
-		Name: current.Name, Format: current.Format, Enabled: true, ExpectedUpdatedAt: current.UpdatedAt, Config: channelConfigWith(inbound),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	syncInboundNode(t, app.Subscriptions, nodeID)
 	expires := time.Now().UTC().Add(30 * 24 * time.Hour)
 	key, err := app.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "traffic", ExpiresAt: &expires})
 	if err != nil {
@@ -44,7 +36,7 @@ func TestPublicSubscriptionTrafficRefreshesOn304AndIsSharedAcrossChannels(t *tes
 	userinfo := func(upload, download, total int64) string {
 		return fmt.Sprintf("upload=%d; download=%d; total=%d; expire=%d", upload, download, total, expires.Unix())
 	}
-	path := "/panel/sub/" + key.Token + "/" + channel.ID
+	path := "/panel/sub/" + key.Token + "?client=sing-box"
 	first := publicSubscriptionRequest(handler, path)
 	if first.Code != http.StatusOK || first.Header().Get("Subscription-Userinfo") != userinfo(0, 0, quota<<30) {
 		t.Fatalf("first response status=%d traffic=%q", first.Code, first.Header().Get("Subscription-Userinfo"))
@@ -68,30 +60,12 @@ func TestPublicSubscriptionTrafficRefreshesOn304AndIsSharedAcrossChannels(t *tes
 		conditional.Header().Get("Subscription-Userinfo") != userinfo(123, 456, quota<<30) {
 		t.Fatalf("conditional response status=%d traffic=%q", conditional.Code, conditional.Header().Get("Subscription-Userinfo"))
 	}
-	second, err := app.Subscriptions.CreateSubscriptionChannel(ctx, subscription.CreateSubscriptionChannelRequest{
-		Name: "Mihomo", Format: store.SubscriptionFormatMihomo, Enabled: true, Config: channelConfigWith(inbound),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := publicSubscriptionRequest(handler, "/panel/sub/"+key.Token+"/"+second.ID)
+	other := publicSubscriptionRequest(handler, "/panel/sub/"+key.Token+"?client=mihomo")
 	if other.Code != http.StatusOK || other.Header().Get("Subscription-Userinfo") != conditional.Header().Get("Subscription-Userinfo") {
-		t.Fatalf("other channel status=%d traffic=%q", other.Code, other.Header().Get("Subscription-Userinfo"))
-	}
-	// A channel that leaves the node out reports neither the node's traffic
-	// nor its quota.
-	without, err := app.Subscriptions.CreateSubscriptionChannel(ctx, subscription.CreateSubscriptionChannelRequest{
-		Name: "Without VLESS", Format: store.SubscriptionFormatSingBox, Enabled: true, Config: json.RawMessage(emptyChannelConfig),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	excluded := publicSubscriptionRequest(handler, "/panel/sub/"+key.Token+"/"+without.ID)
-	if excluded.Code != http.StatusOK || excluded.Header().Get("Subscription-Userinfo") != userinfo(0, 0, 0) {
-		t.Fatalf("channel without the node status=%d traffic=%q", excluded.Code, excluded.Header().Get("Subscription-Userinfo"))
+		t.Fatalf("other client status=%d traffic=%q", other.Code, other.Header().Get("Subscription-Userinfo"))
 	}
 	usage, err := app.Subscriptions.SubscriptionToken(ctx, key.Metadata.ID)
-	if err != nil || usage.SuccessfulRequestCount != 4 || usage.BodyResponseCount != 3 || usage.BytesServed != int64(first.Body.Len()+other.Body.Len()+excluded.Body.Len()) {
+	if err != nil || usage.SuccessfulRequestCount != 3 || usage.BodyResponseCount != 2 || usage.BytesServed != int64(first.Body.Len()+other.Body.Len()) {
 		t.Fatalf("unexpected response accounting: %+v, %v", usage, err)
 	}
 }
@@ -106,26 +80,21 @@ func TestPublicSubscriptionFailuresDoNotExposeTrafficOrConsumeDownloads(t *testi
 			t.Run(name, func(t *testing.T) {
 				ctx := t.Context()
 				db, app, handler := newSubscriptionHTTPServices(t, "")
-				// The header reads the traffic of the node the channel carries.
+				// The header reads the traffic of the fleet node the subscription carries.
 				edge := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "edge.example", "")
 				manual := createSourceNodes(t, app, "manual", "socks5://manual.example:1080#manual\n")[0]
-				inbound := syncInboundNode(t, app.Subscriptions, edge)
-				channel, err := app.Subscriptions.CreateSubscriptionChannel(ctx, subscription.CreateSubscriptionChannelRequest{
-					Name: "public", Format: store.SubscriptionFormatMihomo, Enabled: true, Config: channelConfigWith(inbound, manual),
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				syncInboundNode(t, app.Subscriptions, edge)
+				saveRules(t, app, nil, subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: manual})
 				key, err := app.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "traffic"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				path := "/sub/" + key.Token + "/" + channel.ID
+				path := "/sub/" + key.Token + "?client=mihomo"
 				first := publicSubscriptionRequest(handler, path)
 				if first.Code != http.StatusOK {
 					t.Fatalf("initial request status=%d", first.Code)
 				}
-				unknown := publicSubscriptionRequest(handler, "/sub/unknown/"+channel.ID)
+				unknown := publicSubscriptionRequest(handler, "/sub/unknown?client=mihomo")
 				if unknown.Code != http.StatusNotFound || unknown.Header().Get("Subscription-Userinfo") != "" {
 					t.Fatalf("unknown key status=%d traffic=%q", unknown.Code, unknown.Header().Get("Subscription-Userinfo"))
 				}
@@ -195,18 +164,4 @@ func syncInboundNode(t *testing.T, subscriptions *subscription.Service, nodeID s
 	}
 	t.Fatalf("node %s has no inbound in the pool: %+v %+v", nodeID, pool.Items, pool.Diagnostics)
 	return ""
-}
-
-// channelConfigWith is a channel whose one group holds nodes.
-func channelConfigWith(nodes ...string) json.RawMessage {
-	members := make([]map[string]string, len(nodes))
-	for index, id := range nodes {
-		members[index] = map[string]string{"kind": "node", "id": id}
-	}
-	encoded, _ := json.Marshal(map[string]any{
-		"groups":       []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select", "members": members}},
-		"routes":       []any{},
-		"default_exit": map[string]any{"kind": "group", "id": "main"},
-	})
-	return encoded
 }

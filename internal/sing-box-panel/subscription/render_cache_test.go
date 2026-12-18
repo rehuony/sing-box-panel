@@ -11,19 +11,22 @@ import (
 
 func TestRenderCacheKeysOnEverythingARenderingReadsAndStaysBounded(t *testing.T) {
 	pool := []store.SubscriptionPoolNode{{ID: "sn_a", SourceID: "src", DisplayName: "A", OriginName: "A", Protocol: "socks", Outbound: json.RawMessage(`{"type":"socks"}`)}}
-	config := ChannelConfig{IncompatibleNodes: "skip", DefaultExit: RouteExit{Kind: "direct"}}
-	key, err := renderDigest(pool, store.SubscriptionFormatSingBox, config, nil)
+	input := ProfileInput{EntrySelection: "auto", DirectDNS: "alidns", Final: RuleTarget{Kind: TargetDirect}, RuleBase: "https://panel.example/sub/a/rules/"}
+	key, err := renderDigest(pool, RenderFormatSingBox, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	renamed := append([]store.SubscriptionPoolNode{}, pool...)
 	renamed[0].DisplayName = "B"
+	otherKey := input
+	otherKey.RuleBase = "https://panel.example/sub/b/rules/"
+	ruled := input
+	ruled.Sets = []RuleSet{{ID: "set", Name: "Set", Icon: "layers", Target: RuleTarget{Kind: TargetBlock}}}
 	for _, other := range []func() (renderKey, error){
-		func() (renderKey, error) { return renderDigest(renamed, store.SubscriptionFormatSingBox, config, nil) },
-		func() (renderKey, error) { return renderDigest(pool, store.SubscriptionFormatMihomo, config, nil) },
-		func() (renderKey, error) {
-			return renderDigest(pool, store.SubscriptionFormatSingBox, config, map[string]ChannelRuleSet{"set": {Client: RenderFormatSingBox}})
-		},
+		func() (renderKey, error) { return renderDigest(renamed, RenderFormatSingBox, input) },
+		func() (renderKey, error) { return renderDigest(pool, RenderFormatMihomo, input) },
+		func() (renderKey, error) { return renderDigest(pool, RenderFormatSingBox, otherKey) },
+		func() (renderKey, error) { return renderDigest(pool, RenderFormatSingBox, ruled) },
 	} {
 		if changed, err := other(); err != nil || changed == key {
 			t.Fatalf("a changed input kept the key: %v", err)

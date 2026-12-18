@@ -84,18 +84,13 @@ export const queries = {
   }),
   /** The subscription node pool in its saved order. */
   nodes: (client: ApiClient) => queryOptions({ queryKey: ['nodes'], queryFn: ({ signal }) => client.listSubscriptionNodes(signal), staleTime: 5_000 }),
-  /** Every rule set, of all clients, in name order. */
-  ruleSets: (client: ApiClient) => queryOptions({
-    queryKey: ['ruleSets'], staleTime: 5_000,
-    queryFn: async ({ signal }) => (await client.listSubscriptionRuleSets(undefined, signal)).items,
-  }),
+  /** The rule list, saved as a whole. */
+  rules: (client: ApiClient) => queryOptions({ queryKey: ['rules'], queryFn: ({ signal }) => client.getRules(signal), staleTime: 5_000 }),
+  /** The one subscription configuration. */
+  profile: (client: ApiClient) => queryOptions({ queryKey: ['profile'], queryFn: ({ signal }) => client.getSubscriptionProfile(signal), staleTime: 5_000 }),
   sources: (client: ApiClient) => queryOptions({
     queryKey: ['sources'], staleTime: 5_000,
     queryFn: async ({ signal }) => (await client.listSubscriptionSources(signal)).items,
-  }),
-  channels: (client: ApiClient) => queryOptions({
-    queryKey: ['channels'], staleTime: 5_000,
-    queryFn: async ({ signal }) => (await client.listSubscriptionChannels(signal)).items,
   }),
   tokens: (client: ApiClient) => queryOptions({
     queryKey: ['tokens'], staleTime: 5_000,

@@ -7,24 +7,22 @@ import { useHashTab } from '@/hooks/use-hash-tab';
 import { StripDivider, TitleStrip } from '@/components/title-strip';
 import { WorkspaceToolbarActions } from '@/components/workspace-toolbar';
 
-import { RuleSetPanel } from './rule-set-panel';
-import { SubscriptionNodePanel } from './subscription-node-panel';
 import { useSubscriptionTokens } from './use-subscription-tokens';
 import { SubscriptionTokenPanel } from './subscription-token-panel';
-import { SubscriptionChannelPanel } from './subscription-channel-panel';
+import { SubscriptionProfilePanel } from './subscription-profile-panel';
 
-const AREAS = ['rules', 'nodes', 'channels', 'tokens'] as const;
+const AREAS = ['keys', 'profile'] as const;
 
 /**
- * The subscriptions window, opening on the rule sets channels route by,
- * then the node pool with the sources that feed it, the channels that
- * publish the pool and the keys that read the channels.
+ * The subscriptions window: the keys that may download the subscription,
+ * and the one configuration every key downloads, rendered for each client
+ * from the nodes and the rules.
  */
 export function SubscriptionsPage() {
   const { t } = useTranslation();
-  const [area, selectArea] = useHashTab('subscription-', AREAS, 'rules');
+  const [area, selectArea] = useHashTab('subscription-', AREAS, 'keys');
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
-  const tokens = useSubscriptionTokens(area === 'tokens');
+  const tokens = useSubscriptionTokens(area === 'keys');
 
   // Size containment keeps the areas' content out of the workspace's height, so
   // the window fills it exactly and each area scrolls in its own region.
@@ -39,16 +37,10 @@ export function SubscriptionsPage() {
           <StripDivider className='max-sm:hidden' />
           <WorkspaceToolbarActions ref={setToolbarTarget} />
         </TitleStrip>
-        {/* The pool and the rule sets lay out their own rail and cards; the tables share one card. */}
-        <div className={cn('flex min-h-0 flex-1 flex-col', area !== 'nodes' && area !== 'rules' && 'overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]')}>
-          <TabsContent className='min-h-0 flex-1 overflow-auto' value='nodes'>
-            <SubscriptionNodePanel active={area === 'nodes'} toolbarTarget={toolbarTarget} />
-          </TabsContent>
-          <TabsContent className='min-h-0 flex-1 overflow-auto' value='rules'>
-            <RuleSetPanel active={area === 'rules'} toolbarTarget={toolbarTarget} />
-          </TabsContent>
-          <TabsContent className='min-h-0 flex-1 overflow-auto' value='channels'><SubscriptionChannelPanel active={area === 'channels'} toolbarTarget={toolbarTarget} /></TabsContent>
-          <TabsContent className='min-h-0 flex-1 overflow-auto' value='tokens'><SubscriptionTokenPanel list={tokens} active={area === 'tokens'} toolbarTarget={toolbarTarget} /></TabsContent>
+        {/* The keys share one card; the configuration lays out its own form and preview. */}
+        <div className={cn('flex min-h-0 flex-1 flex-col', area === 'keys' && 'overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]')}>
+          <TabsContent className='min-h-0 flex-1 overflow-auto' value='keys'><SubscriptionTokenPanel list={tokens} active={area === 'keys'} toolbarTarget={toolbarTarget} /></TabsContent>
+          <TabsContent className='min-h-0 flex-1' value='profile'><SubscriptionProfilePanel active={area === 'profile'} toolbarTarget={toolbarTarget} /></TabsContent>
         </div>
       </Tabs>
     </div>

@@ -293,12 +293,12 @@ func (service *Service) recordUpdateReport(nodeID string, attempt *nodeapi.Updat
 	if service.records == nil {
 		return
 	}
-	level, code, message := store.LogLevelInfo, "node.update.applied", "The node installed a new version"
+	level, code, message := telemetry.LogLevelInfo, "node.update.applied", "The node installed a new version"
 	if !attempt.GetSucceeded() {
-		level, code, message = store.LogLevelError, "node.update.rejected", "The node could not install a new version"
+		level, code, message = telemetry.LogLevelError, "node.update.rejected", "The node could not install a new version"
 	}
 	service.records.RecordEvent(telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: level, Code: code, Message: message,
+		Level: level, Code: code, Message: message,
 		Metadata: telemetry.LogMetadata(map[string]any{"node_id": nodeID, "version": attempt.GetVersion(), "error_code": attempt.GetCode()}),
 	})
 }
@@ -359,7 +359,7 @@ func (server *nodeServer) FetchRelease(stream *nodeapi.ReleaseServer) error {
 	case errors.Is(err, releases.ErrUnavailable), errors.Is(err, releases.ErrPlatformUnsupported):
 		return nodeapi.Errorf(nodeapi.CodeFailedPrecondition, "%s", err)
 	case err != nil:
-		service.recordNodeEvent(store.LogLevelError, "node.release.unavailable", "The node release could not be prepared", node.ID)
+		service.recordNodeEvent(telemetry.LogLevelError, "node.release.unavailable", "The node release could not be prepared", node.ID)
 		return nodeapi.Errorf(nodeapi.CodeUnavailable, "the panel could not prepare its node release")
 	}
 	file, err := os.Open(release.Path)

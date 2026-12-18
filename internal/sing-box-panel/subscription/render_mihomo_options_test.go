@@ -14,7 +14,7 @@ import (
 
 func TestMihomoTransportTLSAndMuxRoundTrip(t *testing.T) {
 	raw := []byte(`{"outbounds":[{"type":"vless","tag":"node","server":"example.test","server_port":443,"uuid":"d8432f7e-311f-4b38-82d0-d31cc043f871","transport":{"type":"grpc","service_name":"proxy"},"tls":{"enabled":true,"server_name":"example.test","utls":{"enabled":true,"fingerprint":"chrome"},"reality":{"enabled":true,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short_id":"abcd"}},"multiplex":{"enabled":true,"protocol":"h2mux","max_connections":4,"padding":true,"brutal":{"enabled":true,"up_mbps":50,"down_mbps":100}}}]}`)
-	result, err := Render(raw, RenderChannel{Format: RenderFormatMihomo})
+	result, err := Render(raw, RenderRequest{Format: RenderFormatMihomo})
 	if err != nil || result.NodeCount != 1 || len(result.Diagnostics) != 0 {
 		t.Fatalf("render failed: %v, %v", err, result.Diagnostics)
 	}
@@ -42,7 +42,7 @@ func TestMihomoTransportTLSAndMuxRoundTrip(t *testing.T) {
 		t.Fatalf("lost native options: %v", native)
 	}
 	// Native rendering after the conversion cannot lose options through map mutation.
-	nativeRender, err := Render(raw, RenderChannel{Format: RenderFormatSingBox})
+	nativeRender, err := Render(raw, RenderRequest{Format: RenderFormatSingBox})
 	if err != nil || !bytes.Contains(nativeRender.Content, []byte(`"public_key"`)) {
 		t.Fatal("native rendering changed")
 	}
@@ -58,7 +58,7 @@ func TestMihomoUnsupportedOrMalformedOptionsDoNotDisappear(t *testing.T) {
 		`"tls":{"enabled":true,"reality":{"enabled":true,"public_key":"bad"}}`,
 	} {
 		raw := `{"outbounds":[{"type":"vless","tag":"node","server":"example.test","server_port":443,"uuid":"uuid",` + options + `}]}`
-		result, err := Render([]byte(raw), RenderChannel{Format: RenderFormatMihomo})
+		result, err := Render([]byte(raw), RenderRequest{Format: RenderFormatMihomo})
 		if err != nil || result.NodeCount != 0 || len(result.Diagnostics) != 1 {
 			t.Fatalf("options accepted: %s, %v", options, err)
 		}
@@ -81,7 +81,7 @@ func TestMihomoUnsupportedOrMalformedOptionsDoNotDisappear(t *testing.T) {
 
 func TestMihomoWebSocketHeadersAndEarlyData(t *testing.T) {
 	raw := []byte(`{"outbounds":[{"type":"vmess","tag":"ws","server":"example.test","server_port":443,"uuid":"uuid","transport":{"type":"ws","path":"/ws","headers":{"Host":"cdn.example"},"max_early_data":2048,"early_data_header_name":"Sec-WebSocket-Protocol"}}]}`)
-	result, err := Render(raw, RenderChannel{Format: RenderFormatMihomo})
+	result, err := Render(raw, RenderRequest{Format: RenderFormatMihomo})
 	if err != nil || result.NodeCount != 1 {
 		t.Fatalf("render: %v", err)
 	}

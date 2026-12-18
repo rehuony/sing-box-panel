@@ -17,7 +17,7 @@ import { AuthSessionProvider } from '@/stores/auth-session-provider';
 describe('view errors', () => {
   it('shows a view whose module failed inside the shell, and leaves it with the next window', async () => {
     const user = userEvent.setup();
-    vi.spyOn(pageLoaders, 'logs').mockRejectedValue(new TypeError('Failed to fetch dynamically imported module'));
+    vi.spyOn(pageLoaders, 'settings').mockRejectedValue(new TypeError('Failed to fetch dynamically imported module'));
     // React reports the error the boundary caught.
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     render(
@@ -26,7 +26,7 @@ describe('view errors', () => {
           <ThemeProvider>
             <TooltipProvider delay={0}>
               <AuthSessionProvider>
-                <MemoryRouter initialEntries={['/logs']}><AppRoutes /></MemoryRouter>
+                <MemoryRouter initialEntries={['/settings']}><AppRoutes /></MemoryRouter>
               </AuthSessionProvider>
             </TooltipProvider>
           </ThemeProvider>
@@ -37,7 +37,7 @@ describe('view errors', () => {
     expect(failure).toHaveTextContent('This view could not be loaded.');
     expect(within(failure).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
     const windows = screen.getByRole('navigation', { name: 'Windows' });
-    await user.click(within(windows).getByRole('link', { name: '2: Subscriptions' }));
+    await user.click(within(windows).getByRole('link', { name: '3: Subscriptions' }));
     expect(await screen.findByRole('heading', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.queryByText('This view could not be loaded.')).not.toBeInTheDocument();
   });

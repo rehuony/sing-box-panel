@@ -63,12 +63,6 @@ func TestNodeRoutesConformToOpenAPI(t *testing.T) {
 	serveConformingRequest(t, router, handler, http.MethodGet, node, "", http.StatusNotFound, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodDelete, node+"/enrollment", "", http.StatusNoContent, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodDelete, node+"/enrollment", "", http.StatusNoContent, true, nil)
-	// Only the cancellation that discarded a code is recorded.
-	logs := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/logs/panel?search_codes=node.enrollment.cancel.completed", "", "")
-	var page store.PanelLogPage
-	if logs.Code != http.StatusOK || json.Unmarshal(logs.Body.Bytes(), &page) != nil || page.Total != 1 {
-		t.Fatalf("cancellation logs: %d %s", logs.Code, logs.Body.String())
-	}
 	enroll := func(token string) error {
 		_, _, err := database.EnrollNode(t.Context(), nodeapi.TokenHash(token), store.NodeEnrollment{PublicKey: make([]byte, 32), EnrolledAt: time.Now().UTC()})
 		return err

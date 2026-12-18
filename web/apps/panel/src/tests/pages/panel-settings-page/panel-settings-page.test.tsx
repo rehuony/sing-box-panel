@@ -141,7 +141,7 @@ describe('panel settings', () => {
   it('lists the backups here and backs up the categories chosen with a passphrase typed twice', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();
-    const counts = { nodes: 3, sources: 2, channels: 4, rule_sets: 5, keys: 12, history_days: 30, log_entries: 0 };
+    const counts = { nodes: 3, sources: 2, rule_sets: 5, keys: 12, history_days: 30 };
     vi.mocked(client.listPanelBackups).mockResolvedValue({ items: [
       { name: 'sing-box-panel-20261127-030000-scheduled.tar.gz', kind: 'scheduled', created_at: '2026-11-27T03:00:00Z', size: 2048, encrypted: false,
         categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys', 'history'], counts },
@@ -150,19 +150,18 @@ describe('panel settings', () => {
     ] });
     vi.mocked(client.createPanelBackup).mockResolvedValue({
       name: 'sing-box-panel-20261127-100000-manual.tar.gz', kind: 'manual', created_at: '2026-11-27T10:00:00Z', size: 4096, encrypted: true,
-      categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys', 'logs'], counts,
+      categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys'], counts,
     });
     setup(client);
     expect(await screen.findByText('2 backups')).toBeVisible();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByRole('img', { name: 'Encrypted' })).toBeVisible();
-    expect(screen.getByText('Manual · Rule sets, Keys and users')).toBeVisible();
+    expect(screen.getByText('Manual · Rules, Keys')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Back up now' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('checkbox', { name: 'Logs' })).not.toBeChecked();
-    await user.click(within(dialog).getByRole('checkbox', { name: 'Logs' }));
+    expect(within(dialog).getByRole('checkbox', { name: 'Traffic and runtime records' })).toBeChecked();
     await user.click(within(dialog).getByRole('checkbox', { name: 'Traffic and runtime records' }));
-    expect(within(dialog).getByRole('status')).toHaveTextContent('Partial backup: Panel settings, Nodes, Sources and channels, Rule sets, Keys and users, Logs');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Partial backup: Panel settings, Nodes, Sources and subscription configuration, Rules, Keys');
     await user.type(within(dialog).getByLabelText('Passphrase'), 'correct horse');
     await user.type(within(dialog).getByLabelText('Confirm'), 'correct hors');
     await user.click(within(dialog).getByRole('button', { name: 'Back up' }));
@@ -173,7 +172,7 @@ describe('panel settings', () => {
     await user.type(within(dialog).getByLabelText('Confirm'), 'e');
     await user.click(within(dialog).getByRole('button', { name: 'Back up' }));
     await waitFor(() => expect(client.createPanelBackup).toHaveBeenCalledWith({
-      categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys', 'logs'], passphrase: 'correct horse',
+      categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys'], passphrase: 'correct horse',
     }));
     // The dialog's submit never reaches the settings form behind it.
     expect(client.savePanelSettings).not.toHaveBeenCalled();
@@ -183,8 +182,8 @@ describe('panel settings', () => {
   it('restores the categories chosen of a checked backup, saying what that changes beyond them', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();
-    const counts = { nodes: 3, sources: 2, channels: 4, rule_sets: 5, keys: 12, history_days: 30, log_entries: 0 };
-    const categories = ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys', 'history'] as const;
+    const counts = { nodes: 3, sources: 2, rule_sets: 5, keys: 12, history_days: 30 };
+    const categories = ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys'] as const;
     const backup = {
       name: 'sing-box-panel-20261127-030000-scheduled.tar.gz', kind: 'scheduled' as const, created_at: '2026-11-27T03:00:00Z', size: 2048,
       encrypted: false, categories: [...categories], counts,
@@ -193,15 +192,15 @@ describe('panel settings', () => {
     vi.mocked(client.stagePanelBackup).mockResolvedValue({
       id: '42', same_panel: false, staged_at: '2026-11-27T10:00:00Z',
       manifest: {
-        format: 'sing-box-panel-backup', version: 5, created_at: backup.created_at, kind: 'scheduled', panel_version: 'v0.5.5',
+        format: 'sing-box-panel-backup', version: 6, created_at: backup.created_at, kind: 'scheduled', panel_version: 'v0.5.5',
         encrypted: false, categories: [...categories], snapshot: { panel_id: 'panel-a', schema_version: 3, counts }, files: [],
       },
     });
     vi.mocked(client.planPanelRestore).mockImplementation(async (_id, input) => ({
       signs_out: input.categories.includes('settings'),
       effects: {
-        pool_nodes: 0, rejected_exits: 0, direct_exits: 0, grants: 0, history_nodes: 0,
-        exit_rules: input.categories.includes('rule_sets') && !input.categories.includes('subscriptions') ? 2 : 0,
+        pool_nodes: 0, direct_final: 0, history_nodes: 0,
+        blocked_rule_sets: input.categories.includes('rule_sets') && !input.categories.includes('subscriptions') ? 2 : 0,
       },
     }));
     vi.mocked(client.applyPanelRestore).mockResolvedValue({ started_at: '2026-11-27T09:00:00Z', before: { ...backup, kind: 'pre_restore' }, restarting: false });
@@ -209,17 +208,17 @@ describe('panel settings', () => {
     await user.click(await screen.findByRole('button', { name: /^More actions for the / }));
     await user.click(await screen.findByRole('menuitem', { name: 'Restore…' }));
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /^Rule sets/ })).toBeChecked());
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /^Rules/ })).toBeChecked());
     expect(client.stagePanelBackup).toHaveBeenCalledWith(backup.name, {}, expect.any(AbortSignal));
-    expect(within(dialog).getByRole('checkbox', { name: /^Logs/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(dialog).getByRole('checkbox', { name: /^Traffic and runtime records/ })).toHaveAttribute('aria-disabled', 'true');
     expect(within(dialog).getByRole('status')).toHaveTextContent('Restoring the settings signs everyone out, From another panel; its nodes must enroll again');
     const keptHere = [
-      /^Panel settings/, /^Nodes/, /^Sources and channels/, /^Keys and users/, /^Traffic and runtime records/,
+      /^Panel settings/, /^Nodes/, /^Sources and subscription configuration/, /^Keys/,
     ];
     for (const name of keptHere) {
       await user.click(within(dialog).getByRole('checkbox', { name }));
     }
-    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent(/^2 exit rules removed$/));
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent(/^2 rule sets now block$/));
     expect(client.applyPanelRestore).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Restore and restart' }));
     await waitFor(() => expect(client.applyPanelRestore).toHaveBeenCalledWith('42', { take_service: false, categories: ['rule_sets'] }));

@@ -4,9 +4,10 @@ package subscription
 
 import (
 	"database/sql"
-	"encoding/json"
+	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,8 +32,8 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	}
 	// Seed durable daily totals of two nodes without live samples. Node b
 	// resets on the 15th and has a quota, but node a has none, so the
-	// subscription's total stays unlimited. A third node's inbound is not in
-	// the channel, so its traffic is not counted.
+	// subscription's total stays unlimited. A third node is no entry, so
+	// its traffic is not counted.
 	nodes := []string{
 		testutil.PublishNode(t, db, "edge-a", testutil.InboundDocument, "", "203.0.113.1"),
 		testutil.PublishNode(t, db, "edge-b", testutil.InboundDocument, "", "203.0.113.2"),
@@ -45,19 +46,18 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	if err != nil || len(pool) != 4 {
 		t.Fatalf("pool = %+v, %v", pool, err)
 	}
-	members := []any{}
+	entries := []string{}
 	for _, node := range pool {
-		if node.NodeID != unpublished {
-			members = append(members, map[string]any{"kind": "node", "id": node.ID})
+		if node.NodeID != "" && node.NodeID != unpublished {
+			entries = append(entries, node.ID)
 		}
 	}
-	config, _ := json.Marshal(map[string]any{"groups": []any{map[string]any{
-		"id": "main", "name": "Main", "enabled": true, "type": "select", "members": members,
-	}}, "routes": []any{}, "default_exit": map[string]any{"kind": "group", "id": "main"}})
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{
-		Name: "public", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true,
-	})
+	profile, err := app.SubscriptionProfile(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveSubscriptionProfile(ctx, SaveSubscriptionProfileRequest{Name: profile.Name, Entries: entries, EntrySelection: "manual",
+		UpdateHours: 24, DirectDNS: "alidns", ExpectedUpdatedAt: profile.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
 	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "traffic"})
@@ -85,7 +85,7 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	recordDay(nodes[1], "2026-08-14T00:00:00.000000000Z", 5, 6)
 	recordDay(nodes[1], "2026-08-20T00:00:00.000000000Z", 23, 56)
 	recordDay(unpublished, "2026-08-20T00:00:00.000000000Z", 1000, 1000)
-	original, err := app.PublicSubscription(ctx, key.Token, channel.ID)
+	original, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: "mihomo", Origin: "https://panel.example"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 				t.Fatal(err)
 			}
 			app.now = func() time.Time { return at }
-			got, err := app.PublicSubscription(ctx, key.Token, channel.ID)
+			got, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: "mihomo", Origin: "https://panel.example"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,13 +136,13 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.RenderSubscriptionDraft(ctx, "", channel.ID, nil); err != nil {
+	if _, err := app.PreviewSubscription(ctx, store.SubscriptionFormatMihomo, "https://panel.example"); err != nil {
 		t.Fatalf("preview unexpectedly depends on traffic storage: %v", err)
 	}
 	// A new telemetry service has read no traffic yet, so the header reads
 	// the dropped ledger.
 	app.telemetry = telemetry.New(db, app.settings, telemetry.Options{})
-	if _, err := app.PublicSubscription(ctx, key.Token, channel.ID); err == nil {
+	if _, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: "mihomo", Origin: "https://panel.example"}); err == nil {
 		t.Fatal("traffic storage failure returned a successful subscription")
 	}
 }
@@ -165,5 +165,78 @@ func TestQuotaSumIsUnlimitedUnlessEveryNodeHasAQuota(t *testing.T) {
 		if got := quotaSum(test.nodes); got != test.want {
 			t.Errorf("%s: quotaSum = %d, want %d", test.name, got, test.want)
 		}
+	}
+}
+
+// TestPublicSubscriptionFollowsTheClientAndServesRuleSets recognizes the
+// client, serves a key's rule sets without counting a download, and records
+// where each download came from.
+func TestPublicSubscriptionFollowsTheClientAndServesRuleSets(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	app := newSubscriptionTestApplication(db)
+	if _, err := app.CreateSubscriptionSource(ctx, CreateSubscriptionSourceRequest{
+		Name: "manual", Kind: store.SubscriptionSourceFile, Filter: &SourceFilter{},
+		Content: new("socks5://manual.example:1080#manual"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := app.Rules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{{Name: "AI", Icon: "sparkles",
+		Lines: []RuleLine{{LineDomain, "chat.example"}, {LineList, "geosite:openai"}}, Target: RuleTarget{Kind: TargetDirect}}},
+		Final: RuleTarget{Kind: TargetAuto}, ExpectedUpdatedAt: current.UpdatedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveRuleListContent(ctx, "geosite:openai", encodeRuleList([]RuleLine{{LineDomainSuffix, "openai.com"}}), 1, time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for agent, want := range map[string]store.SubscriptionFormat{"clash.meta/1.19": "mihomo", "Loon/3.2.4": "loon", "SFI/1.11": "sing-box", "sing-box 1.14.0": "sing-box"} {
+		result, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, UserAgent: agent, Origin: "https://panel.example/base"})
+		if err != nil || result.Format != want {
+			t.Fatalf("%s: %s, %v", agent, result.Format, err)
+		}
+		if !strings.Contains(string(result.Body), "https://panel.example/base/sub/"+key.Token+"/rules/"+rules.Sets[0].ID) {
+			t.Fatalf("%s: rule set URL missing:\n%s", agent, result.Body)
+		}
+	}
+	if _, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, UserAgent: "Mozilla/5.0"}); !errors.Is(err, ErrPublicSubscriptionClientUnknown) {
+		t.Fatalf("unknown client: %v", err)
+	}
+
+	list, err := app.PublicRuleSet(ctx, key.Token, rules.Sets[0].ID+".list")
+	if err != nil || string(list.Body) != "DOMAIN,chat.example\nDOMAIN-SUFFIX,openai.com\n" {
+		t.Fatalf("list = %q, %v", list.Body, err)
+	}
+	source, err := app.PublicRuleSet(ctx, key.Token, rules.Sets[0].ID+".json")
+	if err != nil || list.ETag == source.ETag || !strings.Contains(string(source.Body), `"domain_suffix":["openai.com"]`) {
+		t.Fatalf("source = %s, %v", source.Body, err)
+	}
+	for _, file := range []string{"missing.json", rules.Sets[0].ID + ".yaml", rules.Sets[0].ID} {
+		if _, err := app.PublicRuleSet(ctx, key.Token, file); !errors.Is(err, ErrPublicSubscriptionAccessDenied) {
+			t.Fatalf("%s: %v", file, err)
+		}
+	}
+	if _, err := app.PublicRuleSet(ctx, "not-a-key", rules.Sets[0].ID+".json"); !errors.Is(err, ErrPublicSubscriptionAccessDenied) {
+		t.Fatalf("unknown key: %v", err)
+	}
+
+	if err := app.RecordPublicSubscriptionUse(ctx, key.Metadata.ID, 10, "198.51.100.4", store.SubscriptionFormatLoon); err != nil {
+		t.Fatal(err)
+	}
+	used, err := app.SubscriptionToken(ctx, key.Metadata.ID)
+	if err != nil || used.LastAddress != "198.51.100.4" || used.LastClient != "loon" || used.BodyResponseCount != 1 {
+		t.Fatalf("key after use = %+v, %v", used, err)
 	}
 }

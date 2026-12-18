@@ -41,9 +41,8 @@ type Services struct {
 type Options struct {
 	// Build is the panel's build, reported to nodes.
 	Build buildinfo.Info
-	// Observe receives every recorded panel log entry, such as for console
-	// output.
-	Observe func(store.LogEntry)
+	// Observe receives every panel event, such as for console output.
+	Observe func(telemetry.LogEntry)
 	// Downloader replaces the downloader of official core archives.
 	Downloader corecache.Downloader
 	// Releases adjusts where the panel's releases come from.

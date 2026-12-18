@@ -9,7 +9,6 @@ import (
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/app"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/backup"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
@@ -72,8 +71,8 @@ func scheduledBackup(ctx context.Context, services app.Services, now time.Time) 
 	}
 	if removed, err := backups.PruneScheduled(ctx, configuration.Backup.Keep); err == nil && removed > 0 {
 		services.Telemetry.RecordEvent(telemetry.LogRecordRequest{
-			Source: store.LogSourcePanel, Level: store.LogLevelInfo,
-			Code: "panel.backup.pruned", Message: "Older scheduled backups were removed",
+			Level: telemetry.LogLevelInfo,
+			Code:  "panel.backup.pruned", Message: "Older scheduled backups were removed",
 			Metadata: telemetry.LogMetadata(map[string]any{"removed": removed, "kept": configuration.Backup.Keep}),
 		})
 	}
@@ -87,8 +86,8 @@ func recordRestore(records *telemetry.Service, applied *backup.Applied) {
 	}
 	if applied.Skipped != "" {
 		records.RecordEvent(telemetry.LogRecordRequest{
-			Source: store.LogSourcePanel, Level: store.LogLevelWarn,
-			Code: "panel.restore.skipped", Message: "The requested restore was not applied: " + applied.Skipped,
+			Level: telemetry.LogLevelWarn,
+			Code:  "panel.restore.skipped", Message: "The requested restore was not applied: " + applied.Skipped,
 			Metadata: telemetry.LogMetadata(map[string]any{}),
 		})
 		return
@@ -104,17 +103,16 @@ func recordRestore(records *telemetry.Service, applied *backup.Applied) {
 	}
 	// Only the repairs the restore made to the categories it kept.
 	for key, count := range map[string]int{
-		"pool_nodes": applied.Effects.PoolNodes, "exit_rules": applied.Effects.ExitRules,
-		"rejected_exits": applied.Effects.RejectedExits, "direct_exits": applied.Effects.DirectExits,
-		"grants": applied.Effects.Grants, "history_nodes": applied.Effects.HistoryNodes,
+		"pool_nodes": applied.Effects.PoolNodes, "blocked_rule_sets": applied.Effects.BlockedRuleSets,
+		"direct_final": applied.Effects.DirectFinal, "history_nodes": applied.Effects.HistoryNodes,
 	} {
 		if count > 0 {
 			metadata[key] = count
 		}
 	}
 	records.RecordEvent(telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelInfo,
-		Code: "panel.restore.applied", Message: "The panel was restored from a backup",
+		Level: telemetry.LogLevelInfo,
+		Code:  "panel.restore.applied", Message: "The panel was restored from a backup",
 		Metadata: telemetry.LogMetadata(metadata),
 	})
 }

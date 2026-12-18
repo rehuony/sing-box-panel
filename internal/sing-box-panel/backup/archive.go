@@ -31,9 +31,9 @@ import (
 const (
 	// Format names a panel backup archive.
 	Format = "sing-box-panel-backup"
-	// Version 5 holds the categories it names, with a manifest that stays
-	// readable when the rest is encrypted.
-	Version = 5
+	// Version 6 holds the categories it names, with a manifest that stays
+	// readable when the rest is encrypted; the panel log is no longer one.
+	Version = 6
 
 	manifestName = "manifest.json"
 	// payloadName is an encrypted archive's second entry: its manifest and
@@ -75,8 +75,7 @@ func (kind Kind) valid() bool {
 }
 
 // Category is a part of the panel that a backup can hold and a restore can
-// replace on its own: the settings file, a category of the panel database,
-// or the log database.
+// replace on its own: the settings file or a category of the panel database.
 type Category string
 
 const (
@@ -86,17 +85,15 @@ const (
 	CategoryRuleSets               = Category(store.CategoryRuleSets)
 	CategoryKeys                   = Category(store.CategoryKeys)
 	CategoryHistory                = Category(store.CategoryHistory)
-	CategoryLogs          Category = "logs"
 )
 
 // Categories are every category in the order they are shown.
 var Categories = []Category{
-	CategorySettings, CategoryNodes, CategorySubscriptions, CategoryRuleSets, CategoryKeys, CategoryHistory, CategoryLogs,
+	CategorySettings, CategoryNodes, CategorySubscriptions, CategoryRuleSets, CategoryKeys, CategoryHistory,
 }
 
-// DefaultCategories are what a backup holds unless asked otherwise:
-// everything but the log, which is large and rebuilt by use.
-var DefaultCategories = Categories[:len(Categories)-1]
+// DefaultCategories are what a backup holds unless asked otherwise.
+var DefaultCategories = Categories
 
 // ErrCategories is a choice of categories that is empty, unknown, or not
 // held by the backup.
@@ -166,9 +163,6 @@ func files(categories []Category) []string {
 	if len(databaseCategories(categories)) > 0 {
 		names = append(names, store.PanelFile)
 	}
-	if slices.Contains(categories, CategoryLogs) {
-		names = append(names, store.LogsFile)
-	}
 	return names
 }
 
@@ -185,7 +179,7 @@ func (manifest Manifest) validate() error {
 		switch file.Name {
 		case SettingsFile:
 			limit = settings.MaximumBytes
-		case store.PanelFile, store.LogsFile:
+		case store.PanelFile:
 		default:
 			return ErrInvalid
 		}

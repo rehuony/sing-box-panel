@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -26,84 +25,24 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
 )
 
-func TestSubscriptionManagementHTTPCRUDStrictnessAndCAS(t *testing.T) {
-	ctx := context.Background()
-	database, app, handler := newSubscriptionHTTPServices(t, "")
-	_ = database
+func TestSubscriptionKeyHTTPStrictnessAndSecrets(t *testing.T) {
+	_, _, handler := newSubscriptionHTTPServices(t, "")
 
 	unauthenticated := httptest.NewRecorder()
-	handler.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, "/api/v1/subscription/channels", nil))
+	handler.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, "/api/v1/subscription/tokens", nil))
 	if unauthenticated.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated status=%d body=%s", unauthenticated.Code, unauthenticated.Body.String())
 	}
-
-	ambiguous := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels",
-		`{"name":"public","format":"sing-box","enabled":true,"enabled":false}`, "")
-	if ambiguous.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("ambiguous status=%d body=%s", ambiguous.Code, ambiguous.Body.String())
+	for _, body := range []string{`{"label":"a","label":"b"}`, `{"label":"a","future":true}`, `{"label":"a","user_id":"u1"}`} {
+		if refused := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/tokens", body, ""); refused.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("create %s status=%d body=%s", body, refused.Code, refused.Body.String())
+		}
 	}
-	unknown := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels",
-		`{"name":"public","format":"sing-box","enabled":true,"future":true}`, "")
-	if unknown.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("unknown field status=%d body=%s", unknown.Code, unknown.Body.String())
-	}
-
-	createdResponse := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels",
-		`{"name":"public","format":"sing-box","config":`+emptyChannelConfig+`,"enabled":true}`, "")
-	if createdResponse.Code != http.StatusCreated || createdResponse.Header().Get("ETag") == "" {
-		t.Fatalf("create status=%d etag=%q body=%s", createdResponse.Code, createdResponse.Header().Get("ETag"), createdResponse.Body.String())
-	}
-	var channel subscription.SubscriptionChannel
-	if err := json.Unmarshal(createdResponse.Body.Bytes(), &channel); err != nil {
-		t.Fatal(err)
-	}
-
-	listed := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/subscription/channels", "", "")
-	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), channel.ID) {
-		t.Fatalf("list status=%d body=%s", listed.Code, listed.Body.String())
-	}
-	invalidQuery := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/subscription/channels?future=true", "", "")
-	if invalidQuery.Code != http.StatusBadRequest {
+	if invalidQuery := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/subscription/tokens?future=true", "", ""); invalidQuery.Code != http.StatusBadRequest {
 		t.Fatalf("invalid query status=%d body=%s", invalidQuery.Code, invalidQuery.Body.String())
 	}
-	show := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/subscription/channels/"+channel.ID, "", "")
-	if show.Code != http.StatusOK || show.Header().Get("ETag") != createdResponse.Header().Get("ETag") {
-		t.Fatalf("show status=%d etag=%q body=%s", show.Code, show.Header().Get("ETag"), show.Body.String())
-	}
 
-	missingCAS := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/subscription/channels/"+channel.ID,
-		`{"name":"renamed","format":"loon","config":`+emptyChannelConfig+`,"enabled":false}`, "")
-	if missingCAS.Code != http.StatusPreconditionRequired {
-		t.Fatalf("missing CAS status=%d body=%s", missingCAS.Code, missingCAS.Body.String())
-	}
-	updated := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/subscription/channels/"+channel.ID,
-		`{"name":"renamed","format":"loon","config":`+emptyChannelConfig+`,"enabled":false}`, createdResponse.Header().Get("ETag"))
-	if updated.Code != http.StatusOK || updated.Header().Get("ETag") == createdResponse.Header().Get("ETag") {
-		t.Fatalf("update status=%d etag=%q body=%s", updated.Code, updated.Header().Get("ETag"), updated.Body.String())
-	}
-	stale := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/subscription/channels/"+channel.ID,
-		`{"name":"stale","format":"loon","config":`+emptyChannelConfig+`,"enabled":false}`, createdResponse.Header().Get("ETag"))
-	if stale.Code != http.StatusPreconditionFailed {
-		t.Fatalf("stale status=%d body=%s", stale.Code, stale.Body.String())
-	}
-
-	userResponse := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/users",
-		`{"name":"primary user","description":"HTTP fixture","enabled":true}`, "")
-	if userResponse.Code != http.StatusCreated || userResponse.Header().Get("ETag") == "" {
-		t.Fatalf("user create status=%d body=%s", userResponse.Code, userResponse.Body.String())
-	}
-	var user subscription.SubscriptionUser
-	if err := json.Unmarshal(userResponse.Body.Bytes(), &user); err != nil {
-		t.Fatal(err)
-	}
-	emptyGrants := authenticatedRequest(t, handler, http.MethodGet,
-		"/api/v1/subscription/users/"+user.ID+"/grants", "", "")
-	if emptyGrants.Code != http.StatusOK || !strings.Contains(emptyGrants.Body.String(), `"grants":[]`) {
-		t.Fatalf("user grants status=%d body=%s", emptyGrants.Code, emptyGrants.Body.String())
-	}
-
-	tokenResponse := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/tokens",
-		`{"user_id":"`+user.ID+`","label":"primary"}`, "")
+	tokenResponse := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/tokens", `{"label":"primary"}`, "")
 	if tokenResponse.Code != http.StatusCreated {
 		t.Fatalf("token create status=%d body=%s", tokenResponse.Code, tokenResponse.Body.String())
 	}
@@ -138,12 +77,6 @@ func TestSubscriptionManagementHTTPCRUDStrictnessAndCAS(t *testing.T) {
 	if tokens.Code != http.StatusOK || bytes.Contains(tokens.Body.Bytes(), []byte(token.Token)) {
 		t.Fatalf("token list status=%d body=%s", tokens.Code, tokens.Body.String())
 	}
-	deleted := authenticatedRequest(t, handler, http.MethodDelete, "/api/v1/subscription/channels/"+channel.ID,
-		"", updated.Header().Get("ETag"))
-	if deleted.Code != http.StatusNoContent {
-		t.Fatalf("delete with global token status=%d body=%s", deleted.Code, deleted.Body.String())
-	}
-
 	// Cookie-authenticated writes are covered by the same CSRF/Origin boundary.
 	login := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"email":"admin@example.com","password":"test-administrator-password"}`))
 	login.Header.Set("Content-Type", "application/json")
@@ -160,71 +93,9 @@ func TestSubscriptionManagementHTTPCRUDStrictnessAndCAS(t *testing.T) {
 	if withoutCSRFResponse.Code != http.StatusForbidden {
 		t.Fatalf("write without CSRF status=%d body=%s", withoutCSRFResponse.Code, withoutCSRFResponse.Body.String())
 	}
-
-	if _, err := app.Subscriptions.SubscriptionChannel(ctx, channel.ID); !errors.Is(err, store.ErrSubscriptionChannelNotFound) {
-		t.Fatalf("management delete did not persist through application: %v", err)
-	}
 }
 
-func TestSubscriptionRuleSetIconsAndOrderPerClient(t *testing.T) {
-	_, _, handler := newSubscriptionHTTPServices(t, "")
-	const base = "/api/v1/subscription/rule-sets"
-	create := func(body string) subscription.SubscriptionRuleSet {
-		t.Helper()
-		response := authenticatedRequest(t, handler, http.MethodPost, base, body, "")
-		var set subscription.SubscriptionRuleSet
-		if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &set) != nil {
-			t.Fatalf("create status=%d body=%s", response.Code, response.Body.String())
-		}
-		return set
-	}
-	zeta := create(`{"client":"mihomo","name":"Zeta","rules":[]}`)
-	alpha := create(`{"client":"mihomo","name":"Alpha","icon":"shield-ban","rules":[]}`)
-	other := create(`{"client":"sing-box","name":"Other","rules":[]}`)
-	if zeta.Icon != "layers" || alpha.Icon != "shield-ban" {
-		t.Fatalf("icons = %q, %q", zeta.Icon, alpha.Icon)
-	}
-	if bad := authenticatedRequest(t, handler, http.MethodPost, base, `{"client":"mihomo","name":"Bad","icon":"Not An Icon","rules":[]}`, ""); bad.Code != http.StatusUnprocessableEntity ||
-		!strings.Contains(bad.Body.String(), "icon: invalid_icon") {
-		t.Fatalf("invalid icon status=%d body=%s", bad.Code, bad.Body.String())
-	}
-	order := func() []string {
-		t.Helper()
-		var list subscription.SubscriptionRuleSetList
-		if response := authenticatedRequest(t, handler, http.MethodGet, base+"?client=mihomo", "", ""); json.Unmarshal(response.Body.Bytes(), &list) != nil {
-			t.Fatalf("list body=%s", response.Body.String())
-		}
-		ids := []string{}
-		for _, set := range list.Items {
-			ids = append(ids, set.ID)
-		}
-		return ids
-	}
-	// A new set joins the end of its client's order, not its place by name.
-	if got := order(); !slices.Equal(got, []string{zeta.ID, alpha.ID}) {
-		t.Fatalf("order after creating = %v", got)
-	}
-	saved := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/subscription/rule-set-order",
-		`{"client":"mihomo","ids":["`+alpha.ID+`","`+zeta.ID+`"]}`, "")
-	if saved.Code != http.StatusNoContent || !slices.Equal(order(), []string{alpha.ID, zeta.ID}) {
-		t.Fatalf("save order status=%d body=%s", saved.Code, saved.Body.String())
-	}
-	// An order that misses a set, or names another client's, is stale.
-	for _, ids := range []string{`["` + alpha.ID + `"]`, `["` + alpha.ID + `","` + other.ID + `"]`} {
-		stale := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/subscription/rule-set-order", `{"client":"mihomo","ids":`+ids+`}`, "")
-		if stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "subscription_rule_sets_changed") {
-			t.Fatalf("stale order %s status=%d body=%s", ids, stale.Code, stale.Body.String())
-		}
-	}
-	// An update without an icon keeps it.
-	updated := authenticatedRequest(t, handler, http.MethodPut, base+"/"+alpha.ID, `{"name":"Alpha","rules":[]}`, `"`+alpha.UpdatedAt.Format(time.RFC3339Nano)+`"`)
-	var kept subscription.SubscriptionRuleSet
-	if updated.Code != http.StatusOK || json.Unmarshal(updated.Body.Bytes(), &kept) != nil || kept.Icon != "shield-ban" {
-		t.Fatalf("update status=%d body=%s", updated.Code, updated.Body.String())
-	}
-}
-
-func TestSubscriptionSourceChannelAndKeyOrders(t *testing.T) {
+func TestSubscriptionSourceAndKeyOrders(t *testing.T) {
 	_, _, handler := newSubscriptionHTTPServices(t, "")
 	for _, resource := range []struct {
 		list, order, changed string
@@ -233,10 +104,6 @@ func TestSubscriptionSourceChannelAndKeyOrders(t *testing.T) {
 		{"/api/v1/subscription/sources", "/api/v1/subscription/source-order", "subscription_sources_changed", func(name string) string {
 			body := `{"name":"` + name + `","kind":"file","filter":{"include":[],"exclude":[]},"content":"socks5://` + strings.ToLower(name) + `.example:1080#` + name + `"}`
 			return createdID(t, authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/sources", body, ""), "id")
-		}},
-		{"/api/v1/subscription/channels", "/api/v1/subscription/channel-order", "subscription_channels_changed", func(name string) string {
-			body := `{"name":"` + name + `","format":"sing-box","config":` + emptyChannelConfig + `,"enabled":true}`
-			return createdID(t, authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels", body, ""), "id")
 		}},
 		{"/api/v1/subscription/tokens", "/api/v1/subscription/token-order", "subscription_tokens_changed", func(name string) string {
 			return createdID(t, authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/tokens", `{"label":"`+name+`"}`, ""), "metadata", "id")
@@ -307,187 +174,60 @@ func createdID(t *testing.T, response *httptest.ResponseRecorder, path ...string
 	return id
 }
 
-func TestSubscriptionRuleSetHTTPCRUDAndChannelRoutes(t *testing.T) {
-	_, _, handler := newSubscriptionHTTPServices(t, "")
-	const base = "/api/v1/subscription/rule-sets"
-	created := authenticatedRequest(t, handler, http.MethodPost, base,
-		`{"client":"mihomo","name":"Streaming","rules":[{"kind":"domain","value":"a.example"}]}`, "")
-	if created.Code != http.StatusCreated || created.Header().Get("ETag") == "" {
-		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
-	}
-	var set subscription.SubscriptionRuleSet
-	if err := json.Unmarshal(created.Body.Bytes(), &set); err != nil {
-		t.Fatal(err)
-	}
-	// Names are unique within a client, ignoring case.
-	duplicate := authenticatedRequest(t, handler, http.MethodPost, base, `{"client":"mihomo","name":"streaming","rules":[]}`, "")
-	if duplicate.Code != http.StatusUnprocessableEntity || !strings.Contains(duplicate.Body.String(), "name: invalid_or_duplicate_name") {
-		t.Fatalf("duplicate status=%d body=%s", duplicate.Code, duplicate.Body.String())
-	}
-	if other := authenticatedRequest(t, handler, http.MethodPost, base, `{"client":"sing-box","name":"Streaming","rules":[]}`, ""); other.Code != http.StatusCreated {
-		t.Fatalf("other client status=%d body=%s", other.Code, other.Body.String())
-	}
-	listed := authenticatedRequest(t, handler, http.MethodGet, base+"?client=mihomo", "", "")
-	var list subscription.SubscriptionRuleSetList
-	if listed.Code != http.StatusOK || json.Unmarshal(listed.Body.Bytes(), &list) != nil || len(list.Items) != 1 || list.Items[0].ID != set.ID {
-		t.Fatalf("list status=%d body=%s", listed.Code, listed.Body.String())
-	}
-
-	body := `{"name":"Streaming","rules":[{"kind":"domain","value":"a.example"},{"kind":"domain_suffix","value":"b.example"}]}`
-	if missing := authenticatedRequest(t, handler, http.MethodPut, base+"/"+set.ID, body, ""); missing.Code != http.StatusPreconditionRequired {
-		t.Fatalf("missing If-Match status=%d", missing.Code)
-	}
-	updated := authenticatedRequest(t, handler, http.MethodPut, base+"/"+set.ID, body, created.Header().Get("ETag"))
-	if updated.Code != http.StatusOK || updated.Header().Get("ETag") == created.Header().Get("ETag") {
-		t.Fatalf("update status=%d body=%s", updated.Code, updated.Body.String())
-	}
-	if stale := authenticatedRequest(t, handler, http.MethodPut, base+"/"+set.ID, body, created.Header().Get("ETag")); stale.Code != http.StatusPreconditionFailed {
-		t.Fatalf("stale update status=%d", stale.Code)
-	}
-
-	config := `{"groups":[],"routes":[{"id":"own","enabled":true,"rule":{"kind":"domain","value":"own.example"},"exit":{"kind":"direct"}},
-		{"id":"set","enabled":true,"rule_set_id":"` + set.ID + `","exit":{"kind":"reject"}}],"default_exit":{"kind":"direct"}}`
-	mismatch := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels",
-		`{"name":"sing-box","format":"sing-box","enabled":true,"config":`+config+`}`, "")
-	if mismatch.Code != http.StatusUnprocessableEntity || !strings.Contains(mismatch.Body.String(), "routes[1].rule_set_id: rule_set_client_mismatch") {
-		t.Fatalf("client mismatch status=%d body=%s", mismatch.Code, mismatch.Body.String())
-	}
-	channelResponse := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels",
-		`{"name":"mihomo","format":"mihomo","enabled":true,"config":`+config+`}`, "")
-	if channelResponse.Code != http.StatusCreated {
-		t.Fatalf("channel status=%d body=%s", channelResponse.Code, channelResponse.Body.String())
-	}
-	var channel subscription.SubscriptionChannel
-	if err := json.Unmarshal(channelResponse.Body.Bytes(), &channel); err != nil {
-		t.Fatal(err)
-	}
-	preview := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels/"+channel.ID+"/preview", "{}", "")
-	var rendered subscription.SubscriptionPreview
-	if preview.Code != http.StatusOK || json.Unmarshal(preview.Body.Bytes(), &rendered) != nil ||
-		!strings.Contains(string(rendered.Result.Content), "- DOMAIN,own.example,DIRECT\n  - DOMAIN,a.example,REJECT\n  - DOMAIN-SUFFIX,b.example,REJECT\n") {
-		t.Fatalf("preview status=%d body=%s", preview.Code, rendered.Result.Content)
-	}
-	draft := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels/"+channel.ID+"/preview",
-		`{"draft":{"format":"mihomo","config":`+config+`}}`, "")
-	var drafted subscription.SubscriptionPreview
-	if draft.Code != http.StatusOK || json.Unmarshal(draft.Body.Bytes(), &drafted) != nil || !bytes.Equal(drafted.Result.Content, rendered.Result.Content) {
-		t.Fatalf("draft preview status=%d body=%s", draft.Code, draft.Body.String())
-	}
-	if draft := authenticatedRequest(t, handler, http.MethodPost, "/api/v1/subscription/channels/"+channel.ID+"/preview",
-		`{"draft":{"format":"sing-box","config":`+config+`}}`, ""); draft.Code != http.StatusUnprocessableEntity || !strings.Contains(draft.Body.String(), "rule_set_client_mismatch") {
-		t.Fatalf("mismatched draft status=%d body=%s", draft.Code, draft.Body.String())
-	}
-	current := authenticatedRequest(t, handler, http.MethodGet, base+"/"+set.ID, "", "")
-	if err := json.Unmarshal(current.Body.Bytes(), &set); err != nil || len(set.Channels) != 1 || set.Channels[0].ID != channel.ID {
-		t.Fatalf("rule set channels = %s", current.Body.String())
-	}
-
-	// Deleting the rule set deletes the exit rule that routes by it, and an
-	// edit of the channel begun before then no longer saves.
-	if deleted := authenticatedRequest(t, handler, http.MethodDelete, base+"/"+set.ID, "", current.Header().Get("ETag")); deleted.Code != http.StatusNoContent {
-		t.Fatalf("delete status=%d body=%s", deleted.Code, deleted.Body.String())
-	}
-	if gone := authenticatedRequest(t, handler, http.MethodGet, base+"/"+set.ID, "", ""); gone.Code != http.StatusNotFound {
-		t.Fatalf("deleted rule set status=%d", gone.Code)
-	}
-	reread := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/subscription/channels/"+channel.ID, "", "")
-	var after subscription.SubscriptionChannel
-	if err := json.Unmarshal(reread.Body.Bytes(), &after); err != nil || len(after.Config.Routes) != 1 || after.Config.Routes[0].ID != "own" || !after.UpdatedAt.After(channel.UpdatedAt) {
-		t.Fatalf("channel after rule set deletion = %s", reread.Body.String())
-	}
-	if stale := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/subscription/channels/"+channel.ID,
-		`{"name":"mihomo","format":"mihomo","enabled":true,"config":`+emptyChannelConfig+`}`, subscriptionETag(channel.UpdatedAt)); stale.Code != http.StatusPreconditionFailed {
-		t.Fatalf("stale channel save status=%d body=%s", stale.Code, stale.Body.String())
-	}
-}
-
-func TestSubscriptionPreviewHTTPUsesSelectedUser(t *testing.T) {
-	_, app, handler, channel, publish := newSubscriptionPublicationHTTPFixture(t, "")
+func TestPublicSubscriptionHTTPLiveRulesClientsAndKeyLifecycle(t *testing.T) {
 	ctx := context.Background()
-	user, err := app.Subscriptions.CreateSubscriptionUser(ctx, subscription.CreateSubscriptionUserRequest{Name: "preview", Enabled: true})
+	database, app, handler, publish := newSubscriptionPublicationHTTPFixture(t, "/panel")
+	created, err := app.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "primary"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := publish()
-	preview := authenticatedRequest(t, handler, http.MethodPost,
-		"/api/v1/subscription/channels/"+channel.ID+"/preview",
-		`{"user_id":"`+user.ID+`"}`, "")
-	if preview.Code != http.StatusOK || !strings.Contains(preview.Body.String(), `"node_count":0`) {
-		t.Fatalf("preview of a user without grants status=%d body=%s", preview.Code, preview.Body.String())
-	}
-	if _, err := app.Subscriptions.ReplaceSubscriptionUserGrants(ctx, user.ID, []string{node}, user.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
-	preview = authenticatedRequest(t, handler, http.MethodPost,
-		"/api/v1/subscription/channels/"+channel.ID+"/preview",
-		`{"user_id":"`+user.ID+`"}`, "")
-	if preview.Code != http.StatusOK || !strings.Contains(preview.Body.String(), `"node_count":1`) ||
-		!strings.Contains(preview.Body.String(), `"user_id":"`+user.ID+`"`) {
-		t.Fatalf("preview status=%d body=%s", preview.Code, preview.Body.String())
-	}
-}
-
-func TestPublicSubscriptionHTTPFrozenPublicationAndTokenLifecycle(t *testing.T) {
-	ctx := context.Background()
-	database, app, handler, channel, publish := newSubscriptionPublicationHTTPFixture(t, "/panel")
-	user, err := app.Subscriptions.CreateSubscriptionUser(ctx, subscription.CreateSubscriptionUserRequest{
-		Name: "public HTTP user", Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	created, err := app.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{
-		UserID: user.ID, Label: "primary",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	publicPath := "/panel/sub/" + created.Token + "/" + channel.ID
+	publicPath := "/panel/sub/" + created.Token + "?client=sing-box"
 	beforeApply := publicSubscriptionRequest(handler, publicPath)
 	if beforeApply.Code != http.StatusServiceUnavailable || !strings.Contains(beforeApply.Body.String(), `"code":"not_applied"`) ||
 		strings.Contains(beforeApply.Body.String(), created.Token) {
 		t.Fatalf("before apply status=%d body=%s", beforeApply.Code, beforeApply.Body.String())
 	}
 
-	node := publish()
-	if _, err := app.Subscriptions.ReplaceSubscriptionUserGrants(ctx, user.ID, []string{node}, user.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
-	channel, err = app.Subscriptions.SubscriptionChannel(ctx, channel.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	publish()
 	served := publicSubscriptionRequest(handler, publicPath)
 	if got := served.Header().Get("Subscription-Userinfo"); got != "upload=0; download=0; total=0" {
 		t.Fatalf("subscription traffic header = %q", got)
 	}
 	if served.Code != http.StatusOK || served.Header().Get("Content-Type") != "application/json" ||
 		!strings.Contains(served.Body.String(), "publish.example") || served.Header().Get("Cache-Control") != "no-store" ||
-		served.Header().Get("ETag") == "" {
-		t.Fatalf("served status=%d content-type=%q body=%s", served.Code, served.Header().Get("Content-Type"), served.Body.String())
+		served.Header().Get("ETag") == "" || served.Header().Get("Profile-Update-Interval") != "24" ||
+		served.Header().Get("Content-Disposition") != "attachment; filename*=UTF-8''sing-box-panel" {
+		t.Fatalf("served status=%d headers=%v body=%s", served.Code, served.Header(), served.Body.String())
 	}
 	notModified := publicSubscriptionConditionalRequest(handler, publicPath, served.Header().Get("ETag"))
-	if got := notModified.Header().Get("Subscription-Userinfo"); got != "upload=0; download=0; total=0" {
-		t.Fatalf("conditional subscription traffic header = %q", got)
-	}
 	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 ||
-		notModified.Header().Get("ETag") != served.Header().Get("ETag") {
+		notModified.Header().Get("ETag") != served.Header().Get("ETag") || notModified.Header().Get("Subscription-Userinfo") == "" {
 		t.Fatalf("not modified status=%d etag=%q body=%s", notModified.Code, notModified.Header().Get("ETag"), notModified.Body.String())
 	}
 	usage, err := app.Subscriptions.SubscriptionToken(ctx, created.Metadata.ID)
 	if err != nil || usage.SuccessfulRequestCount != 2 || usage.BodyResponseCount != 1 ||
-		usage.BytesServed != int64(served.Body.Len()) || usage.LastUsedAt == nil {
+		usage.BytesServed != int64(served.Body.Len()) || usage.LastUsedAt == nil || usage.LastAddress != "192.0.2.1" || usage.LastClient != "sing-box" {
 		t.Fatalf("token usage=%+v err=%v", usage, err)
 	}
-	missingChannel := publicSubscriptionRequest(handler, "/panel/sub/"+created.Token+"/channel_missing")
-	if missingChannel.Code != http.StatusNotFound || strings.Contains(missingChannel.Body.String(), created.Token) {
-		t.Fatalf("missing channel status=%d body=%s", missingChannel.Code, missingChannel.Body.String())
+	// A reverse proxy on this host forwards the client's address; another peer's header is not taken.
+	for _, peer := range []struct{ remote, want string }{{"127.0.0.1:4000", "198.51.100.9"}, {"203.0.113.7:4000", "203.0.113.7"}} {
+		request := httptest.NewRequest(http.MethodGet, "/panel/sub/"+created.Token, nil)
+		request.RemoteAddr = peer.remote
+		request.Header.Set("User-Agent", "clash.meta/1.19.0")
+		request.Header.Set("X-Forwarded-For", "203.0.113.5, 198.51.100.9")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		usage, err := app.Subscriptions.SubscriptionToken(ctx, created.Metadata.ID)
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/yaml; charset=utf-8" ||
+			err != nil || usage.LastAddress != peer.want || usage.LastClient != "mihomo" {
+			t.Fatalf("from %s: status=%d usage=%+v err=%v", peer.remote, response.Code, usage, err)
+		}
 	}
 	for _, target := range []string{
+		"/panel/sub/" + created.Token + "/extra",
+		"/panel/sub/" + created.Token + "?client=sing-box&unexpected=true",
 		"/panel/sub/" + created.Token,
-		publicPath + "/extra",
-		publicPath + "?unexpected=true",
+		"/panel/sub/" + created.Token + "?client=surge",
 	} {
 		response := publicSubscriptionRequest(handler, target)
 		if response.Code != http.StatusNotFound && response.Code != http.StatusBadRequest {
@@ -498,19 +238,26 @@ func TestPublicSubscriptionHTTPFrozenPublicationAndTokenLifecycle(t *testing.T) 
 		}
 	}
 
-	// The channel is evaluated live: without the node in a group it is not
-	// published.
-	update := authenticatedRequest(t, handler, http.MethodPut,
-		"/panel/api/v1/subscription/channels/"+channel.ID,
-		`{"name":"sing-box","format":"sing-box","config":`+emptyChannelConfig+`,"enabled":true}`,
-		subscriptionETag(channel.UpdatedAt))
-	if update.Code != http.StatusOK {
-		t.Fatalf("channel update status=%d body=%s", update.Code, update.Body.String())
+	// The rules are read live, and a rule set naming a list is a file the
+	// key downloads without counting a download.
+	rules := saveRules(t, app, []subscription.RuleSet{{Name: "Media", Icon: "film",
+		Lines:  []subscription.RuleLine{{Kind: subscription.LineDomain, Value: "media.example"}, {Kind: subscription.LineList, Value: "geosite:netflix"}},
+		Target: subscription.RuleTarget{Kind: subscription.TargetDirect}}}, subscription.RuleTarget{Kind: subscription.TargetAuto})
+	live := publicSubscriptionRequest(handler, publicPath)
+	ruleFile := "/panel/sub/" + created.Token + "/rules/" + rules.Sets[0].ID
+	if live.Code != http.StatusOK || bytes.Equal(live.Body.Bytes(), served.Body.Bytes()) || !strings.Contains(live.Body.String(), "http://example.com"+ruleFile+".json") {
+		t.Fatalf("live rules were not applied: status=%d body=%s", live.Code, live.Body.String())
 	}
-	livePolicy := publicSubscriptionRequest(handler, publicPath)
-	if livePolicy.Code != http.StatusOK || bytes.Equal(livePolicy.Body.Bytes(), served.Body.Bytes()) ||
-		strings.Contains(livePolicy.Body.String(), "publish.example") {
-		t.Fatalf("live channel policy was not applied: status=%d body=%s", livePolicy.Code, livePolicy.Body.String())
+	before, err := app.Subscriptions.SubscriptionToken(ctx, created.Metadata.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := publicSubscriptionRequest(handler, ruleFile+".list")
+	if list.Code != http.StatusOK || list.Body.String() != "DOMAIN,media.example\n" || list.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("rule file status=%d body=%q", list.Code, list.Body.String())
+	}
+	if after, err := app.Subscriptions.SubscriptionToken(ctx, created.Metadata.ID); err != nil || after.SuccessfulRequestCount != before.SuccessfulRequestCount {
+		t.Fatalf("a rule file counted as a download: %+v, %v", after, err)
 	}
 
 	rotationResponse := authenticatedRequest(t, handler, http.MethodPost,
@@ -523,13 +270,16 @@ func TestPublicSubscriptionHTTPFrozenPublicationAndTokenLifecycle(t *testing.T) 
 		t.Fatal(err)
 	}
 	oldAfterRotate := publicSubscriptionRequest(handler, publicPath)
-	unknown := publicSubscriptionRequest(handler, "/panel/sub/unknown-public-token/"+channel.ID)
+	unknown := publicSubscriptionRequest(handler, "/panel/sub/unknown-public-token?client=sing-box")
 	if oldAfterRotate.Code != http.StatusNotFound || unknown.Code != http.StatusNotFound ||
 		!sameSafePublicProblem(oldAfterRotate.Body.Bytes(), unknown.Body.Bytes()) ||
 		bytes.Contains(oldAfterRotate.Body.Bytes(), []byte(created.Token)) {
 		t.Fatalf("old=%s unknown=%s", oldAfterRotate.Body.String(), unknown.Body.String())
 	}
-	newToken := publicSubscriptionRequest(handler, "/panel/sub/"+rotation.Token+"/"+channel.ID)
+	if oldFile := publicSubscriptionRequest(handler, ruleFile+".json"); oldFile.Code != http.StatusNotFound {
+		t.Fatalf("a rotated key read a rule file: %d", oldFile.Code)
+	}
+	newToken := publicSubscriptionRequest(handler, "/panel/sub/"+rotation.Token+"?client=sing-box")
 	if newToken.Code != http.StatusOK {
 		t.Fatalf("replacement token status=%d body=%s", newToken.Code, newToken.Body.String())
 	}
@@ -538,7 +288,7 @@ func TestPublicSubscriptionHTTPFrozenPublicationAndTokenLifecycle(t *testing.T) 
 	if revokedResponse.Code != http.StatusOK {
 		t.Fatalf("revoke status=%d body=%s", revokedResponse.Code, revokedResponse.Body.String())
 	}
-	revoked := publicSubscriptionRequest(handler, "/panel/sub/"+rotation.Token+"/"+channel.ID)
+	revoked := publicSubscriptionRequest(handler, "/panel/sub/"+rotation.Token+"?client=sing-box")
 	if revoked.Code != http.StatusNotFound || !sameSafePublicProblem(revoked.Body.Bytes(), unknown.Body.Bytes()) ||
 		bytes.Contains(revoked.Body.Bytes(), []byte(rotation.Token)) {
 		t.Fatalf("revoked=%s unknown=%s", revoked.Body.String(), unknown.Body.String())
@@ -548,19 +298,19 @@ func TestPublicSubscriptionHTTPFrozenPublicationAndTokenLifecycle(t *testing.T) 
 	expiredDigest := sha256.Sum256([]byte(expiredPlaintext))
 	expiresAt := time.Now().UTC().Add(-time.Minute)
 	if _, err := database.CreateSubscriptionToken(ctx, store.SubscriptionToken{
-		ID: "token_http_expired", UserID: user.ID, Label: "expired", Enabled: true,
+		ID: "token_http_expired", Label: "expired", Enabled: true,
 		TokenSHA256: hex.EncodeToString(expiredDigest[:]),
 		ExpiresAt:   &expiresAt, CreatedAt: expiresAt.Add(-time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	expired := publicSubscriptionRequest(handler, "/panel/sub/"+expiredPlaintext+"/"+channel.ID)
+	expired := publicSubscriptionRequest(handler, "/panel/sub/"+expiredPlaintext+"?client=sing-box")
 	if expired.Code != http.StatusNotFound || !sameSafePublicProblem(expired.Body.Bytes(), unknown.Body.Bytes()) ||
 		bytes.Contains(expired.Body.Bytes(), []byte(expiredPlaintext)) {
 		t.Fatalf("expired=%s unknown=%s", expired.Body.String(), unknown.Body.String())
 	}
 
-	outsideBase := publicSubscriptionRequest(handler, "/sub/"+rotation.Token+"/"+channel.ID)
+	outsideBase := publicSubscriptionRequest(handler, "/sub/"+rotation.Token+"?client=sing-box")
 	if outsideBase.Code != http.StatusNotFound {
 		t.Fatalf("outside base path status=%d body=%s", outsideBase.Code, outsideBase.Body.String())
 	}
@@ -590,42 +340,17 @@ func newSubscriptionHTTPServices(t *testing.T, basePath string) (*store.Store, a
 	return database, app, handler
 }
 
-// emptyChannelConfig is a channel configuration without groups.
-const emptyChannelConfig = `{"groups":[],"routes":[],"default_exit":{"kind":"direct"}}`
-
-// newSubscriptionPublicationHTTPFixture returns a channel and publish, which
-// adds the node the channel publishes and returns its pool ID; until then the
-// panel has nothing to publish.
-func newSubscriptionPublicationHTTPFixture(
-	t *testing.T,
-	basePath string,
-) (*store.Store, app.Services, *Handler, subscription.SubscriptionChannel, func() string) {
+// newSubscriptionPublicationHTTPFixture returns publish, which adds a node
+// the subscription publishes and returns its pool ID; until then the panel
+// has nothing to publish.
+func newSubscriptionPublicationHTTPFixture(t *testing.T, basePath string) (*store.Store, app.Services, *Handler, func() string) {
 	t.Helper()
-	ctx := context.Background()
-	database, app, handler := newSubscriptionHTTPServices(t, basePath)
-	channel, err := app.Subscriptions.CreateSubscriptionChannel(ctx, subscription.CreateSubscriptionChannelRequest{
-		Name: "sing-box", Format: store.SubscriptionFormatSingBox,
-		Config: json.RawMessage(emptyChannelConfig), Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	database, services, handler := newSubscriptionHTTPServices(t, basePath)
 	publish := func() string {
 		t.Helper()
-		node := createSourceNodes(t, app, "publish", "ss://YWVzLTI1Ni1nY206c2VjcmV0@publish.example:443#publish\n")[0]
-		current, err := app.Subscriptions.SubscriptionChannel(ctx, channel.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := app.Subscriptions.UpdateSubscriptionChannel(ctx, channel.ID, subscription.UpdateSubscriptionChannelRequest{
-			Name: current.Name, Format: current.Format, Enabled: true, ExpectedUpdatedAt: current.UpdatedAt,
-			Config: json.RawMessage(`{"groups":[],"routes":[],"default_exit":{"kind":"node","id":"` + node + `"}}`),
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return node
+		return createSourceNodes(t, services, "publish", "ss://YWVzLTI1Ni1nY206c2VjcmV0@publish.example:443#publish\n")[0]
 	}
-	return database, app, handler, channel, publish
+	return database, services, handler, publish
 }
 
 func publicSubscriptionRequest(handler http.Handler, target string) *httptest.ResponseRecorder {

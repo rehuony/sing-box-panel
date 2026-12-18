@@ -30,7 +30,7 @@ func TestRenderRejectsStrictJSONViolationsWithSafeCodes(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := Render(test.data, RenderChannel{Format: RenderFormatSingBox})
+			_, err := Render(test.data, RenderRequest{Format: RenderFormatSingBox})
 			if !errors.Is(err, ErrInvalidStartup) {
 				t.Fatalf("Render error = %v, want ErrInvalidStartup", err)
 			}
@@ -52,29 +52,29 @@ func TestRenderRejectsSizeAndDepthBoundaries(t *testing.T) {
 	for index := range tooLarge {
 		tooLarge[index] = ' '
 	}
-	_, err := Render(tooLarge, RenderChannel{Format: RenderFormatSingBox})
+	_, err := Render(tooLarge, RenderRequest{Format: RenderFormatSingBox})
 	assertValidationCode(t, err, ErrInvalidStartup, "document_too_large")
 
 	deep := `{"value":` + strings.Repeat("[", MaximumDocumentDepth+2) + `0` + strings.Repeat("]", MaximumDocumentDepth+2) + `}`
-	_, err = Render([]byte(deep), RenderChannel{Format: RenderFormatSingBox})
+	_, err = Render([]byte(deep), RenderRequest{Format: RenderFormatSingBox})
 	assertValidationCode(t, err, ErrInvalidStartup, "nesting_too_deep")
 }
 
-func TestRenderRejectsInvalidChannelWithoutParsingInput(t *testing.T) {
+func TestRenderRejectsInvalidRequestWithoutParsingInput(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name    string
-		channel RenderChannel
+		request RenderRequest
 		code    string
 	}{
-		{name: "format", channel: RenderChannel{Format: "clash"}, code: "unsupported_format"},
+		{name: "format", request: RenderRequest{Format: "clash"}, code: "unsupported_format"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := Render([]byte(`not JSON and contains a secret`), test.channel)
-			assertValidationCode(t, err, ErrInvalidChannel, test.code)
+			_, err := Render([]byte(`not JSON and contains a secret`), test.request)
+			assertValidationCode(t, err, ErrInvalidSubscription, test.code)
 		})
 	}
 }
@@ -85,7 +85,7 @@ func TestRenderDiagnosesAllDuplicateOutboundTags(t *testing.T) {
 	result, err := Render([]byte(`{"outbounds":[
       {"type":"shadowsocks","tag":"duplicate","server":"a","server_port":1,"method":"none","password":"a"},
       {"type":"vmess","tag":"duplicate","server":"b","server_port":2,"uuid":"b"}
-    ]}`), RenderChannel{Format: RenderFormatMihomo})
+    ]}`), RenderRequest{Format: RenderFormatMihomo})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

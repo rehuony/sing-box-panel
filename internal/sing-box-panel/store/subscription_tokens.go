@@ -14,7 +14,6 @@ import (
 
 type SubscriptionToken struct {
 	ID            string
-	UserID        string
 	Label         string
 	DownloadLimit *int64
 	TokenSHA256   string
@@ -27,7 +26,11 @@ type SubscriptionToken struct {
 	BodyResponseCount      int64
 	BytesServed            int64
 	LastUsedAt             *time.Time
-	CreatedAt              time.Time
+	// LastAddress and LastClient are where and with which client the key
+	// was last downloaded.
+	LastAddress string
+	LastClient  string
+	CreatedAt   time.Time
 }
 
 func (s *Store) SubscriptionTokenSecret(ctx context.Context, tokenID string) (string, error) {
@@ -60,9 +63,9 @@ type SubscriptionTokenRotation struct {
 }
 
 const subscriptionTokenColumns = `
-    id, user_id, label, token_sha256, enabled, expires_at, revoked_at,
+    id, label, token_sha256, enabled, expires_at, revoked_at,
     successful_request_count, body_response_count, bytes_served,
-    last_used_at, created_at, download_limit`
+    last_used_at, last_address, last_client, created_at, download_limit`
 
 // CreateSubscriptionToken stores a new key at the end of the keys' order.
 func (s *Store) CreateSubscriptionToken(
@@ -75,11 +78,6 @@ func (s *Store) CreateSubscriptionToken(
 	}
 	var stored SubscriptionToken
 	err = s.WithTx(ctx, func(tx *sql.Tx) error {
-		if prepared.UserID != "" {
-			if _, err := getSubscriptionUser(ctx, tx, prepared.UserID); err != nil {
-				return err
-			}
-		}
 		if err := ensureTokenIdentityAvailable(ctx, tx, prepared.ID, prepared.TokenSHA256); err != nil {
 			return err
 		}
@@ -161,13 +159,6 @@ func (s *Store) FindActiveSubscriptionToken(
 	if !token.Active(at) {
 		return SubscriptionToken{}, fmt.Errorf("%w: %s", ErrSubscriptionTokenInactive, token.ID)
 	}
-	if token.UserID == "" {
-		return token, nil
-	}
-	user, err := getSubscriptionUser(ctx, s.db, token.UserID)
-	if err != nil || !user.Enabled {
-		return SubscriptionToken{}, fmt.Errorf("%w: %s", ErrSubscriptionTokenInactive, token.ID)
-	}
 	return token, nil
 }
 
@@ -202,9 +193,6 @@ func (s *Store) RotateSubscriptionToken(
 		if current.RevokedAt != nil {
 			return fmt.Errorf("%w: %s", ErrSubscriptionTokenInactive, current.ID)
 		}
-		if prepared.UserID != current.UserID {
-			return errors.New("rotated subscription token must retain its user")
-		}
 		if err := ensureTokenIdentityAvailable(ctx, tx, prepared.ID, prepared.TokenSHA256); err != nil {
 			return err
 		}
@@ -237,6 +225,8 @@ func (s *Store) RotateSubscriptionToken(
 		prepared.BodyResponseCount = current.BodyResponseCount
 		prepared.BytesServed = current.BytesServed
 		prepared.LastUsedAt = current.LastUsedAt
+		prepared.LastAddress = current.LastAddress
+		prepared.LastClient = current.LastClient
 		if prepared.ExpiresAt == nil {
 			prepared.ExpiresAt = current.ExpiresAt
 		}
@@ -344,13 +334,16 @@ func (s *Store) DeleteSubscriptionToken(ctx context.Context, tokenID string) err
 	return nil
 }
 
-// RecordSubscriptionTokenUse records server-side response attempts without
-// retaining request addresses, user agents, URLs, or response bodies.
+// RecordSubscriptionTokenUse records a download: its count and size, when
+// it was, the address it came from and the client it was for. Nothing else
+// about the request is kept.
 func (s *Store) RecordSubscriptionTokenUse(
 	ctx context.Context,
 	tokenID string,
 	at time.Time,
 	bodyBytes int64,
+	address string,
+	client SubscriptionFormat,
 ) error {
 	if err := validateSubscriptionID(tokenID, "token"); err != nil {
 		return err
@@ -362,15 +355,17 @@ func (s *Store) RecordSubscriptionTokenUse(
 	if bodyBytes < 0 {
 		return errors.New("subscription response bytes cannot be negative")
 	}
+	if len(address) > 64 || !validSubscriptionFormat(client) {
+		return errors.New("subscription use address or client is invalid")
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE subscription_tokens
         SET successful_request_count = successful_request_count + 1,
             body_response_count = body_response_count + CASE WHEN ? > 0 THEN 1 ELSE 0 END,
-            bytes_served = bytes_served + ?, last_used_at = ?
+            bytes_served = bytes_served + ?, last_used_at = ?, last_address = coalesce(NULLIF(?, ''), last_address), last_client = ?
         WHERE id = ? AND enabled = 1 AND revoked_at IS NULL
           AND (expires_at IS NULL OR expires_at > ?)
-          AND (user_id IS NULL OR EXISTS (SELECT 1 FROM subscription_users AS u WHERE u.id = subscription_tokens.user_id AND u.enabled = 1))
           AND (download_limit IS NULL OR body_response_count < download_limit)`,
-		bodyBytes, bodyBytes, formatTime(at), tokenID, formatTime(at))
+		bodyBytes, bodyBytes, formatTime(at), address, string(client), tokenID, formatTime(at))
 	if err != nil {
 		return fmt.Errorf("record subscription token use: %w", err)
 	}
@@ -387,11 +382,6 @@ func (s *Store) RecordSubscriptionTokenUse(
 func prepareNewSubscriptionToken(token SubscriptionToken) (SubscriptionToken, error) {
 	if err := validateSubscriptionID(token.ID, "token"); err != nil {
 		return SubscriptionToken{}, err
-	}
-	if token.UserID != "" {
-		if err := validateSubscriptionID(token.UserID, "user"); err != nil {
-			return SubscriptionToken{}, err
-		}
 	}
 	if token.DownloadLimit != nil && (*token.DownloadLimit < 1 || *token.DownloadLimit > 1000000000) {
 		return SubscriptionToken{}, errors.New("download limit must be between 1 and 1000000000")
@@ -425,7 +415,8 @@ func prepareNewSubscriptionToken(token SubscriptionToken) (SubscriptionToken, er
 	if token.RevokedAt != nil {
 		return SubscriptionToken{}, errors.New("new subscription token cannot be revoked")
 	}
-	if token.SuccessfulRequestCount != 0 || token.BodyResponseCount != 0 || token.BytesServed != 0 || token.LastUsedAt != nil {
+	if token.SuccessfulRequestCount != 0 || token.BodyResponseCount != 0 || token.BytesServed != 0 || token.LastUsedAt != nil ||
+		token.LastAddress != "" || token.LastClient != "" {
 		return SubscriptionToken{}, errors.New("new subscription token cannot contain usage statistics")
 	}
 	token.TokenSHA256 = digest
@@ -450,12 +441,11 @@ func getSubscriptionToken(ctx context.Context, q queryRower, id string) (Subscri
 
 func scanSubscriptionToken(row rowScanner) (SubscriptionToken, error) {
 	var token SubscriptionToken
-	var expiresAt, revokedAt, lastUsedAt, userID sql.NullString
+	var expiresAt, revokedAt, lastUsedAt, lastAddress, lastClient sql.NullString
 	var enabled int
 	var createdAt string
 	if err := row.Scan(
 		&token.ID,
-		&userID,
 		&token.Label,
 		&token.TokenSHA256,
 		&enabled,
@@ -465,13 +455,15 @@ func scanSubscriptionToken(row rowScanner) (SubscriptionToken, error) {
 		&token.BodyResponseCount,
 		&token.BytesServed,
 		&lastUsedAt,
+		&lastAddress,
+		&lastClient,
 		&createdAt,
 		&token.DownloadLimit,
 	); err != nil {
 		return SubscriptionToken{}, err
 	}
 	var err error
-	token.UserID = userID.String
+	token.LastAddress, token.LastClient = lastAddress.String, lastClient.String
 	token.Enabled = enabled == 1
 	token.CreatedAt, err = parseTime(createdAt)
 	if err != nil {

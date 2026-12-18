@@ -14,8 +14,8 @@ actions; they do not repeat every domain case through a complete editing journey
 | Version selection, schema availability and errors, stale responses and retained session choice | `configuration-session.store.test.ts`, `use-configuration-schema.test.tsx` |
 | Navigation cancellation and discard | `use-unsaved-changes.test.tsx`; configuration Hook reset checks |
 | Log rotation, cursor recovery, clear races and cancellation | `use-core-logs.test.tsx`; Go core-log and HTTP tests |
-| Group members, format restrictions and save payload | `channel-policy.test.ts`, `use-channel-draft.test.tsx`, `channel-node-picker.test.tsx`; channel submit smoke |
-| Exit-rule order, rule set expansion, same-named remotes and group matches | Go `channel_policy_test.go` owns rendering and validation; `httpapi/subscription_routes_test.go` owns rule set CRUD, icons and order, client refusals and the cascade that advances channel versions |
+| Rule list draft, whole-list save at the read version, stale saves and tracing | `rules-page.test.tsx`; `rule-lines.test.ts` owns text parsing; Go `rule_lists_test.go` owns list forms and normalization, `store/rules_test.go` the stored list, `httpapi/subscription_profile_test.go` strictness, If-Match and `/rules/match` |
+| Each client's routing from one rule list and the configuration's choices | Go `render_profile_test.go`; `httpapi/subscription_profile_test.go` checks preview equals delivery; `subscriptions-page.test.tsx` owns the configuration save and preview |
 | Pool order, filtered drag saves and stale orders | `node-order.test.ts`, `subscription-node-panel.test.tsx`; Go `pool_test.go` owns synchronization and its cleanup |
 | Source creation with a preview, server refusals, one save for settings and content, and deletion | `subscription-source-panel.test.tsx`; Go `source_parse_test.go` and `service_sources_test.go` own parsing, filters and refresh failures |
 | Settings payload, token validation and backup requests | `use-panel-settings-draft.test.tsx`, `settings-validation.test.ts`, `panel-settings.test.ts`; Go `backup_test.go` owns archive checks; provider checks and submit/restore smoke |
@@ -25,8 +25,6 @@ actions; they do not repeat every domain case through a complete editing journey
 
 | Removed interaction or assertion | Remaining owner / reason |
 | --- | --- |
-| Channel member selection followed by another complete save | `use-channel-draft.test.tsx` owns membership and the If-Match payload; picker tests own confirmation |
-| Unsupported channel strategies and repeated URL acceleration toggles | `channel-policy.test.ts` owns format restrictions and URL normalization |
 | Settings invalid-category matrices, hash navigation and repeated save journeys | Draft Hook owns validation/category/payload; `use-hash-tab.test.tsx` owns navigation; page retains focus and submission wiring |
 | Log toolbar visibility, repeated streaming cursor/filter journeys | `use-core-logs.test.tsx` owns stream state/cursors; page retains selection, live toggle and confirmed deletion |
 | Animated icon states, language-menu glyphs and exact chart tooltip coordinates | Decorative implementation details; removed without replacement |

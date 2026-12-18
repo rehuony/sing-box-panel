@@ -36,13 +36,6 @@ export const dashboard = {
     historyStale: 'History delayed · last updated {{time}}',
     historyLoading: 'Loading matching history…',
     runtimeLoading: 'Loading runtime history…',
-    activityLoading: 'Loading recent activity…',
-  },
-  activity: {
-    empty: 'No activity records',
-
-    title: 'Recent activity',
-    viewAll: 'View all',
   },
   timeline: {
     ariaLabel: 'Observed runtime state across the selected range',

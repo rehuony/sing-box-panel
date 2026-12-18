@@ -26,13 +26,11 @@ type fakeSystemdService struct {
 	statusScope      systemd.Scope
 	controlScope     systemd.Scope
 	controlAction    systemd.Action
-	logsRequest      systemd.LogsRequest
 
 	installResult   systemd.InstallResult[settings.Settings]
 	uninstallResult systemd.UninstallResult
 	statusResult    systemd.Status
 	controlResult   systemd.ControlResult[settings.Settings]
-	logsResult      systemd.LogsResult
 	err             error
 	filesResult     systemd.FilesResult
 }
@@ -60,11 +58,6 @@ func (service *fakeSystemdService) Control(_ context.Context, scope systemd.Scop
 	service.controlScope = scope
 	service.controlAction = action
 	return service.controlResult, service.err
-}
-
-func (service *fakeSystemdService) Logs(_ context.Context, request systemd.LogsRequest) (systemd.LogsResult, error) {
-	service.logsRequest = request
-	return service.logsResult, service.err
 }
 
 func TestSystemdInstallLoadsSettingsAndReportsResolvedPaths(t *testing.T) {
@@ -284,15 +277,6 @@ func TestSystemdControlAndLogsPreserveOutputContracts(t *testing.T) {
 	if service.controlScope != systemd.ScopeSystem || service.controlAction != systemd.ActionRestart {
 		t.Fatalf("control scope=%q action=%q", service.controlScope, service.controlAction)
 	}
-
-	service.logsResult = systemd.LogsResult{Scope: systemd.ScopeUser, Unit: panelSystemd.UnitName, Lines: 7, Since: "today", Text: "entry one\nentry two"}
-	stdout, stderr, err = executeSystemCommand(t, service, "systemd", "logs", "--scope=user", "--lines=7", "--since=today")
-	if err != nil || stderr != "" || stdout != "entry one\nentry two\n" {
-		t.Fatalf("logs stdout=%q stderr=%q error=%v", stdout, stderr, err)
-	}
-	if service.logsRequest.Lines != 7 || service.logsRequest.Since != "today" {
-		t.Fatalf("logs request = %+v", service.logsRequest)
-	}
 }
 
 func TestSystemdErrorsHaveStableExitClasses(t *testing.T) {
@@ -316,7 +300,7 @@ func TestSystemdErrorsHaveStableExitClasses(t *testing.T) {
 	}
 
 	service.err = nil
-	_, _, err = executeSystemCommand(t, service, "systemd", "logs", "--scope=container")
+	_, _, err = executeSystemCommand(t, service, "systemd", "status", "--scope=container")
 	if cliui.ExitCode(err) != 2 {
 		t.Fatalf("invalid scope exit=%d error=%v", cliui.ExitCode(err), err)
 	}

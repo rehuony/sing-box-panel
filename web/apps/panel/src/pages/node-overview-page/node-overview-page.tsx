@@ -1,7 +1,6 @@
 import { cn } from '@shared/lib/utils';
-import { Link } from 'react-router-dom';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useMemo, useState } from 'react';
 import { Spinner } from '@shared/components/ui/spinner';
 import { formatDuration } from '@shared/lib/telemetry-format';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
@@ -9,13 +8,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/t
 
 import type { RuntimeHistoryPage, RuntimeTransitionState } from '@/api/api-client';
 
-import { nodePath } from '@/utils/node-path';
 import { percentOf } from '@/utils/fleet-summary';
+import { formatLogTime } from '@/utils/format-time';
 import { ErrorNotice } from '@/components/error-notice';
-import { useCurrentNode } from '@/stores/current-node.store';
 import { KeyFigure, KeyFigures } from '@/components/key-figures';
-import { PanelLogLevelText } from '@/components/panel-log-level';
-import { formatLogTime, logTitle } from '@/utils/panel-log-presentation';
 import { useDashboardSubscription, useOptionalSharedTelemetry } from '@/components/node-workspace';
 
 import { TrendChart } from './trend-chart';
@@ -226,18 +222,6 @@ function DashboardCharts() {
   );
 }
 
-function formatActivityTime(value: string, locale: string, today: Date): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const sameYear = date.getFullYear() === today.getFullYear();
-  const sameDay = sameYear && date.getMonth() === today.getMonth() && date.getDate() === today.getDate();
-  return new Intl.DateTimeFormat(locale, {
-    ...(!sameYear ? { year: 'numeric' } as const : {}),
-    ...(!sameDay ? { month: '2-digit', day: '2-digit' } as const : {}),
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(date);
-}
-
 function useDurationUnits() {
   const { t } = useTranslation();
   return { day: t('telemetry.unit.day'), hour: t('telemetry.unit.hour'), minute: t('telemetry.unit.minute'), second: t('telemetry.unit.second') };
@@ -278,33 +262,23 @@ function TimelineLegend({ className, durationClassName, totals }: {
 }
 
 /**
- * The runtime of the last day as a bar of 48 cells between brackets, the
- * legend in the title bar carrying each state's total, and the activity
- * beside it as log lines. Both cards are compact, so the charts above take
- * the room.
+ * The runtime of the last day as a bar of 48 cells between brackets, with
+ * the legend in the title bar carrying each state's total. The card is
+ * compact, so the charts above take the room.
  */
 function DashboardHistory() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const current = useOptionalSharedTelemetry(s => s.dashboardSnapshot);
-  const node = useCurrentNode();
-  const logs = `${nodePath(node.id, 'logs')}#logs-events`;
   const [initialEnd] = useState(() => Date.now());
-  const [today, setToday] = useState(() => new Date(initialEnd));
   const end = current ? Date.parse(current.collected_at) : initialEnd;
   const start = end - 86_400_000;
-  useEffect(() => {
-    const tomorrow = new Date(today);
-    tomorrow.setHours(24, 0, 0, 0);
-    const timer = setTimeout(() => setToday(new Date()), Math.max(0, tomorrow.getTime() - Date.now()));
-    return () => clearTimeout(timer);
-  }, [today]);
   const history = current?.runtime_24h ?? null;
   const slots = useMemo(() => buildRuntimeSlots(history, start, end), [history, start, end]);
   const totals = useMemo(() => current ? stateTotals(history, start, end) : null, [current, history, start, end]);
   const bar = 'flex h-11 flex-none items-center gap-3 border-b px-4';
   return (
-    <div className='grid flex-none grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)] gap-3 @max-[650px]:grid-cols-1'>
+    <div className='grid flex-none'>
       <section
         className={`${card} @container`}
         aria-label={t('dashboard.timeline.title')}
@@ -360,55 +334,6 @@ function DashboardHistory() {
               <div className='absolute inset-x-3 top-12 bottom-3 z-1 grid place-content-center justify-items-center gap-2.5 bg-[color-mix(in_srgb,var(--color-surface)_84%,transparent)] text-xs text-muted-foreground'>
                 <Spinner />
                 <span>{t('dashboard.state.runtimeLoading')}</span>
-              </div>
-            )
-          : null}
-      </section>
-      <section
-        className={`${card} @container`}
-        aria-label={t('dashboard.activity.title')}
-        aria-busy={current === null}
-      >
-        <div className={bar}>
-          <h2 className='min-w-0 flex-1 truncate text-sm font-medium'>{t('dashboard.activity.title')}</h2>
-          <Link className='font-[family-name:var(--font-data)] text-xs text-muted-foreground hover:text-foreground' to={logs}>
-            {t('dashboard.activity.viewAll')}
-          </Link>
-        </div>
-        {/* Two log lines' height whatever the activity holds, so the row keeps its size while it loads. */}
-        <div className='relative min-h-[calc(2*1.75rem+0.75rem)] flex-1 px-2 py-1.5'>
-          <ol className='m-0 grid list-none grid-cols-[max-content_max-content_minmax(0,1fr)] p-0 font-[family-name:var(--font-data)] text-compact'>
-            {current?.activity.items.map((entry) => {
-              const title = logTitle(entry, t);
-              const fullTime = formatLogTime(entry.time, locale);
-              return (
-                <li className='col-span-3 grid grid-cols-subgrid' key={entry.id}>
-                  <Tooltip>
-                    <TooltipTrigger render={<Link className='col-span-3 grid min-h-7 grid-cols-subgrid items-baseline gap-x-3 rounded-[var(--radius-control)] px-2 py-1 transition-colors duration-[var(--dur-micro)] ease-out hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] motion-reduce:transition-none' to={logs} />}>
-                      <time className='whitespace-nowrap text-[var(--color-text-faint)] tabular-nums' dateTime={entry.time} aria-label={fullTime}>
-                        {formatActivityTime(entry.time, locale, today)}
-                      </time>
-                      <PanelLogLevelText level={entry.level} />
-                      <span className='min-w-0 truncate font-[family-name:var(--font-body)]'>{title}</span>
-                    </TooltipTrigger>
-                    <TooltipContent role='tooltip'>
-                      <span className='grid gap-1 wrap-anywhere'>
-                        <span>{title}</span>
-                        <span>{fullTime}</span>
-                      </span>
-                    </TooltipContent>
-                  </Tooltip>
-                </li>
-              );
-            })}
-          </ol>
-          {current?.activity.items.length === 0 ? <small className='absolute inset-0 grid place-content-center text-xs text-muted-foreground'>{t('dashboard.activity.empty')}</small> : null}
-        </div>
-        {current === null
-          ? (
-              <div className='absolute inset-x-3 top-12 bottom-3 z-1 grid place-content-center justify-items-center gap-2.5 bg-[color-mix(in_srgb,var(--color-surface)_84%,transparent)] text-xs text-muted-foreground'>
-                <Spinner />
-                <span>{t('dashboard.state.activityLoading')}</span>
               </div>
             )
           : null}

@@ -62,7 +62,7 @@ describe('application routes', () => {
   it('requests preloading on window hover and focus without navigating', async () => {
     const user = userEvent.setup();
     renderRoutes('/nodes');
-    const link = await screen.findByRole('link', { name: '2: Subscriptions' });
+    const link = await screen.findByRole('link', { name: '3: Subscriptions' });
     const load = vi.spyOn(pageLoaderModule, 'preloadPage');
     try {
       await user.hover(link);
@@ -214,12 +214,12 @@ describe('application routes', () => {
   it('navigates panel destinations through the shared shell', async () => {
     const user = userEvent.setup();
     renderRoutes('/nodes');
-    const subscriptions = await screen.findByRole('link', { name: '2: Subscriptions' });
+    const subscriptions = await screen.findByRole('link', { name: '3: Subscriptions' });
     const scroller = document.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
     scroller.scrollTop = 400;
     await user.click(subscriptions);
     expect(await screen.findByRole('heading', { name: 'Subscriptions' })).toBeInTheDocument();
-    for (const name of ['1: Nodes', '3: Logs', '4: Settings']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
+    for (const name of ['1: Nodes', '2: Rules', '4: Settings']) expect(screen.getByRole('link', { name })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
     // The shell has no top bar; a header inside the page's main content is not a banner landmark.
     expect(screen.queryAllByRole('banner').filter(element => !element.closest('main'))).toHaveLength(0);
@@ -241,7 +241,7 @@ describe('application routes', () => {
     }));
     try {
       renderRoutes('/nodes');
-      expect(await screen.findByRole('link', { name: '2: Subscriptions' })).toBeInTheDocument();
+      expect(await screen.findByRole('link', { name: '3: Subscriptions' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Theme:/ })).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'More' }));
       expect(await screen.findByRole('menuitemradio', { name: 'Dark' })).toBeInTheDocument();
@@ -255,12 +255,12 @@ describe('application routes', () => {
   it('opens windows and nodes from the command line', async () => {
     const user = userEvent.setup();
     renderRoutes('/nodes');
-    await screen.findByRole('link', { name: '2: Subscriptions' });
+    await screen.findByRole('link', { name: '3: Subscriptions' });
     await user.keyboard(':');
     const line = screen.getByRole('combobox', { name: 'Command' });
     expect(line).toHaveFocus();
-    await user.type(line, '3{Enter}');
-    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/logs$/));
+    await user.type(line, '4{Enter}');
+    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/settings$/));
     expect(screen.queryByRole('combobox', { name: 'Command' })).not.toBeInTheDocument();
 
     await user.keyboard('{Control>}k{/Control}');
@@ -456,11 +456,6 @@ describe('application routes', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   });
 
-  it('opens panel logs without a legacy operation dialog', async () => {
-    renderRoutes('/logs?task=legacy');
-    expect(await screen.findByRole('heading', { name: 'Logs' })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
   it.each([
     { change: 'email', email: 'updated@example.com' },
     { change: 'Unicode email', email: '用户@例子.测试' },

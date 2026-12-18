@@ -141,7 +141,7 @@ func (service *Service) create(ctx context.Context, options CreateOptions) (Info
 		}
 	}
 	snapshot, err := store.Snapshot(ctx, service.options.DataDir, staging, databaseCategories(categories),
-		slices.Contains(categories, CategoryLogs), options.Kind == KindScheduled)
+		options.Kind == KindScheduled)
 	if err != nil {
 		return Info{}, err
 	}

@@ -9,6 +9,7 @@ import { ApiClientProvider } from '@/api/api-client-context';
 import { SubscriptionsPage } from '@/pages/subscriptions-page/subscriptions-page';
 import { createMockApiClient, testSubscriptionTokens } from '@/tests/api/mock-api-client';
 import { useSubscriptionTokens } from '@/pages/subscriptions-page/use-subscription-tokens';
+import { buildPublicSubscriptionURL as link } from '@/pages/subscriptions-page/public-subscription-url';
 import { SubscriptionTokenPanel as TokenPanel } from '@/pages/subscriptions-page/subscription-token-panel';
 
 function SubscriptionTokenPanel() {
@@ -54,14 +55,6 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/subscriptions');
 });
 
-it('opens on rule sets with keys last, without reading keys', () => {
-  const client = createMockApiClient();
-  render(<TestRouter><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Rule sets', 'Nodes', 'Channels', 'Key management']);
-  expect(screen.getByRole('tab', { name: 'Rule sets' })).toHaveAttribute('aria-selected', 'true');
-  expect(client.listSubscriptionTokens).not.toHaveBeenCalled();
-});
-
 it('reuses pending and completed list requests across tab switches', async () => {
   const user = userEvent.setup();
   let resolve!: (value: { items: typeof testSubscriptionTokens }) => void;
@@ -70,20 +63,20 @@ it('reuses pending and completed list requests across tab switches', async () =>
   });
   const client = createMockApiClient({ listSubscriptionTokens: vi.fn(() => pending) });
   const view = render(
-    <TestRouter><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>,
+    <TestRouter initialEntries={['/subscriptions#subscription-profile']}><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>,
   );
-  await user.click(screen.getByRole('tab', { name: 'Key management' }));
+  await user.click(screen.getByRole('tab', { name: 'Keys' }));
   const signal = vi.mocked(client.listSubscriptionTokens).mock.calls[0][0]!;
   expect(screen.getByRole('status', { name: 'Loading' })).toBeVisible();
-  await user.click(screen.getByRole('tab', { name: 'Rule sets' }));
+  await user.click(screen.getByRole('tab', { name: 'Configuration' }));
   expect(signal.aborted).toBe(false);
-  await user.click(screen.getByRole('tab', { name: 'Key management' }));
+  await user.click(screen.getByRole('tab', { name: 'Keys' }));
   expect(client.listSubscriptionTokens).toHaveBeenCalledTimes(1);
   await act(async () => resolve({ items: testSubscriptionTokens }));
   await screen.findByText(testSubscriptionTokens[0].label);
   for (let i = 0; i < 3; i++) {
-    await user.click(screen.getByRole('tab', { name: 'Rule sets' }));
-    await user.click(screen.getByRole('tab', { name: 'Key management' }));
+    await user.click(screen.getByRole('tab', { name: 'Configuration' }));
+    await user.click(screen.getByRole('tab', { name: 'Keys' }));
     expect(screen.getByText(testSubscriptionTokens[0].label)).toBeVisible();
     expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
   }
@@ -96,18 +89,18 @@ it('retries a failed list when returning and refreshes after a mutation', async 
   const user = userEvent.setup();
   const client = createMockApiClient();
   vi.mocked(client.listSubscriptionTokens).mockRejectedValueOnce(new Error('list failed'));
-  render(<TestRouter><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
-  await user.click(screen.getByRole('tab', { name: 'Key management' }));
+  render(<TestRouter initialEntries={['/subscriptions#subscription-profile']}><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
+  await user.click(screen.getByRole('tab', { name: 'Keys' }));
   await waitFor(() => expect(feedback).toHaveBeenCalledWith(expect.objectContaining({ description: 'list failed' })));
-  await user.click(screen.getByRole('tab', { name: 'Rule sets' }));
-  await user.click(screen.getByRole('tab', { name: 'Key management' }));
+  await user.click(screen.getByRole('tab', { name: 'Configuration' }));
+  await user.click(screen.getByRole('tab', { name: 'Keys' }));
   await screen.findByText(testSubscriptionTokens[0].label);
   expect(client.listSubscriptionTokens).toHaveBeenCalledTimes(2);
   const toggle = screen.getByRole('button', { name: 'Disable' });
   await user.click(toggle);
   await waitFor(() => expect(client.listSubscriptionTokens).toHaveBeenCalledTimes(3));
-  await user.click(screen.getByRole('tab', { name: 'Rule sets' }));
-  await user.click(screen.getByRole('tab', { name: 'Key management' }));
+  await user.click(screen.getByRole('tab', { name: 'Configuration' }));
+  await user.click(screen.getByRole('tab', { name: 'Keys' }));
   expect(client.listSubscriptionTokens).toHaveBeenCalledTimes(3);
 });
 
@@ -125,14 +118,11 @@ it('creates a key without a user, with an independent shared quota, then clears 
     label: 'Travel', expiresAt: undefined, downloadLimit: 50,
   }));
   const issued = await screen.findByRole('dialog', { name: 'Key created' });
-  expect(within(issued).getByText('one-time-public-token')).toBeVisible();
+  expect(within(issued).getByText(link('one-time-public-token'))).toBeVisible();
   // The new key's name and secret, with nothing else to read.
   expect(within(issued).queryByText('Download limit')).not.toBeInTheDocument();
-  expect(within(issued).queryByLabelText('Delivery channel')).not.toBeInTheDocument();
-  expect(within(issued).queryByRole('button', { name: 'Copy subscription URL' })).not.toBeInTheDocument();
-  expect(client.listSubscriptionChannels).not.toHaveBeenCalled();
   await user.click(within(issued).getByRole('button', { name: 'Done' }));
-  await waitFor(() => expect(screen.queryByText('one-time-public-token')).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText(link('one-time-public-token'))).not.toBeInTheDocument());
 });
 
 it('retains entered values after rejection without a false creation result', async () => {
@@ -244,9 +234,9 @@ it.each([true, false])('rotates an enabled=%s key after confirmation and shows t
   expect(client.rotateSubscriptionToken).toHaveBeenCalledWith(testSubscriptionTokens[0].id);
   const issued = await screen.findByRole('dialog', { name: 'Key rotated' });
   const { token } = await vi.mocked(client.rotateSubscriptionToken).mock.results[0].value;
-  expect(within(issued).getByText(token)).toBeVisible();
+  expect(within(issued).getByText(link(token))).toBeVisible();
   await user.click(within(issued).getByRole('button', { name: 'Done' }));
-  await waitFor(() => expect(screen.queryByText(token)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText(link(token))).not.toBeInTheDocument());
 });
 
 it('deletes the selected revoked key, with cancellation and retry after failure', async () => {
@@ -314,9 +304,23 @@ it('reveals stored key contents only on request and clears them when closed', as
   // Titled by the key's name and state, with no Done to acknowledge.
   const dialog = await screen.findByRole('dialog', { name: new RegExp(`^${testSubscriptionTokens[0].label}`) });
   expect(client.getSubscriptionTokenSecret).toHaveBeenCalledWith(testSubscriptionTokens[0].id);
-  expect(within(dialog).getByText('sample-subscription-token')).toBeVisible();
+  expect(within(dialog).getByText(link('sample-subscription-token'))).toBeVisible();
+  // A link for one client names it; the QR code carries the link shown.
+  await user.click(within(dialog).getByRole('tab', { name: 'mihomo' }));
+  expect(within(dialog).getByText(link('sample-subscription-token', 'mihomo'))).toBeVisible();
+  expect(within(dialog).getByRole('img', { name: 'Subscription link as a QR code' })).toBeVisible();
   expect(within(dialog).getByText('Created')).toBeVisible();
   expect(within(dialog).queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Close' }));
-  expect(screen.queryByText('sample-subscription-token')).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/sample-subscription-token/)).not.toBeInTheDocument());
+});
+
+it('copies a key\'s link from its row', async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  const client = createMockApiClient();
+  render(<TestRouter><ApiClientProvider client={client}><SubscriptionTokenPanel /></ApiClientProvider></TestRouter>);
+  await user.click(await screen.findByRole('button', { name: `Copy the link of ${testSubscriptionTokens[0].label}` }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith(link('sample-subscription-token')));
+  expect(feedback).toHaveBeenCalledWith(expect.objectContaining({ title: 'Link copied', type: 'success' }));
 });

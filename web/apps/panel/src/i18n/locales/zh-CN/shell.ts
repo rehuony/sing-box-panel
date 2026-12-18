@@ -48,6 +48,11 @@ export const shell = {
 } as const;
 
 export const nodes = {
+  tabs: {
+    label: '节点分类',
+    own: '我的节点',
+    imported: '导入节点',
+  },
   loadFailed: '无法加载节点。',
   notSelected: '请先添加节点，再管理其内核与配置。',
   state: {
@@ -59,6 +64,7 @@ export const nodes = {
 export const nav = {
   logs: '日志',
   nodes: '节点',
+  rules: '规则',
   settings: '设置',
   subscriptions: '订阅',
 } as const;

@@ -87,7 +87,7 @@ type SubscriptionPoolNodeInput struct {
 	SourceID   string
 	OriginKey  string
 	OriginName string
-	// DisplayName is the name a new node takes, normalized as a channel can
+	// DisplayName is the name a new node takes, normalized as every client can
 	// publish it, before ` 2`, ` 3` and so on are appended while another node
 	// has it; it also says which part of the name is the origin name.
 	DisplayName string
@@ -360,12 +360,12 @@ func subscriptionPoolFingerprint(ctx context.Context, tx *sql.Tx) (string, error
 // inputs are still those the synchronization was computed from. Each node
 // the inputs yield continues the existing node of its origin that
 // matchPoolNodes pairs it with, keeping that node's ID, position, display
-// name, channel memberships and grants while taking its key and content; the
+// name, entries and rule targets while taking its key and content; the
 // other nodes are new and append in origin order with free display names.
-// Nodes no input continues are deleted, which removes them from every
-// channel and grant, except those of kept sources and fleet nodes. A display
-// name that still follows its node's origin name follows a renamed origin,
-// and one a channel cannot publish, as with a comma, is normalized. The pool
+// Nodes no input continues are deleted, which releases the entries and rule
+// targets that name them, except those of kept sources and fleet nodes. A
+// display name that still follows its node's origin name follows a renamed
+// origin, and one a client cannot publish, as with a comma, is normalized. The pool
 // holds at most MaximumSubscriptionNodes.
 func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input SubscriptionPoolSynchronization) error {
 	at, err := requiredUTC(input.At, "subscription pool synchronization time")
@@ -460,7 +460,7 @@ func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input Subscript
 				return fmt.Errorf("update subscription node: %w", err)
 			}
 		}
-		// Kept nodes keep everything but a display name no channel can publish.
+		// Kept nodes keep everything but a display name no client can publish.
 		for _, row := range rows {
 			if claimed[row.id] || !(input.KeptSources[row.sourceID] || input.KeptNodes[row.nodeID]) || poolDisplayName(row.displayName) == row.displayName {
 				continue
@@ -622,8 +622,8 @@ func followsDisplayBase(name, base string) bool {
 	return strings.IndexFunc(number, func(character rune) bool { return character < '0' || character > '9' }) < 0
 }
 
-// poolDisplayName is base as a display name a channel can publish and a
-// rename would accept: commas, which channels cannot publish, give way to a
+// poolDisplayName is base as a display name every client can publish and a
+// rename would accept: commas, which clients cannot publish, give way to a
 // space, and control characters and surrounding spaces go.
 func poolDisplayName(base string) string {
 	parts := strings.Split(strings.Map(func(character rune) rune {

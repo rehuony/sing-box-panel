@@ -22,7 +22,7 @@ func TestLoonALPNPreservesValues(t *testing.T) {
 		{"empty protocol", `"enabled":true,"alpn":[""]`, "", "invalid_field"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := Render([]byte(`{"outbounds":[{"type":"anytls","tag":"Any","server":"example.test","server_port":443,"password":"secret","tls":{`+test.tls+`}}]}`), RenderChannel{Format: RenderFormatLoon})
+			result, err := Render([]byte(`{"outbounds":[{"type":"anytls","tag":"Any","server":"example.test","server_port":443,"password":"secret","tls":{`+test.tls+`}}]}`), RenderRequest{Format: RenderFormatLoon})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +45,7 @@ func TestLoonALPNPreservesValues(t *testing.T) {
 func TestRenderLoonConvertsProvenSubsetAndEscapesSecrets(t *testing.T) {
 	t.Parallel()
 	startup := []byte(`{"outbounds":[{"type":"vless","tag":"vless","server":"v.example","server_port":443,"uuid":"uuid-v","flow":"xtls-rprx-vision","tls":{"enabled":true,"server_name":"sni.example"}},{"type":"shadowsocks","tag":"ss","server":"ss.example","server_port":8388,"method":"aes-128-gcm","password":"p\"ass"},{"type":"hysteria2","tag":"hy2","server":"hy.example","server_port":8443,"password":"hy&secret<1>","obfs":{"type":"salamander","password":"obfs-secret"},"tls":{"enabled":true,"server_name":"hy.example","insecure":true}},{"type":"tuic","tag":"tuic","server":"tuic.example","server_port":443,"uuid":"uuid-t","password":"tuic-secret","tls":{"enabled":true}},{"type":"vmess","tag":"bad=tag","server":"bad.example","server_port":443,"uuid":"uuid-bad"}]}`)
-	result, err := Render(startup, RenderChannel{Format: RenderFormatLoon})
+	result, err := Render(startup, RenderRequest{Format: RenderFormatLoon})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -69,7 +69,7 @@ vless = VLESS,v.example,443,"uuid-v",transport=tcp,flow=xtls-rprx-vision,over-tl
 func TestRenderLoonOmitsUnrepresentableSalamanderPassword(t *testing.T) {
 	t.Parallel()
 	startup := []byte(`{"outbounds":[{"type":"hysteria2","tag":"hy2","server":"hy.example","server_port":8443,"password":"secret","obfs":{"type":"salamander","password":"obfs,secret"},"tls":{"enabled":true}}]}`)
-	result, err := Render(startup, RenderChannel{Format: RenderFormatLoon})
+	result, err := Render(startup, RenderRequest{Format: RenderFormatLoon})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

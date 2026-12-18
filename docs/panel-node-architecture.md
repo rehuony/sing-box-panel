@@ -17,7 +17,7 @@ lists each package's responsibility and the dependency direction.
 
 | Service | Runs on | Responsibilities | Never does |
 | --- | --- | --- | --- |
-| Panel (`sing-box-panel`) | One host | Web UI and management API; node registry, enrollment and sessions; each node's editable configuration and revisions; the core version catalog and artifact cache; the node release of its own version that nodes update from; the subscription node pool, sources, rule sets, channels, keys, templates, rendering and `/sub` delivery; aggregated metrics, traffic, runtime history and panel logs; backups and restores of its settings and databases | Run sing-box, read node hosts' files, fetch anything on a node's behalf except core artifacts and its node release |
+| Panel (`sing-box-panel`) | One host | Web UI and management API; node registry, enrollment and sessions; each node's editable configuration and revisions; the core version catalog and artifact cache; the node release of its own version that nodes update from; the subscription node pool, sources, the rules and their remote lists, the subscription configuration, keys, rendering and `/sub` delivery; aggregated metrics, traffic and runtime history; backups and restores of its settings and databases | Run sing-box, read node hosts' files, fetch anything on a node's behalf except core artifacts and its node release |
 | Node (`sing-box-node`) | Every proxy host | One sing-box runtime: verified core installs, configuration check and activation, process supervision and recovery, rollback bundles; host metrics, public IP, read-only filesystem browsing, core logs and traffic counters; reports its host, configuration and runtime state; carries out panel commands; a password-protected console for its enrollment and read-only readings | Accept connections from its panel, serve the panel's Web UI, hold subscription data or the panel's administrator credentials |
 
 The panel host runs no sing-box. A panel host that should also carry proxy
@@ -28,7 +28,7 @@ managed through the same path.
 
 ```text
    Browser (panel Web UI)                 Subscription clients
-          │ HTTPS /api/v1                       │ HTTPS /sub/{token}/{channel}
+          │ HTTPS /api/v1                       │ HTTPS /sub/{token}
           ▼                                     ▼
  ┌──────────────────────────── panel ────────────────────────────┐
  │ httpapi · fleet · nodeconfig · corecache · subscription ·     │
@@ -182,8 +182,8 @@ too, while the node runs.
 | Host facts, metrics, public IP, filesystem | Node, live | The panel keeps bounded metrics history |
 | Traffic counters | Node, cumulative across core restarts in a durable checkpoint | The panel computes each node's deltas, its periods from its own reset day, and its usage against its own quota |
 | Core log files | Node, bounded and sanitized by the retention the panel's settings set | The panel relays reads on demand and keeps no copy |
-| Panel log and operation outcomes | Panel, in its own `logs.db`, kept until cleared | Node events are recorded with their node ID |
-| Subscriptions: node pool and its order, sources, rule sets and their order, channels, keys, templates | Panel | — |
+| Panel events and operation outcomes | The panel's service output, not stored | Events about a node carry its node ID |
+| Subscriptions: node pool and its order, sources, the rules and their downloaded lists, the subscription configuration, keys | Panel | — |
 | Panel settings, administrator credentials and sessions | Panel | — |
 | Node settings: panel URL, data directory and identity key; console settings and password hash | Node | — |
 
@@ -268,8 +268,8 @@ names only when its bytes match the digest the node reported. A published
 endpoint uses the node's public host override or, without one, the public IP the
 node reports; a node with neither, or whose revision cannot be published,
 publishes nothing and is named in a diagnostic while the other nodes publish.
-Each inbound's pool ID and default display name include its node, and channel
-membership refers to these stable IDs. The subscription traffic
+Each inbound's pool ID and default display name include its node, and entries
+and rule targets refer to these stable IDs. The subscription traffic
 header sums the usage and the quotas of the nodes a subscription carries. Third-party sources belong to the panel and depend on no node.
 
 ## Management API and Web UI
@@ -279,7 +279,7 @@ each node's resources under that node.
 
 | Scope | Resources |
 | --- | --- |
-| Fleet | `/fleet/status` (the nodes with their metrics, filtered by state, tag and text, and paged) and `/fleet/stream` (the same nodes, then their changes), `/fleet/commands` (start, stop, restart, install a core version or update on listed nodes or every node with a tag, streaming each node's outcome) and `/fleet/commands/{commandId}` (following one again), `/fleet/runtime/history` (every node's runtime transitions), `/nodes` (list with each node's reported state, tags, whether an update is available and its last update attempt, a new node's enrollment code, rename, delete) and `/nodes/{nodeId}/enrollment` (a new code for an enrolled node, and canceling an unused code), fleet traffic status with each node's usage and quota, core catalog and artifact cache, `/system/update` (the panel's version, the newest release, a check and the panel's own update), subscriptions, panel settings, backups and restores, the panel log, restarting the panel, authentication |
+| Fleet | `/fleet/status` (the nodes with their metrics, filtered by state, tag and text, and paged) and `/fleet/stream` (the same nodes, then their changes), `/fleet/commands` (start, stop, restart, install a core version or update on listed nodes or every node with a tag, streaming each node's outcome) and `/fleet/commands/{commandId}` (following one again), `/nodes` (list with each node's reported state, tags, whether an update is available and its last update attempt, a new node's enrollment code, rename, delete) and `/nodes/{nodeId}/enrollment` (a new code for an enrolled node, and canceling an unused code), fleet traffic status with each node's usage and quota, core catalog and artifact cache, `/system/update` (the panel's version, the newest release, a check and the panel's own update), subscriptions, panel settings, backups and restores, restarting the panel, authentication |
 | One node | `/nodes/{nodeId}/…`: status, cores, configuration file and check, runtime controls, rollback, filesystem, core logs, metrics and their stream and history, dashboard stream, settings (public host, traffic quota and period, tags), update to the panel's release, traffic periods and runtime history |
 
 A fleet command runs the single-node operation on each selected node, at most
@@ -355,8 +355,8 @@ internal/
     nodeconfig/          per-node editable file, revisions, check and apply through fleet
     corecache/           upstream catalog discovery, artifact cache and distribution
     schema/              configuration schemas: the reviewed 1.13 schema and preparation of the ones cores print
-    subscription/        node pool, sources and parsers, inbound conversion, rule sets, channels, keys, templates, renderers
-    telemetry/           metrics, traffic, runtime history and the panel log
+    subscription/        node pool, sources and parsers, inbound conversion, rules and lists, configuration, keys, renderers
+    telemetry/           metrics, traffic, runtime history and panel events
     backup/              backups of the settings file and databases, and staged restores
     auth/ settings/
     systemd/             the panel's unit templates and settings-file state for the shared lifecycle

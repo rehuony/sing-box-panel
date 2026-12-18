@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +20,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
-// emptyChannel is a channel configuration without groups.
-var emptyChannel = json.RawMessage(`{"groups":[],"routes":[],"default_exit":{"kind":"direct"}}`)
-
-func TestApplicationSubscriptionChannelAndSourceCRUD(t *testing.T) {
+func TestApplicationSubscriptionSourceCRUD(t *testing.T) {
 	ctx := context.Background()
 	database, err := store.Open(ctx, filepath.Join(t.TempDir(), "panel.db"))
 	if err != nil {
@@ -47,62 +43,6 @@ func TestApplicationSubscriptionChannelAndSourceCRUD(t *testing.T) {
 	pool, err := app.SubscriptionNodes(ctx)
 	if err != nil || len(pool.Items) != 2 || pool.Items[0].DisplayName != "Socks" || pool.Items[1].Origin.SourceName != "upload" {
 		t.Fatalf("pool = %+v, %v", pool, err)
-	}
-
-	config := json.RawMessage(`{"incompatible_nodes":"skip","groups":[{"id":"main","name":"Main","enabled":true,"type":"select",
-		"members":[{"kind":"node","id":"` + pool.Items[1].ID + `"},{"kind":"builtin","id":"direct"}]}],
-		"routes":[{"id":"r","enabled":true,"rule":{"kind":"domain","value":"example.org"},"exit":{"kind":"node","id":"` + pool.Items[0].ID + `"}}],
-		"default_exit":{"kind":"group","id":"main"},"template":{"format":"mihomo","content":"mode: rule\n"}}`)
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{
-		Name: "public", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, _ := json.Marshal(channel.Config)
-	var want, got any
-	_ = json.Unmarshal(config, &want)
-	_ = json.Unmarshal(encoded, &got)
-	if !strings.HasPrefix(channel.ID, "channel_") || !reflect.DeepEqual(got, want) {
-		t.Fatalf("created channel = %s", encoded)
-	}
-	loaded, err := app.SubscriptionChannel(ctx, channel.ID)
-	if err != nil || !reflect.DeepEqual(loaded, channel) {
-		t.Fatalf("loaded channel = %+v, err=%v", loaded, err)
-	}
-	// The list counts the nodes the group and the exit rule publish, and names the final exit.
-	listed, err := app.ListSubscriptionChannels(ctx)
-	if err != nil || len(listed.Items) != 1 || listed.Items[0].ID != channel.ID || listed.Items[0].NodeCount != 2 ||
-		listed.Items[0].RouteCount != 1 || listed.Items[0].FinalExit != (ChannelFinalExit{Kind: "group", Name: "Main"}) {
-		t.Fatalf("listed channels = %+v, err=%v", listed, err)
-	}
-	// A write renders the channel first, as a preview would, and keeps the preview's refusal.
-	dangling := json.RawMessage(`{"groups":[],"routes":[],"default_exit":{"kind":"node","id":"sn_missing"}}`)
-	refusedDangling := func(err error) bool {
-		var policy *PolicyError
-		return errors.As(err, &policy) && *policy == PolicyError{Path: "default_exit", Code: "node_not_in_pool"}
-	}
-	if _, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{
-		Name: "dangling", Format: store.SubscriptionFormatMihomo, Enabled: true, Config: dangling,
-	}); !refusedDangling(err) {
-		t.Fatalf("a channel named a node outside the pool: %v", err)
-	}
-	if _, err := app.UpdateSubscriptionChannel(ctx, channel.ID, UpdateSubscriptionChannelRequest{
-		Name: channel.Name, Format: channel.Format, Config: dangling, Enabled: true, ExpectedUpdatedAt: channel.UpdatedAt,
-	}); !refusedDangling(err) {
-		t.Fatalf("an update named a node outside the pool: %v", err)
-	}
-	updated, err := app.UpdateSubscriptionChannel(ctx, channel.ID, UpdateSubscriptionChannelRequest{
-		Name: "renamed", Format: store.SubscriptionFormatLoon, Config: emptyChannel,
-		Enabled: false, ExpectedUpdatedAt: channel.UpdatedAt,
-	})
-	if err != nil || updated.Enabled || len(updated.Config.Groups) != 0 || !updated.UpdatedAt.After(channel.UpdatedAt) {
-		t.Fatalf("updated channel = %+v, err=%v", updated, err)
-	}
-	if _, err := app.UpdateSubscriptionChannel(ctx, channel.ID, UpdateSubscriptionChannelRequest{
-		Name: "stale", Format: store.SubscriptionFormatLoon, Config: emptyChannel, ExpectedUpdatedAt: channel.UpdatedAt,
-	}); !errors.Is(err, store.ErrSubscriptionConflict) {
-		t.Fatalf("stale application channel update error = %v", err)
 	}
 
 	// A filter applies to the stored content at once.
@@ -138,9 +78,6 @@ func TestApplicationSubscriptionChannelAndSourceCRUD(t *testing.T) {
 	if pool, err := app.SubscriptionNodes(ctx); err != nil || len(pool.Items) != 0 {
 		t.Fatalf("a deleted source left nodes: %+v, %v", pool, err)
 	}
-	if err := app.DeleteSubscriptionChannel(ctx, channel.ID, updated.UpdatedAt); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestApplicationSubscriptionTokenPlaintextLifecycleDoesNotLeakFromReads(t *testing.T) {
@@ -151,21 +88,9 @@ func TestApplicationSubscriptionTokenPlaintextLifecycleDoesNotLeakFromReads(t *t
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	app := newSubscriptionTestApplication(database)
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{
-		Name: "token channel", Format: store.SubscriptionFormatSingBox, Config: emptyChannel, Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := app.CreateSubscriptionUser(ctx, CreateSubscriptionUserRequest{
-		Name: "token user", Description: "application token owner", Enabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	expires := app.now().Add(time.Hour)
 	created, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{
-		UserID: user.ID, Label: "primary", ExpiresAt: &expires,
+		Label: "primary", ExpiresAt: &expires,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -223,9 +148,6 @@ func TestApplicationSubscriptionTokenPlaintextLifecycleDoesNotLeakFromReads(t *t
 	if _, err := app.AuthenticateSubscriptionToken(ctx, rotation.Token); !errors.Is(err, store.ErrSubscriptionTokenInactive) {
 		t.Fatalf("revoked plaintext authentication error = %v", err)
 	}
-	if err := app.DeleteSubscriptionChannel(ctx, channel.ID, channel.UpdatedAt); err != nil {
-		t.Fatalf("delete channel with global token: %v", err)
-	}
 }
 
 func TestApplicationSubscriptionTokenRotationPreservesState(t *testing.T) {
@@ -259,7 +181,7 @@ func TestApplicationSubscriptionTokenRotationPreservesState(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := database.RecordSubscriptionTokenUse(ctx, created.Metadata.ID, app.now(), 42); err != nil {
+			if err := database.RecordSubscriptionTokenUse(ctx, created.Metadata.ID, app.now(), 42, "", store.SubscriptionFormatSingBox); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := app.SetSubscriptionTokenEnabled(ctx, created.Metadata.ID, test.enabled); err != nil {
@@ -278,7 +200,7 @@ func TestApplicationSubscriptionTokenRotationPreservesState(t *testing.T) {
 			}
 			replacement := rotation.Created
 			if replacement.Enabled != original.Enabled || replacement.Active != original.Active ||
-				replacement.Label != original.Label || replacement.UserID != original.UserID ||
+				replacement.Label != original.Label ||
 				replacement.ExpiresAt == nil || !replacement.ExpiresAt.Equal(expires) ||
 				replacement.DownloadLimit == nil || *replacement.DownloadLimit != limit ||
 				replacement.BodyResponseCount != 1 || replacement.SuccessfulRequestCount != 1 ||

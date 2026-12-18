@@ -6,9 +6,10 @@ import (
 	"errors"
 	"os"
 	"time"
-
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
+
+// maximumTargetBytes bounds an identifier that an operation event names.
+const maximumTargetBytes = 80
 
 // OperationLogContext contains only bounded identifiers and timing, never request bodies.
 type OperationLogContext struct {
@@ -31,7 +32,7 @@ func (details OperationLogContext) metadata(operationErr error, classify Classif
 		"startup_artifact_id": details.StartupArtifactID, "activation_bundle_id": details.ActivationBundleID,
 	} {
 		// Invalid or oversized request targets must not discard the failure event.
-		if value != "" && len(value) <= store.MaximumLogIDBytes {
+		if value != "" && len(value) <= maximumTargetBytes {
 			metadata[key] = value
 		}
 	}

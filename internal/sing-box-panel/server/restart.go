@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/releases"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
@@ -81,7 +80,7 @@ func (restart *restart) request(ctx context.Context) error {
 	}
 	restart.requested = true
 	restart.records.RecordEvent(telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelInfo, Code: "panel.restart_requested",
+		Level: telemetry.LogLevelInfo, Code: "panel.restart_requested",
 		Message: "Panel restart requested", Metadata: telemetry.LogMetadata(map[string]any{"version": restart.version}),
 	})
 	context.AfterFunc(ctx, func() { restart.stop(errRestartRequested) })

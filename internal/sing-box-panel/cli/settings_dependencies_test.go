@@ -47,7 +47,7 @@ func TestCommandsWithoutSettingsDependencies(t *testing.T) {
 		{"completion", "bash"}, {"completion", "zsh"}, {"completion", "fish"},
 		{"update"},
 	}
-	for _, action := range []string{"uninstall", "status", "start", "stop", "restart", "logs"} {
+	for _, action := range []string{"uninstall", "status", "start", "stop", "restart"} {
 		commands = append(commands, []string{"systemd", action, "--scope=user"})
 	}
 	for _, command := range NewRootCommand(Dependencies{CleanupHistoryPath: testHistoryPath(t)}).Commands() {

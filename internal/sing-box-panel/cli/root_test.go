@@ -373,7 +373,7 @@ var visibleLeafCapabilities = []string{
 	"config init", "config show", "config get", "config set", "config verify",
 	"node add", "node list", "node enroll", "node rename", "node remove",
 	"system backup", "system df", "system prune", "system restore",
-	"systemd install", "systemd uninstall", "systemd status", "systemd start", "systemd stop", "systemd restart", "systemd logs",
+	"systemd install", "systemd uninstall", "systemd status", "systemd start", "systemd stop", "systemd restart",
 	"completion bash", "completion zsh", "completion fish",
 }
 

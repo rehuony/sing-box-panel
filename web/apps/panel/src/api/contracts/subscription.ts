@@ -1,35 +1,25 @@
-import type {
-  SubscriptionChannel,
-} from '../generated';
+import type { SubscriptionClient } from '../generated';
 
 export type {
-  ChannelGroupMatch,
-  ChannelGroupMember,
-  ChannelNativeTemplate,
-  ChannelRemoteRuleSet,
-  ChannelRoute,
-  ChannelRouteExit,
-  ChannelRuleGroup,
   CreatedSubscriptionToken,
   NodePublication,
-  SubscriptionChannel,
-  SubscriptionChannelConfig,
-  SubscriptionChannelList,
-  SubscriptionChannelSummary,
-  SubscriptionChannelInput as SubscriptionChannelWrite,
-  SubscriptionCursor,
+  RuleLine,
+  RuleListStatus,
+  RuleMatch,
+  Rules,
+  RuleSet,
+  RulesSave,
+  RuleTarget,
+  SubscriptionClient,
   SubscriptionDiagnostic,
-  SubscriptionDraftPreview,
   SubscriptionNode,
   SubscriptionNodeDetail,
   SubscriptionNodeList,
   SubscriptionNodeUpdate,
   SubscriptionPreview,
-  SubscriptionRule,
-  SubscriptionRuleSet,
-  SubscriptionRuleSetCreate,
-  SubscriptionRuleSetList,
-  SubscriptionRuleSetUpdate,
+  SubscriptionPreviewDiagnostic,
+  SubscriptionProfile,
+  SubscriptionProfileSave,
   SubscriptionSource,
   SubscriptionSourceCreate,
   SubscriptionSourceFilter,
@@ -44,8 +34,7 @@ export type {
   SubscriptionToken,
   SubscriptionTokenList,
   SubscriptionTokenRotation,
-  SubscriptionUser,
-  SubscriptionUserPage,
 } from '../generated';
 
-export type SubscriptionFormat = SubscriptionChannel['format'];
+/** The clients a subscription is rendered for. */
+export const subscriptionClients: readonly SubscriptionClient[] = ['sing-box', 'mihomo', 'loon'];

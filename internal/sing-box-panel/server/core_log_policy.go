@@ -6,7 +6,6 @@ import (
 	"context"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/app"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
@@ -27,8 +26,8 @@ func startCoreLogPolicy(ctx context.Context, services app.Services) <-chan struc
 			}
 			if err := services.Fleet.SyncCoreLogPolicy(ctx); err != nil && ctx.Err() == nil {
 				services.Telemetry.RecordEvent(telemetry.LogRecordRequest{
-					Source: store.LogSourcePanel, Level: store.LogLevelError,
-					Code: "core.log.policy_sync_failed", Message: "The core log retention could not be sent to the nodes",
+					Level: telemetry.LogLevelError,
+					Code:  "core.log.policy_sync_failed", Message: "The core log retention could not be sent to the nodes",
 					Metadata: telemetry.LogMetadata(map[string]any{"error": err.Error()}),
 				})
 			}

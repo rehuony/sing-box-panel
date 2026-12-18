@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
@@ -6,8 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { ListChecks, SearchX, Server } from 'lucide-react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { useCallback, useDeferredValue, useEffect, useMemo } from 'react';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 
 import type { NodeStatus } from '@/utils/fleet-summary';
 import type { FleetStateFilter } from '@/stores/fleet-view.store';
@@ -102,7 +102,10 @@ function leaveSelectionOnBlankClick(event: MouseEvent<HTMLElement>) {
  * loads, fails to load or has no nodes; only what the card holds changes, and
  * with no nodes it leads with adding one whatever the filters say.
  */
-export function FleetPage() {
+export function FleetPage({ sectionTabs }: {
+  /** The window's section tabs, which lead the strip. */
+  sectionTabs: ReactNode;
+}) {
   const { i18n, t } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en';
   const client = useApiClient();
@@ -203,19 +206,30 @@ export function FleetPage() {
       <h1 className='sr-only'>{t('nav.nodes')}</h1>
       <TitleStrip>
         {/* Filters at the start, then search filling the room between the dividers, then the actions. */}
-        <Tabs className='max-w-full min-w-0' onValueChange={value => setFilter({ state: value as FleetStateFilter })} value={state}>
-          <TabsList aria-label={t('fleet.filter.label')} className='max-w-full overflow-x-auto [scrollbar-width:none]' variant='pill'>
-            {FILTERS.map(value => (
-              <TabsTrigger className='flex-none' key={value} value={value}>
-                {value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`)}
-                <span className='font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums'>{loaded ? totals[value] : '—'}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        {sectionTabs}
         {/* Below 48rem the tabs keep the first line and the rest the second; no divider starts a line. */}
         <div className='flex min-w-0 flex-1 items-center gap-2 max-md:basis-full'>
           <StripDivider className='max-md:hidden' />
+          <Select<FleetStateFilter>
+            items={FILTERS.map(value => ({ value, label: value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`) }))}
+            onValueChange={value => value && setFilter({ state: value })}
+            value={state}
+          >
+            <SelectTrigger aria-label={t('fleet.filter.label')} className='flex-none' data-active={state !== 'all'} variant='flat'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {FILTERS.map(value => (
+                  <SelectItem key={value} value={value}>
+                    <span className='min-w-0 flex-1'>{value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`)}</span>
+                    <span className='flex-none font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums'>{loaded ? totals[value] : '—'}</span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <StripDivider />
           {tagChoices.length > 0
             ? (
                 <>

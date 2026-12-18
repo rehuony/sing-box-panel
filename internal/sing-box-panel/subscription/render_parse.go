@@ -136,9 +136,9 @@ func publishableEndpoint(typeID string) bool {
 	return typeID == "wireguard"
 }
 
-func validateChannel(channel RenderChannel) error {
-	if channel.Format != RenderFormatSingBox && channel.Format != RenderFormatMihomo && channel.Format != RenderFormatLoon {
-		return invalidChannel("unsupported_format")
+func validateRequest(request RenderRequest) error {
+	if request.Format != RenderFormatSingBox && request.Format != RenderFormatMihomo && request.Format != RenderFormatLoon {
+		return invalidSubscription("unsupported_format")
 	}
 	return nil
 }

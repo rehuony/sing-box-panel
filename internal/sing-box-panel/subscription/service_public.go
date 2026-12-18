@@ -9,22 +9,38 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"net/url"
+	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
 var (
-	ErrPublicSubscriptionAccessDenied       = errors.New("public subscription access denied")
-	ErrPublicSubscriptionChannelUnavailable = errors.New("public subscription channel is not in the applied bundle")
+	ErrPublicSubscriptionAccessDenied = errors.New("public subscription access denied")
+	// ErrPublicSubscriptionClientUnknown is a download that names no client
+	// and comes from no client the panel recognizes.
+	ErrPublicSubscriptionClientUnknown = errors.New("public subscription client is unknown")
 )
 
+// PublicSubscriptionRequest is a key's download of its subscription.
+type PublicSubscriptionRequest struct {
+	Token string
+	// Client is the client the download names, "" to recognize it by
+	// UserAgent.
+	Client    string
+	UserAgent string
+	// Address is where the download came from, recorded on the key.
+	Address string
+	// Origin is the panel's public address the rule set URLs start with.
+	Origin string
+}
+
 // PublicSubscriptionResult owns caller-safe response bytes rendered from one
-// consistent read of the pool and live authorization. Diagnostics contain stable positions and codes only; neither the
-// plaintext token nor source/configuration secrets are retained in this value.
+// consistent read of the key, configuration, rules and pool. Diagnostics
+// contain stable positions and codes only; neither the plaintext token nor
+// source or configuration secrets are retained in this value.
 type PublicSubscriptionResult struct {
 	TokenID     string                    `json:"-"`
 	Format      store.SubscriptionFormat  `json:"format"`
@@ -34,6 +50,10 @@ type PublicSubscriptionResult struct {
 	NodeCount   int                       `json:"node_count"`
 	Diagnostics []RenderDiagnostic        `json:"diagnostics"`
 	Traffic     PublicSubscriptionTraffic `json:"-"`
+	// Name and UpdateHours are the name clients give the subscription and
+	// how often they download it again.
+	Name        string `json:"-"`
+	UpdateHours int    `json:"-"`
 }
 
 // PublicSubscriptionTraffic is what the Subscription-Userinfo header
@@ -50,47 +70,29 @@ type PublicSubscriptionTraffic struct {
 	ExpiresAt *time.Time
 }
 
-// PublicSubscription authenticates the current token/user state and renders
-// the current channel from the pool, only a user's granted nodes for a
-// user-scoped key. The store supplies the key, channel and pool in one
-// consistent read.
-func (application *Service) PublicSubscription(
-	ctx context.Context,
-	plaintextToken string,
-	channelID string,
-) (PublicSubscriptionResult, error) {
-	if plaintextToken == "" || len(plaintextToken) > 512 || !validPublicID(channelID) {
+// PublicSubscription authenticates the key and renders the subscription
+// for the client from one consistent read.
+func (application *Service) PublicSubscription(ctx context.Context, request PublicSubscriptionRequest) (PublicSubscriptionResult, error) {
+	if request.Token == "" || len(request.Token) > 512 {
 		return PublicSubscriptionResult{}, ErrPublicSubscriptionAccessDenied
 	}
-	digest := sha256.Sum256([]byte(plaintextToken))
+	client := store.SubscriptionFormat(request.Client)
+	if client == "" {
+		client = recognizeClient(request.UserAgent)
+	}
+	if !oneOf(string(client), string(RenderFormatSingBox), string(RenderFormatMihomo), string(RenderFormatLoon)) {
+		return PublicSubscriptionResult{}, ErrPublicSubscriptionClientUnknown
+	}
+	digest := sha256.Sum256([]byte(request.Token))
 	now := application.now().UTC()
-	state, err := application.database.LoadPublicSubscriptionState(
-		ctx,
-		hex.EncodeToString(digest[:]),
-		channelID,
-		now,
-	)
-	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrSubscriptionTokenNotFound),
-			errors.Is(err, store.ErrSubscriptionTokenInactive):
-			return PublicSubscriptionResult{}, ErrPublicSubscriptionAccessDenied
-		case errors.Is(err, store.ErrSubscriptionChannelNotFound):
-			return PublicSubscriptionResult{}, ErrPublicSubscriptionChannelUnavailable
-		default:
-			return PublicSubscriptionResult{}, err
-		}
+	state, err := application.database.LoadPublicSubscriptionState(ctx, hex.EncodeToString(digest[:]), now)
+	if errors.Is(err, store.ErrSubscriptionTokenNotFound) || errors.Is(err, store.ErrSubscriptionTokenInactive) {
+		return PublicSubscriptionResult{}, ErrPublicSubscriptionAccessDenied
 	}
-
-	config, err := applicationChannelConfig(state.Channel.Config, state.Channel.Format)
 	if err != nil {
 		return PublicSubscriptionResult{}, err
 	}
-	ruleSets, err := channelRuleSets(state.RuleSets)
-	if err != nil {
-		return PublicSubscriptionResult{}, err
-	}
-	result, nodeIDs, err := application.renderSubscriptionState(state, state.Channel.Format, config, ruleSets)
+	result, nodeIDs, err := application.renderState(ctx, state, client, PublicRuleBase(request.Origin, request.Token))
 	if err != nil {
 		return PublicSubscriptionResult{}, err
 	}
@@ -101,18 +103,79 @@ func (application *Service) PublicSubscription(
 	traffic.ExpiresAt = state.TokenExpiresAt
 	bodyDigest := sha256.Sum256(result.Content)
 	return PublicSubscriptionResult{
-		TokenID: state.TokenID, Format: store.SubscriptionFormat(result.Format), MediaType: result.MediaType,
+		TokenID: state.TokenID, Format: client, MediaType: result.MediaType,
 		Body: bytes.Clone(result.Content), ETag: hex.EncodeToString(bodyDigest[:]),
 		NodeCount: result.NodeCount, Diagnostics: result.Diagnostics, Traffic: traffic,
+		Name: state.Profile.Name, UpdateHours: state.Profile.UpdateHours,
 	}, nil
 }
 
-// channelNodes is the pool as channels render it, in pool order.
-func channelNodes(pool []store.SubscriptionPoolNode) []ChannelNode {
-	nodes := make([]ChannelNode, len(pool))
+// recognizeClient names the client a User-Agent comes from, "" when it is
+// none the panel renders for.
+func recognizeClient(userAgent string) store.SubscriptionFormat {
+	agent := strings.ToLower(userAgent)
+	switch {
+	case strings.Contains(agent, "sing-box") || strings.HasPrefix(agent, "sfa") || strings.HasPrefix(agent, "sfi") ||
+		strings.HasPrefix(agent, "sfm") || strings.HasPrefix(agent, "sft"):
+		return store.SubscriptionFormatSingBox
+	case strings.Contains(agent, "loon"):
+		return store.SubscriptionFormatLoon
+	case strings.Contains(agent, "mihomo") || strings.Contains(agent, "clash") || strings.Contains(agent, "stash"):
+		return store.SubscriptionFormatMihomo
+	}
+	return ""
+}
+
+// PublicRuleBase is the URL a rule set's ID and extension follow for a key:
+// origin, the panel's public address with its base path, then the key's
+// rule set path.
+func PublicRuleBase(origin, token string) string {
+	return strings.TrimSuffix(origin, "/") + "/sub/" + url.PathEscape(token) + "/rules/"
+}
+
+// PublicRuleSet is a rule set file as a client downloads it.
+type PublicRuleSet struct {
+	MediaType string
+	Body      []byte
+	ETag      string
+}
+
+// PublicRuleSet authenticates the key without counting a download and
+// writes one rule set for the client the file name's extension names:
+// .json for sing-box, .list for mihomo and Loon.
+func (application *Service) PublicRuleSet(ctx context.Context, token, file string) (PublicRuleSet, error) {
+	id, extension, found := strings.Cut(file, ".")
+	if token == "" || len(token) > 512 || !found || !policyID(id) || extension != "json" && extension != "list" {
+		return PublicRuleSet{}, ErrPublicSubscriptionAccessDenied
+	}
+	digest := sha256.Sum256([]byte(token))
+	state, err := application.database.LoadPublicRuleSet(ctx, hex.EncodeToString(digest[:]), id, application.now().UTC())
+	if errors.Is(err, store.ErrSubscriptionTokenNotFound) || errors.Is(err, store.ErrSubscriptionTokenInactive) || errors.Is(err, store.ErrRuleSetNotFound) {
+		return PublicRuleSet{}, ErrPublicSubscriptionAccessDenied
+	}
+	if err != nil {
+		return PublicRuleSet{}, err
+	}
+	rules, err := applicationRules(store.Rules{Sets: []store.RuleSet{state.Set}}, nil)
+	if err != nil {
+		return PublicRuleSet{}, err
+	}
+	matches := setMatches(rules.Sets[0], decodeRuleLists(state.Lists))
+	result := PublicRuleSet{MediaType: "text/plain; charset=utf-8", Body: encodeRuleList(matches)}
+	if extension == "json" {
+		result = PublicRuleSet{MediaType: "application/json", Body: singBoxRuleList(matches)}
+	}
+	sum := sha256.Sum256(result.Body)
+	result.ETag = hex.EncodeToString(sum[:])
+	return result, nil
+}
+
+// renderNodes is the pool as a subscription renders it, in pool order.
+func renderNodes(pool []store.SubscriptionPoolNode) []RenderNode {
+	nodes := make([]RenderNode, len(pool))
 	for index, node := range pool {
-		nodes[index] = ChannelNode{
-			ID: node.ID, Name: node.DisplayName, Protocol: node.Protocol,
+		nodes[index] = RenderNode{
+			ID: node.ID, FleetNodeID: node.NodeID, Name: node.DisplayName, Protocol: node.Protocol,
 			SourceID: node.SourceID, OriginName: node.OriginName, Outbound: node.Outbound,
 		}
 	}
@@ -151,20 +214,37 @@ func quotaSum(nodes []telemetry.NodeTrafficUsage) int64 {
 	return total
 }
 
-// renderSubscriptionState renders the channel of state, or config in its
-// place, from the pool nodes state allows and the rule sets config routes
-// by, and returns the fleet nodes whose inbounds the output delivers.
-// renderSubscriptionState renders a channel and lists the fleet nodes it
-// carries, from the render cache when nothing it reads changed.
-func (application *Service) renderSubscriptionState(state store.PublicSubscriptionState, format store.SubscriptionFormat, config ChannelConfig, ruleSets map[string]ChannelRuleSet) (RenderResult, []string, error) {
-	key, err := renderDigest(state.Pool, format, config, ruleSets)
+// renderState renders state's subscription for a client and lists the
+// fleet nodes it carries, from the render cache when nothing it reads
+// changed. ruleBase is where the client downloads rule sets.
+func (application *Service) renderState(ctx context.Context, state store.PublicSubscriptionState, client store.SubscriptionFormat, ruleBase string) (RenderResult, []string, error) {
+	rules, err := applicationRules(state.Rules, nil)
+	if err != nil {
+		return RenderResult{}, nil, err
+	}
+	effective, err := application.settings.EffectiveSettings(ctx)
+	if err != nil {
+		return RenderResult{}, nil, err
+	}
+	entryName, restName := "Entry", "Everything else"
+	if effective.Panel.Language == "zh-CN" {
+		entryName, restName = "入口", "其余流量"
+	}
+	input := ProfileInput{
+		EntrySelection: state.Profile.EntrySelection, DirectDNS: state.Profile.DirectDNS,
+		LANDirect: state.Profile.LANDirect, BlockSTUN: state.Profile.BlockSTUN,
+		Entries: state.Profile.Entries, Sets: rules.Sets, Final: rules.Final, RuleBase: ruleBase,
+		EntryName: entryName, RestName: restName,
+	}
+	format := RenderFormat(client)
+	key, err := renderDigest(state.Pool, format, input)
 	if err != nil {
 		return RenderResult{}, nil, err
 	}
 	if cached, found := application.renders.get(key); found {
 		return cached.result, cached.nodeIDs, nil
 	}
-	rendered, err := RenderChannelNodes(channelNodes(state.Pool), RenderFormat(format), config, ruleSets)
+	rendered, err := RenderProfile(renderNodes(state.Pool), format, input)
 	if err != nil {
 		return RenderResult{}, nil, err
 	}
@@ -180,26 +260,12 @@ func (application *Service) renderSubscriptionState(state store.PublicSubscripti
 	return rendered, fleetNodes, nil
 }
 
-func (application *Service) RecordPublicSubscriptionUse(
-	ctx context.Context,
-	tokenID string,
-	bodyBytes int64,
-) error {
-	err := application.database.RecordSubscriptionTokenUse(ctx, tokenID, application.now().UTC(), bodyBytes)
+// RecordPublicSubscriptionUse records a key's download: its size, where it
+// came from and the client it was for.
+func (application *Service) RecordPublicSubscriptionUse(ctx context.Context, tokenID string, bodyBytes int64, address string, client store.SubscriptionFormat) error {
+	err := application.database.RecordSubscriptionTokenUse(ctx, tokenID, application.now().UTC(), bodyBytes, address, client)
 	if errors.Is(err, store.ErrSubscriptionTokenInactive) {
 		return ErrPublicSubscriptionAccessDenied
 	}
 	return err
-}
-
-func validPublicID(value string) bool {
-	if value == "" || len(value) > 128 || !utf8.ValidString(value) {
-		return false
-	}
-	for _, character := range value {
-		if unicode.IsControl(character) || unicode.IsSpace(character) {
-			return false
-		}
-	}
-	return true
 }

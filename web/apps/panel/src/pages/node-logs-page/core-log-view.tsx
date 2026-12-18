@@ -45,7 +45,7 @@ CoreLogLine.displayName = 'CoreLogLine';
  * The node's core log: today's file follows live, earlier files read as
  * history, under a toolbar that lead, the window's tabs, starts.
  */
-export function CoreLogView({ lead }: { lead: ReactNode }) {
+export function CoreLogView({ lead }: { lead?: ReactNode }) {
   const { t } = useTranslation();
   const log = useCoreLogs(true);
   const [level, setLevel] = useState('');

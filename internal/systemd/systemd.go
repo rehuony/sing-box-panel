@@ -184,7 +184,6 @@ type Service[T any] interface {
 	Uninstall(context.Context, UninstallRequest) (UninstallResult, error)
 	Status(context.Context, Scope) (Status, error)
 	Control(context.Context, Scope, Action) (ControlResult[T], error)
-	Logs(context.Context, LogsRequest) (LogsResult, error)
 }
 
 type FileStatus struct {
@@ -330,20 +329,6 @@ type ControlResult[T any] struct {
 	Scope   Scope  `json:"scope"`
 	Unit    string `json:"unit"`
 	Action  Action `json:"action"`
-}
-
-type LogsRequest struct {
-	Scope Scope  `json:"scope"`
-	Lines int    `json:"lines"`
-	Since string `json:"since,omitempty"`
-}
-
-type LogsResult struct {
-	Scope Scope  `json:"scope"`
-	Unit  string `json:"unit"`
-	Lines int    `json:"lines"`
-	Since string `json:"since,omitempty"`
-	Text  string `json:"text"`
 }
 
 type CommandError struct {

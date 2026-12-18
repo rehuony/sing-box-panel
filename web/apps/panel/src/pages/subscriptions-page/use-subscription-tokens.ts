@@ -4,9 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
+import { useSavedOrder } from '@/hooks/use-saved-order';
 import { usePageVisible } from '@/hooks/use-page-visible';
-
-import { useSavedOrder } from './use-saved-order';
 
 /**
  * Every key in the order the table was dragged into, saved on the server,

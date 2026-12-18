@@ -13,21 +13,7 @@ import { LanguageMenu } from '@shared/components/language-menu';
 import { buttonVariants } from '@shared/components/ui/button-variants';
 import { ThemeCycleButton } from '@shared/components/theme-cycle-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Cpu,
-  Ellipsis,
-  FileJson,
-  Gauge,
-  House,
-  LogOut,
-  Rss,
-  ScrollText,
-  Server,
-  Settings,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Cpu, Ellipsis, FileJson, Gauge, House, LogOut, Route, Rss, ScrollText, Server, Settings, X } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -74,6 +60,7 @@ const windowIcons: Record<NodeWindow | PanelWindow, LucideIcon> = {
   logs: ScrollText,
   nodes: Server,
   overview: Gauge,
+  rules: Route,
   settings: Settings,
   subscriptions: Rss,
 };

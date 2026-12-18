@@ -27,7 +27,7 @@ func (application *Service) CreateSubscriptionToken(
 	}
 	now := application.now().UTC()
 	stored, err := application.database.CreateSubscriptionToken(ctx, store.SubscriptionToken{
-		ID: id, UserID: strings.TrimSpace(request.UserID), Label: strings.TrimSpace(request.Label),
+		ID: id, Label: strings.TrimSpace(request.Label),
 		TokenSHA256: digest, Secret: plaintext, Enabled: true, ExpiresAt: store.CloneTime(request.ExpiresAt), CreatedAt: now, DownloadLimit: request.DownloadLimit,
 	})
 	if err != nil {
@@ -124,7 +124,7 @@ func (application *Service) RotateSubscriptionToken(
 		ctx,
 		current.ID,
 		store.SubscriptionToken{
-			ID: replacementID, UserID: current.UserID, Label: current.Label,
+			ID: replacementID, Label: current.Label,
 			TokenSHA256: digest, Secret: plaintext, ExpiresAt: store.CloneTime(expiresAt),
 		},
 		now,

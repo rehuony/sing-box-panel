@@ -24,7 +24,7 @@ The control plane separates four layers:
    verification succeeds.
 
 Subscriptions remain live authorization and rendering state; activation
-bundles do not freeze channel response bodies or third-party source snapshots.
+bundles do not freeze subscription response bodies or third-party source snapshots.
 
 ## One editable file and internal JSON history
 
@@ -391,9 +391,8 @@ older forms; stale writes return a conflict without changing either resource.
 The Web settings page is one window of cards, in two columns on wide screens:
 Service access (listener, access origin, base path and data directory),
 Appearance (theme, accent color, corner radius and display language) and Data
-retention (traffic metrics, runtime states and sing-box log captures), then
+retention (traffic metrics, runtime history and sing-box log captures), then
 Administrator, Version updates and Backup and restore.
-The panel log does not expire automatically.
 All cards share one draft; the title strip counts unsaved changes and holds
 Revert changes and Save settings. Leaving `/settings` or closing the page warns
 about unsaved changes. Validation focuses the offending field; failed saves retain drafts.
@@ -430,7 +429,7 @@ changes take effect after restart.
 | `server.host` / `server.port` | Listen address / Listen port | `127.0.0.1` / `3000` |
 | `server.external_origin` | Access origin | Empty |
 | `server.base_path` | Base path | Empty |
-| `nodes.runtime_history_retention_days` | Runtime states retention | `90` |
+| `nodes.runtime_history_retention_days` | Runtime history retention | `90` |
 | `data_dir` | Data directory (absolute path) | Root or XDG data directory |
 | `auth.email` | Administrator email | `admin@example.com` |
 | `auth.password_hash` | Password (hash stored only) | Argon2id hash of a random password |
@@ -526,7 +525,6 @@ are not duplicated as independent settings:
 ```text
 data_dir/
   panel.db                # product state, nodes and their configurations, metrics and runtime history
-  logs.db                 # the panel log, kept until it is cleared
   artifact-cache/         # verified core archives that nodes install from
   imports/                # temporary core uploads
   backups/                # panel backups and a restore staged for the next start
@@ -602,14 +600,13 @@ categories chosen of what a backup holds:
 | --- | --- |
 | `settings` | The saved settings file |
 | `nodes` | The panel identity nodes trust, the nodes, their enrollments and configurations |
-| `subscriptions` | Subscription sources, the node pool, and channels with their groups and exit rules |
-| `rule_sets` | Rule sets |
-| `keys` | Subscription keys with their users and grants |
+| `subscriptions` | Subscription sources, the node pool and the subscription configuration with its entries |
+| `rule_sets` | The rules: rule sets, where the rest of the traffic goes, and the downloaded lists |
+| `keys` | Subscription keys |
 | `history` | Nodes' traffic and runtime records |
-| `logs` | The panel log |
 
-Back up now and `system backup` take every category but `logs` unless told
-otherwise, as scheduled backups do. A scheduled backup's `history` leaves out
+Back up now and `system backup` take every category unless told otherwise, as
+scheduled backups do. A scheduled backup's `history` leaves out
 the raw traffic samples and keeps the daily traffic, traffic periods and
 runtime records; manual and pre-restore backups keep the raw samples. Unsaved
 drafts, login sessions, the release catalog, core binaries and anything on node
@@ -647,10 +644,9 @@ that its settings, if any, are valid here. The categories it holds are then
 offered with their counts. The panel keeps the categories left out, so it
 repairs what in them referred to records that are gone, by the schema's own
 rules: pool nodes published from fleet nodes that are gone leave with their
-group places and grants; exit rules whose rule set is gone are removed; exits
-that named a removed pool node fall back, an exit rule's to reject and a
-channel's final exit to direct; and the records of nodes that are gone are
-removed. The dialog says what the restore will change this way before it
+entries; targets that named a removed pool node fall back, a rule set's to
+block and the rest of the traffic's to direct, and a backup that named one is
+dropped; and the records of nodes that are gone are removed. The dialog says what the restore will change this way before it
 starts. Restoring nodes from another panel means each node must enroll again.
 Restoring `history` replaces all of it with the backup's, raw traffic samples
 included: after a scheduled backup's history the panel has no raw samples,
@@ -661,14 +657,14 @@ backup still holds the samples that were replaced.
 
 The data directory always stays this host's; with the settings, the listener,
 base path and external origin stay too unless the restore takes the backup's.
-Restore and restart backs up the current state first, all of it but the log
-unless the log is restored too, and restarts the panel, which replaces the
+Restore and restart backs up the current state first, all of it, and restarts
+the panel, which replaces the
 chosen categories before it opens its databases. Restoring the settings ends
 every login session: sign in with the backup's administrator. Where the panel
 cannot restart itself, the restore applies when it next starts. A restore
 interrupted midway completes at the next start; one whose staged files are gone,
 whose settings are no longer valid, or whose records do not fit this panel's
-database is dropped with nothing changed, and the panel log says why.
+database is dropped with nothing changed, and the panel's service output says why.
 
 The Web interface uses `/api/v1/panel/backups` and `/api/v1/panel/restores`; the
 [CLI](cli.md#backups-and-restore) backs up and restores a stopped panel.
@@ -713,7 +709,7 @@ seen by `config set`, an arbitrary former custom directory cannot be inferred.
 ### Stable JSON presentation
 
 Visual configuration forms and edits, node JSON previews, explicit formatting,
-and sing-box channel output use the shared field priorities in
+and sing-box subscription output use the shared field priorities in
 `internal/configuration/configuration-order.json`. Nodes place identity first, then listen/server
 addresses and socket options, authentication, protocol options, and TLS/transport
 blocks. Common fields retain the same relative order across protocols. TLS blocks
