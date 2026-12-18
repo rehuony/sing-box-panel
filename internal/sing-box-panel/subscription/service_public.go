@@ -226,15 +226,15 @@ func (application *Service) renderState(ctx context.Context, state store.PublicS
 	if err != nil {
 		return RenderResult{}, nil, err
 	}
-	entryName, restName := "Entry", "Everything else"
+	entryName := "Entry"
 	if effective.Panel.Language == "zh-CN" {
-		entryName, restName = "入口", "其余流量"
+		entryName = "入口"
 	}
 	input := ProfileInput{
 		EntrySelection: state.Profile.EntrySelection, DirectDNS: state.Profile.DirectDNS,
 		LANDirect: state.Profile.LANDirect, BlockSTUN: state.Profile.BlockSTUN,
 		Entries: state.Profile.Entries, Sets: rules.Sets, Final: rules.Final, RuleBase: ruleBase,
-		EntryName: entryName, RestName: restName,
+		EntryName: entryName,
 	}
 	format := RenderFormat(client)
 	key, err := renderDigest(state.Pool, format, input)

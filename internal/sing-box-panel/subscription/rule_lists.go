@@ -247,9 +247,16 @@ func classicalLine(line RuleLine) string {
 	return ""
 }
 
-// singBoxRuleList writes matches as a sing-box source rule set. Domains and
-// addresses take a rule each, since sing-box requires both of one rule.
+// singBoxRuleList writes matches as a sing-box source rule set.
 func singBoxRuleList(lines []RuleLine) []byte {
+	content, _ := json.Marshal(map[string]any{"version": 3, "rules": singBoxHeadlessRules(lines)})
+	return append(content, '\n')
+}
+
+// singBoxHeadlessRules writes matches as the rules of a sing-box rule set.
+// Domains and addresses take a rule each, since sing-box requires both of
+// one rule.
+func singBoxHeadlessRules(lines []RuleLine) []any {
 	domains := map[string][]string{}
 	addresses := []string{}
 	for _, line := range lines {
@@ -266,8 +273,7 @@ func singBoxRuleList(lines []RuleLine) []byte {
 	if len(addresses) > 0 {
 		rules = append(rules, map[string][]string{"ip_cidr": addresses})
 	}
-	content, _ := json.Marshal(map[string]any{"version": 3, "rules": rules})
-	return append(content, '\n')
+	return rules
 }
 
 // setMatches returns a rule set's matches: its own lines, then those of

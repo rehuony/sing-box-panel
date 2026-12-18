@@ -161,7 +161,8 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 	rules := serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/rules", "", http.StatusOK, true, nil)
 	savedRules := serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/rules",
 		`{"sets":[{"name":"contract rules","icon":"layers","lines":[{"kind":"domain_suffix","value":"example.net"},{"kind":"ip_cidr","value":"10.0.0.0/8"},
-		{"kind":"list","value":"geosite:openai"}],"target":{"kind":"node","node_id":"`+pool.Items[0].ID+`","backup_node_id":"`+pool.Items[1].ID+`"}}],
+		{"kind":"list","value":"geosite:openai"}],"target":{"kind":"node","node_id":"`+pool.Items[0].ID+`","backup_node_id":"`+pool.Items[1].ID+`"},
+		"exceptions":[{"entry_node_id":"`+strings.TrimPrefix(nodePath, "/api/v1/nodes/")+`","target":{"kind":"auto"}}]}],
 		"final":{"kind":"auto"}}`, http.StatusOK, true, map[string]string{"If-Match": rules.Header().Get("ETag")})
 	serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/rules", `{"sets":[],"final":{"kind":"direct"}}`,
 		http.StatusPreconditionFailed, true, map[string]string{"If-Match": rules.Header().Get("ETag")})
@@ -173,6 +174,9 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 		`{"name":"Contract","entries":[],"entry_selection":"manual","update_hours":72,"direct_dns":"system","lan_direct":false,"block_stun":true}`,
 		http.StatusOK, true, map[string]string{"If-Match": profile.Header().Get("ETag")})
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/subscription/preview?client=mihomo", "", http.StatusOK, true, nil)
+	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network", "", http.StatusOK, true, nil)
+	serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/network/inbounds/"+strings.TrimPrefix(nodePath, "/api/v1/nodes/"),
+		`{"port":24443,"server_name":"www.example.com"}`, http.StatusNotFound, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/subscription/tokens", "", http.StatusOK, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/subscription/token-order", `{"ids":[]}`, http.StatusNoContent, true, nil)
 

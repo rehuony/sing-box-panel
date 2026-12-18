@@ -131,8 +131,8 @@ same origin it continues: the node with the same key and outbound, then one with
 the same outbound, then one with the same key. A node therefore keeps its ID
 when its provider renames it, when one of two nodes with the same name goes, and
 when its address or credential changes; only a node whose key and outbound both
-change at once is new. Order, display name, entries and rule targets all refer
-to the ID.
+change at once is new. Order, display name, entries and rule targets that name
+an imported node all refer to the ID.
 
 A node's display name is the name every subscription publishes it under and the only
 field an administrator edits. It is unique in the pool, ignoring case, has at
@@ -159,9 +159,9 @@ any source. Synchronization
 
 1. computes every node the inputs yield and pairs it with the node it continues;
 2. deletes the nodes no input continues together with everything that names them:
-   an entry that named one is removed, a rule set that targeted one blocks,
-   the rest of the traffic goes direct when it targeted one, and a backup that
-   named one is dropped;
+   an entry that named one is removed and, for an imported node, a rule set
+   that targeted it blocks, the rest of the traffic goes direct when it targeted
+   it, and a backup or an exception that named it is dropped;
 3. replaces the key and content of the nodes that remain, keeping their
    display names, as above, and positions;
 4. appends the new nodes to the end of the order in origin order: fleet nodes by
@@ -324,13 +324,15 @@ rule lines, domain-per-line text, a sing-box source rule set or a mihomo rule
 provider. The panel holds at most 256 rule sets, 5,000 lines in one set and
 20,000 in all, and 64 distinct lists.
 
-A target is `auto`, through the entry the client picks; `direct`, straight from
-the device; `block`; or `node`, one pool node with an optional backup node,
-which takes the node while it answers and the backup when it does not. Until the
-node network carries traffic between nodes, a node target is reached directly
-from the client. A pool node that leaves the pool turns the sets that target it
-to `block` and the rest of the traffic to `direct`; a backup that leaves is
-dropped.
+A target is `auto`, out of the entry the client picked; `direct`, straight from
+the device; `block`; or `node`, out of one node: a fleet node, named by its node
+ID, or an imported pool node, with an optional backup node of either kind that an
+entry turns to when it has no way to the node. A set may also send what enters at
+up to 64 entries elsewhere: each exception names an entry's fleet node and sends
+the set's traffic from it out of the entry (`auto`) or out of one node, without a
+backup. A fleet node that is deleted, or an imported node that leaves the pool,
+turns the sets that target it to `block` and the rest of the traffic to `direct`;
+a backup or an exception that names it is dropped.
 
 `GET /rules` reads the whole list with each remote list's state: when it was
 last fetched and attempted, how many matches it holds and the code of its last
@@ -349,13 +351,16 @@ or the rest of the traffic.
 
 The rules window lists the sets in order with each set's match count and
 target; dragging a set reorders it, and the last row is the rest of the traffic.
-A set opens beside the list with its target and backup, its lines and a text
+A set opens beside the list with its target and backup for every entry, a row for
+each entry split off with its own target, the way traffic takes from the client
+through an entry to where it leaves, its lines and a text
 view that reads classic, mihomo and domain-per-line rules as they are pasted,
 keeping a line it cannot read in place. A domain or address typed in the search
 opens the set it matches with the matching line marked. Sets are added from a
-library of common services or blank. The window saves the whole list at once,
-counting the unsaved changes; when the rules changed elsewhere the draft stays
-and saving again replaces them.
+library of common services or blank. A saved set an entry cannot route to its
+node, or routes to its backup, says so in its row. The window saves the whole list
+at once, counting the unsaved changes; when the rules changed elsewhere the draft
+stays and saving again replaces them.
 
 ## Subscription configuration
 
@@ -368,21 +373,57 @@ address. No entry chosen means every fleet node is an entry, or every pool node
 when the pool holds no fleet node. `GET` and `PUT /subscription/profile` read
 and replace it at its version, as the rules are.
 
-A client's subscription carries the entry nodes, the nodes the rule sets and the
-rest of the traffic target, and the groups the panel makes: the entry group,
-named in the panel's language, and a fallback group for each target with a
-backup. Lines of a set without a remote list are written into the
+A client's subscription carries the entry nodes in one group, named in the panel's
+language. The client decides only what goes direct and what it blocks; every other
+set, whatever its target, goes to the entry group, and the entry sends it on.
+Lines of a set without a remote list are written into the
 configuration; a set with one is a rule set the client downloads from the panel
 under the key, so the client keeps it current without the panel re-rendering.
 STUN blocking leads, then the local addresses, the sets in order and the rest of
-the traffic. A target whose node the client cannot take blocks rather than
-falling through to another path.
+the traffic; sets after the last one that goes elsewhere than the rest are left
+out.
 
 The configuration tab saves from the strip, counting its unsaved changes, and
 shows the saved configuration for each client beside the form, with the nodes
 that client cannot take. `GET /subscription/preview?client=` renders it with the
 placeholder key `KEY` and spends no quota. The fleet nodes that publish nothing,
 or leave out some inbounds, show as a warning in the strip.
+
+## Node network
+
+The rules and the configuration make one network of the fleet. An entry receives
+the client's traffic and sends each set out of itself, out of another fleet node,
+or out of an imported node it connects to itself. Links are direct, entry to exit;
+the panel derives them from the rules, and no traffic crosses a third node.
+
+Each fleet node an entry sends traffic out of gets a network inbound: VLESS with
+Reality and the `xtls-rprx-vision` flow, on a port from 20000 to 59999 that its own
+configuration does not use, borrowing the TLS handshake of `www.microsoft.com`,
+with its own key pair, short ID and user. It is made the first time the network is
+read or a configuration is sent, and it keeps its port and identity after the
+node stops being an exit. Entries reach it at the node's public host, or at its
+reported public IP without one; a node with neither cannot be reached, and an
+entry turns to the target's backup, or sends the traffic out of itself.
+
+The panel sends a fleet node its saved configuration with the network's part added:
+the network inbound on an exit; on an entry, sniffing on the inbounds clients
+enter at, an outbound for each node it sends traffic out of, inline rule sets of
+the sets' lines and, before the configuration's own rules, a route for each set
+that leaves elsewhere. Traffic for the entry itself, and the rest of the traffic
+when it leaves at the entry, follows the configuration's own routing. Every tag the
+network adds starts with `sbp:`, which a saved configuration may not use. An
+imported exit is the pool node's own outbound with the detours of its source;
+WireGuard nodes cannot be exits. A configuration with the network's part is its
+own revision, derived from the saved one and recorded when it is sent; the
+configuration file names it as `effective_revision_id`. A node runs it from its
+next restart: nothing restarts on its own, and saving the rules, the
+configuration or a node's address or network inbound offers to restart the nodes
+that run an older configuration.
+
+`GET /network` answers the entries with each set's route, the network inbounds
+and the nodes to restart. `PUT /network/inbounds/{nodeId}` moves an inbound to
+another port or handshake site. A node's settings show its network inbound once
+it has one.
 
 ## Target renderers
 

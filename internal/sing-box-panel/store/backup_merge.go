@@ -21,7 +21,8 @@ import (
 type MergeEffects struct {
 	// PoolNodes are pool nodes published from fleet nodes that are gone.
 	PoolNodes int `json:"pool_nodes"`
-	// BlockedRuleSets are rule sets whose node is gone; they block.
+	// BlockedRuleSets are rule sets whose node is gone; they block. An
+	// exception whose entry or node is gone is dropped with it.
 	BlockedRuleSets int `json:"blocked_rule_sets"`
 	// DirectFinal is 1 when the node the rest of the traffic went to is
 	// gone; it goes direct.
@@ -50,9 +51,11 @@ func effectsQuery(nodes, subscriptions, ruleSets, history string) string {
 SELECT
     (SELECT count(*) FROM gone),
     (SELECT count(*) FROM %[3]s.rule_sets
-      WHERE target_node_id IN (SELECT id FROM gone) OR target_node_id NOT IN (SELECT id FROM %[2]s.subscription_nodes)),
+      WHERE target_node_id NOT IN (SELECT id FROM %[1]s.nodes)
+        AND target_node_id NOT IN (SELECT id FROM %[2]s.subscription_nodes WHERE source_id IS NOT NULL)),
     (SELECT count(*) FROM %[3]s.rule_final
-      WHERE target_node_id IN (SELECT id FROM gone) OR target_node_id NOT IN (SELECT id FROM %[2]s.subscription_nodes)),
+      WHERE target_node_id NOT IN (SELECT id FROM %[1]s.nodes)
+        AND target_node_id NOT IN (SELECT id FROM %[2]s.subscription_nodes WHERE source_id IS NOT NULL)),
     (SELECT count(*) FROM (%[5]s) WHERE node_id NOT IN (SELECT id FROM %[1]s.nodes))`,
 		nodes, subscriptions, ruleSets, history, strings.Join(historyNodes, " UNION "))
 }
@@ -168,13 +171,19 @@ func MergeSnapshot(ctx context.Context, dataDir, stageDir string, categories []C
 		// Its trigger releases the targets that named each removed pool node.
 		`DELETE FROM subscription_nodes WHERE id IN (SELECT id FROM temp.restore_gone_pool)`,
 		`DROP TABLE temp.restore_gone_pool`,
-		// Rules restored apart from the pool may name nodes it never held.
-		`UPDATE rule_sets SET backup_node_id = NULL WHERE backup_node_id NOT IN (SELECT id FROM subscription_nodes)`,
+		// Rules restored apart from the fleet or the pool may name nodes
+		// they never held.
+		`CREATE TEMP TABLE restore_targets AS
+             SELECT id FROM nodes UNION SELECT id FROM subscription_nodes WHERE source_id IS NOT NULL`,
+		`UPDATE rule_sets SET backup_node_id = NULL WHERE backup_node_id NOT IN (SELECT id FROM temp.restore_targets)`,
 		`UPDATE rule_sets SET target_kind = 'block', target_node_id = NULL, backup_node_id = NULL
-          WHERE target_node_id NOT IN (SELECT id FROM subscription_nodes)`,
-		`UPDATE rule_final SET backup_node_id = NULL WHERE backup_node_id NOT IN (SELECT id FROM subscription_nodes)`,
+          WHERE target_node_id NOT IN (SELECT id FROM temp.restore_targets)`,
+		`UPDATE rule_final SET backup_node_id = NULL WHERE backup_node_id NOT IN (SELECT id FROM temp.restore_targets)`,
 		`UPDATE rule_final SET target_kind = 'direct', target_node_id = NULL, backup_node_id = NULL
-          WHERE target_node_id NOT IN (SELECT id FROM subscription_nodes)`,
+          WHERE target_node_id NOT IN (SELECT id FROM temp.restore_targets)`,
+		`DELETE FROM rule_set_exceptions WHERE entry_node_id NOT IN (SELECT id FROM nodes)
+             OR target_node_id NOT IN (SELECT id FROM temp.restore_targets)`,
+		`DROP TABLE temp.restore_targets`,
 	}
 	for _, table := range historyTables {
 		repairs = append(repairs, `DELETE FROM `+table+` WHERE node_id NOT IN (SELECT id FROM nodes)`)

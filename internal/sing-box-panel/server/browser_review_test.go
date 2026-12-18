@@ -110,7 +110,7 @@ func TestBrowserReview(t *testing.T) {
 		testutil.PublishNode(t, db, "edge-tokyo", reviewInbounds, "tokyo.review.example.net", "")
 		testutil.CreateNode(t, db, "edge-frankfurt")
 	}
-	seedReviewSubscriptions(t, commands, nodeCount)
+	seedReviewSubscriptions(t, commands, db, nodeCount)
 	handler := httpapi.NewHandler(httpapi.HandlerOptions{
 		Settings: configuration, Build: build, Services: commands,
 		Assets: os.DirFS("../../../web/apps/panel/dist"),
@@ -346,7 +346,7 @@ func publishReviewConfiguration(t *testing.T, database *store.Store, id string, 
 // seedReviewSubscriptions uploads a source of linkCount share links across
 // the supported protocols, with an unnamed link and a filter that drops
 // expired ones, rule sets with every kind of target, and a key.
-func seedReviewSubscriptions(t *testing.T, services app.Services, linkCount int) {
+func seedReviewSubscriptions(t *testing.T, services app.Services, database *store.Store, linkCount int) {
 	t.Helper()
 	ctx := t.Context()
 	regions := []string{"🇭🇰 Hong Kong", "🇯🇵 Tokyo", "🇸🇬 Singapore", "🇺🇸 Los Angeles", "🇩🇪 Frankfurt"}
@@ -420,6 +420,24 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, linkCount int)
 	if len(imported) > 1 {
 		sets = append(sets, subscription.RuleSet{Name: "流媒体", Icon: "film", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:netflix"),
 			line(subscription.LineDomainKeyword, "youtube")}, Target: subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: imported[0], BackupNodeID: imported[1]}})
+	}
+	// A set that leaves at another fleet node than the first entry, which
+	// sends it out of itself.
+	fleet, err := database.NetworkNodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ""
+	for _, node := range pool.Items {
+		if node.Origin.NodeID != "" {
+			entry = node.Origin.NodeID
+			break
+		}
+	}
+	if index := slices.IndexFunc(fleet, func(node store.NetworkNode) bool { return node.ID != entry }); entry != "" && index >= 0 {
+		sets = append(sets, subscription.RuleSet{Name: "开发者", Icon: "github", Lines: []subscription.RuleLine{line(subscription.LineDomainSuffix, "github.com"),
+			line(subscription.LineDomainSuffix, "githubusercontent.com")}, Target: subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: fleet[index].ID},
+			Exceptions: []subscription.RuleException{{EntryNodeID: entry, Target: subscription.RuleTarget{Kind: subscription.TargetAuto}}}})
 	}
 	if _, err := services.Subscriptions.SaveRules(ctx, subscription.SaveRulesRequest{Sets: sets, Final: subscription.RuleTarget{Kind: subscription.TargetAuto},
 		ExpectedUpdatedAt: current.UpdatedAt}); err != nil {

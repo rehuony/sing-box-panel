@@ -15,7 +15,9 @@ import { StripAction, StripDivider, StripSearch, TitleStrip } from '@/components
 import type { SetSize } from './rule-set-list';
 import type { LibrarySet } from './rule-library';
 import type { DraftSet } from './use-rules-draft';
+import type { RoutingContext } from './rule-set-pane';
 
+import { trouble } from './rule-ways';
 import { targetNodes } from './target-nodes';
 import { RuleSetList } from './rule-set-list';
 import { useRulesDraft } from './use-rules-draft';
@@ -54,6 +56,9 @@ export function RulesPage() {
   // The lists' download state changes on its own; the list is read again while in view.
   const rules = useQuery({ ...queries.rules(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
   const pool = useQuery({ ...queries.nodes(client), enabled: visible });
+  const fleet = useQuery({ ...queries.fleetStatus(client), enabled: visible });
+  // Where the saved rules send traffic changes with the fleet; it is read again while in view.
+  const network = useQuery({ ...queries.network(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
   const draft = useRulesDraft(rules.data);
   const [selected, setSelected] = useState<string | null>(null);
   const [paneOpen, setPaneOpen] = useState(false);
@@ -69,7 +74,12 @@ export function RulesPage() {
     staleTime: 5_000,
   });
 
-  const nodes = useMemo(() => targetNodes(pool.data?.items ?? []), [pool.data]);
+  const nodes = useMemo(() => targetNodes(fleet.data?.items ?? [], pool.data?.items ?? []), [fleet.data, pool.data]);
+  const context: RoutingContext = useMemo(() => ({
+    entries: network.data?.entries.map(entry => entry.node_id) ?? [],
+    network: network.data,
+  }), [network.data]);
+  const savedSets = useMemo(() => new Map((rules.data?.sets ?? []).map(each => [each.id, each])), [rules.data]);
   const lists = useMemo(() => new Map((rules.data?.lists ?? []).map(list => [list.source, list])), [rules.data]);
   const size: SetSize = useCallback(set => set.lines.reduce((sum, line) => sum + (line.kind === 'list' ? lists.get(line.value)?.entry_count ?? 0 : 1), 0), [lists]);
 
@@ -104,7 +114,7 @@ export function RulesPage() {
     const sets: DraftSet[] = picked.map(({ name, set: source }) => {
       const free = freeName(name, names);
       names.push(free);
-      return { key: crypto.randomUUID(), id: '', name: free, icon: source.icon, lines: source.lines, target: source.target };
+      return { key: crypto.randomUUID(), id: '', name: free, icon: source.icon, lines: source.lines, target: source.target, exceptions: [] };
     });
     draft.addSets(sets);
     setSelected(sets.at(-1)!.key);
@@ -114,7 +124,7 @@ export function RulesPage() {
   function addBlank() {
     setAdding(false);
     const key = crypto.randomUUID();
-    draft.addSets([{ key, id: '', name: freeName(t('rules.newSet'), taken), icon: DEFAULT_RULE_SET_ICON, lines: [], target: { kind: 'auto' } }]);
+    draft.addSets([{ key, id: '', name: freeName(t('rules.newSet'), taken), icon: DEFAULT_RULE_SET_ICON, lines: [], target: { kind: 'auto' }, exceptions: [] }]);
     setSelected(key);
     setPaneOpen(true);
     setSearch('');
@@ -156,11 +166,13 @@ export function RulesPage() {
         hitLine={current === hitSet ? hitLine : null}
         key={set.key}
         lists={lists}
+        context={context}
         nodes={nodes}
         onBack={phone ? () => setPaneOpen(false) : undefined}
         onChange={patch => draft.updateSet(set.key, patch)}
         onDelete={() => remove(set.key)}
         onTextInvalid={setTextInvalid}
+        saved={savedSets.get(set.id)}
         set={set}
         takenNames={taken.filter(name => name !== set.name)}
       />
@@ -168,10 +180,12 @@ export function RulesPage() {
   } else {
     pane = (
       <RestPane
+        context={context}
         final={draft.final}
         nodes={nodes}
         onBack={phone ? () => setPaneOpen(false) : undefined}
         onFinal={draft.setFinal}
+        saved={rules.data?.final}
       />
     );
   }
@@ -210,6 +224,7 @@ export function RulesPage() {
                       hit={hitSet}
                       nodes={nodes}
                       onFinal={draft.setFinal}
+                      trouble={each => trouble(each, savedSets.get(each.id), network.data)}
                       onMove={draft.moveSet}
                       onPick={pick}
                       onPickRest={() => pick(REST)}

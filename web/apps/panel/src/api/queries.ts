@@ -86,6 +86,7 @@ export const queries = {
   nodes: (client: ApiClient) => queryOptions({ queryKey: ['nodes'], queryFn: ({ signal }) => client.listSubscriptionNodes(signal), staleTime: 5_000 }),
   /** The rule list, saved as a whole. */
   rules: (client: ApiClient) => queryOptions({ queryKey: ['rules'], queryFn: ({ signal }) => client.getRules(signal), staleTime: 5_000 }),
+  network: (client: ApiClient) => queryOptions({ queryKey: ['network'], queryFn: ({ signal }) => client.getNetwork(signal), staleTime: 5_000 }),
   /** The one subscription configuration. */
   profile: (client: ApiClient) => queryOptions({ queryKey: ['profile'], queryFn: ({ signal }) => client.getSubscriptionProfile(signal), staleTime: 5_000 }),
   sources: (client: ApiClient) => queryOptions({

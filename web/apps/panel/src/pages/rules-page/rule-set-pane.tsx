@@ -1,23 +1,27 @@
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
-import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Textarea } from '@shared/components/ui/textarea';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { ArrowLeft, Globe, Plus, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Globe, Plus, Split, Trash2, X } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 
-import type { RuleLine, RuleListStatus, RuleTarget } from '@/api/api-client';
+import type { Network, RuleException, RuleLine, RuleListStatus, RuleTarget } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
 import { formatLogTimeCompact } from '@/utils/format-time';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
+import type { Routing } from './rule-ways';
 import type { TargetNodes } from './target-nodes';
 import type { DraftSet } from './use-rules-draft';
 
+import { wayAt } from './rule-ways';
+import { RuleWay } from './rule-way';
 import { RuleSetIconMenu } from './rule-set-icon-menu';
 import { lineKey, lineText, readLines } from './rule-lines';
 import { BackupSelect, RuleTargetSelect } from './rule-target-select';
@@ -27,36 +31,118 @@ const dataFace = 'font-[family-name:var(--font-data)]';
 const head = 'flex h-11 flex-none items-center gap-1.5 border-b px-2';
 const lineGrid = 'grid h-9 grid-cols-[7.5rem_minmax(0,1fr)_auto_1.75rem] items-center gap-x-3 border-b px-4 last:border-b-0 max-sm:grid-cols-[5.5rem_minmax(0,1fr)_1.75rem] max-sm:gap-x-2';
 
-/** The set's target and backup, a label column beside their fields. */
-function Destination({ label, nodes, onChange, target }: {
-  target: RuleTarget;
+/** An exception leaves at its entry or at one node, with no backup. */
+function exceptionTarget({ kind, node_id: node }: RuleTarget): RuleTarget {
+  return node ? { kind, node_id: node } : { kind };
+}
+
+const destinationGrid = 'grid grid-cols-[9rem_minmax(0,1fr)_3.5rem_minmax(0,1fr)_2rem] items-center gap-x-3 max-sm:grid-cols-[6.5rem_minmax(0,1fr)_2rem] max-sm:gap-y-2';
+const backupLabel = 'text-sm text-[var(--color-text-secondary)] max-sm:col-start-1 max-sm:row-start-2';
+const backupField = 'min-w-0 max-sm:col-start-2 max-sm:row-start-2';
+const rowAction = 'flex justify-end max-sm:col-start-3 max-sm:row-start-1';
+
+/** The network a set routes through: its entries and what the panel found for the saved rules. */
+export interface RoutingContext {
+  entries: readonly string[];
+  network: Network | undefined;
+}
+
+/**
+ * Where a set's traffic goes from every entry, with the backup an entry
+ * turns to, then one row for each entry that sends it elsewhere, which an
+ * entry not yet split off adds; below them the way it takes from the first
+ * entry that follows the set's own target.
+ */
+function Destination({ context, label, nodes, onChange, routing, saved, splits = false }: {
+  routing: Routing;
+  /** The routing as saved, which tells whether the panel's findings still hold. */
+  saved: Routing | undefined;
+  context: RoutingContext;
   nodes: TargetNodes;
   label: string;
-  onChange: (target: RuleTarget) => void;
+  /** Entries can send it elsewhere; the rest of the traffic goes one way from every entry. */
+  splits?: boolean;
+  onChange: (patch: Partial<Routing>) => void;
 }) {
   const { t } = useTranslation();
-  const row = 'grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-3 px-4 py-2 max-sm:grid-cols-[5.5rem_minmax(0,1fr)]';
+  const { entries, network } = context;
+  const { exceptions, target } = routing;
+  const split = new Set(exceptions.map(each => each.entry_node_id));
+  const free = entries.filter(entry => !split.has(entry));
+  const name = (id: string) => nodes.byID.get(id)?.name ?? '—';
+  const splittable = splits && target.kind !== 'block' && target.kind !== 'direct' && free.length > 0 && entries.length > 1;
+  const shown = free[0] ?? entries[0];
+  const setExceptions = (next: RuleException[]) => onChange({ exceptions: next });
   return (
-    <div className='flex-none border-b'>
-      <div className={row}>
-        <span className='text-sm text-[var(--color-text-secondary)]'>{t('rules.target.label')}</span>
-        <RuleTargetSelect boxed label={t('rules.targetOf', { name: label })} nodes={nodes} onChange={onChange} value={target} />
-      </div>
-      {target.kind === 'node'
-        ? (
-            <div className={cn(row, 'border-t')}>
-              <span className='text-sm text-[var(--color-text-secondary)]'>{t('rules.backup')}</span>
-              <BackupSelect label={t('rules.backupOf', { name: label })} nodes={nodes} onChange={onChange} value={target} />
+    <div className='flex-none'>
+      <div className='grid gap-2 border-b px-4 py-3'>
+        <div className={destinationGrid}>
+          <span className='truncate text-sm text-[var(--color-text-secondary)]'>{t(exceptions.length > 0 ? 'rules.entries.other' : 'rules.entries.all')}</span>
+          <RuleTargetSelect boxed label={t('rules.targetOf', { name: label })} nodes={nodes} onChange={next => onChange({ target: next })} value={target} />
+          <span className={backupLabel}>{t('rules.backup')}</span>
+          <div className={backupField}>
+            {target.kind === 'node'
+              ? <BackupSelect label={t('rules.backupOf', { name: label })} nodes={nodes} onChange={next => onChange({ target: next })} value={target} />
+              : <span className='px-3 text-sm text-[var(--color-text-faint)]'>—</span>}
+          </div>
+          <div className={rowAction}>
+            {splittable
+              ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={<IconAction className='data-popup-open:bg-[var(--color-hover)]' label={t('rules.entries.split')} />}
+                    >
+                      <Split aria-hidden='true' />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align='end' className='w-auto min-w-44'>
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>{t('rules.entries.splitTitle')}</DropdownMenuLabel>
+                        {free.map(entry => (
+                          <DropdownMenuItem key={entry} onClick={() => setExceptions([...exceptions, { entry_node_id: entry, target: { kind: 'auto' } }])}>
+                            <span className={cn('truncate', dataFace)}>{name(entry)}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )
+              : null}
+          </div>
+        </div>
+        {exceptions.map((exception, index) => (
+          <div className={destinationGrid} key={exception.entry_node_id}>
+            <span className='truncate text-sm text-[var(--color-text-secondary)]' title={name(exception.entry_node_id)}>
+              <Trans components={{ entry: <span className={cn('font-medium text-foreground', dataFace)} /> }} i18nKey='rules.entries.from' values={{ entry: name(exception.entry_node_id) }} />
+            </span>
+            <RuleTargetSelect
+              boxed
+              entryOnly
+              label={t('rules.entries.targetOf', { name: label, entry: name(exception.entry_node_id) })}
+              nodes={nodes}
+              onChange={next => setExceptions(exceptions.map((each, at) =>
+                at === index ? { ...each, target: exceptionTarget(next) } : each))}
+              value={exception.target}
+            />
+            <span className='max-sm:hidden' />
+            <span className='max-sm:hidden' />
+            <div className={rowAction}>
+              <IconAction label={t('rules.entries.remove', { entry: name(exception.entry_node_id) })} onClick={() => setExceptions(exceptions.filter((_, at) => at !== index))}>
+                <X aria-hidden='true' />
+              </IconAction>
             </div>
-          )
-        : null}
+          </div>
+        ))}
+      </div>
+      <RuleWay entry={shown} nodes={nodes} way={wayAt(shown ?? '', routing, saved, network)} />
     </div>
   );
 }
 
 /** Where the rest of the traffic goes, the last stop of the list. */
-export function RestPane({ final, nodes, onBack, onFinal }: {
+export function RestPane({ context, final, nodes, onBack, onFinal, saved }: {
   final: RuleTarget;
+  saved: RuleTarget | undefined;
+  context: RoutingContext;
   nodes: TargetNodes;
   onBack?: () => void;
   onFinal: (target: RuleTarget) => void;
@@ -69,7 +155,14 @@ export function RestPane({ final, nodes, onBack, onFinal }: {
         <Globe aria-hidden='true' className='ms-1.5 size-4 text-[var(--color-text-secondary)]' />
         <h2 className='truncate text-sm font-medium'>{t('rules.rest')}</h2>
       </div>
-      <Destination label={t('rules.rest')} nodes={nodes} onChange={onFinal} target={final} />
+      <Destination
+        context={context}
+        label={t('rules.rest')}
+        nodes={nodes}
+        onChange={patch => patch.target && onFinal(patch.target)}
+        routing={{ target: final, exceptions: [] }}
+        saved={saved && { target: saved, exceptions: [] }}
+      />
       <SubscriptionContentState kind='rules' title={t('rules.restTitle')} />
     </>
   );
@@ -103,8 +196,13 @@ function listState(status: RuleListStatus | undefined, t: Translate, locale: str
  * back as they are typed; a line it cannot read keeps the view open and
  * marked until it is fixed or removed.
  */
-export function RuleSetPane({ hitLine, lists, nodes, onBack, onChange, onDelete, onTextInvalid, set, takenNames }: {
+export function RuleSetPane({
+  context, hitLine, lists, nodes, onBack, onChange, onDelete, onTextInvalid, saved, set, takenNames,
+}: {
   set: DraftSet;
+  /** The set as saved; a new set has none. */
+  saved: Routing | undefined;
+  context: RoutingContext;
   nodes: TargetNodes;
   lists: ReadonlyMap<string, RuleListStatus>;
   /** The line a match found, which the list marks and scrolls to. */
@@ -211,7 +309,18 @@ export function RuleSetPane({ hitLine, lists, nodes, onBack, onChange, onDelete,
         </Tabs>
         <IconAction label={t('rules.delete', { name: set.name })} onClick={onDelete}><Trash2 aria-hidden='true' /></IconAction>
       </div>
-      <Destination label={set.name} nodes={nodes} onChange={target => onChange({ target })} target={set.target} />
+      <Destination
+        context={context}
+        label={set.name}
+        nodes={nodes}
+        onChange={({ exceptions, target }) => onChange({
+          ...(target ? { target } : {}),
+          ...(exceptions ? { exceptions: [...exceptions] } : {}),
+        })}
+        routing={set}
+        saved={saved}
+        splits
+      />
       {view === 'text'
         ? (
             <Textarea

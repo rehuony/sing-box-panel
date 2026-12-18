@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -128,5 +129,75 @@ func TestSeedConfigurationFileKeepsAFreeReportedRevisionID(t *testing.T) {
 		if err != nil || (seeded.CanonicalRevisionID == test.reported) != test.kept || seeded.CanonicalRevisionID == "" {
 			t.Fatalf("%s: seeded=%+v err=%v", test.node, seeded, err)
 		}
+	}
+}
+
+// testNetwork adds an outbound to every configuration while add holds.
+type testNetwork struct{ add bool }
+
+func (network *testNetwork) ComposeNetwork(_ context.Context, _ string, document []byte) ([]byte, error) {
+	if !network.add {
+		return document, nil
+	}
+	return []byte(strings.Replace(string(document), `"outbounds":[`, `"outbounds":[{"tag":"sbp:exit","type":"direct"},`, 1)), nil
+}
+
+func (*testNetwork) StripNetwork(document []byte) ([]byte, bool, error) {
+	stripped := strings.Replace(string(document), `{"tag":"sbp:exit","type":"direct"},`, "", 1)
+	return []byte(stripped), stripped != string(document), nil
+}
+
+// TestEffectiveRevisionCarriesTheNetwork sends a node its saved revision
+// with the network's part under one revision ID, tells which nodes run
+// another revision, and seeds a file without the network's part.
+func TestEffectiveRevisionCarriesTheNetwork(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	document := `{"outbounds":[{"tag":"direct","type":"direct"}]}`
+	nodeID := testutil.PublishNode(t, db, "edge", document, "", "203.0.113.1")
+	network := &testNetwork{}
+	app := New(db, nil, nil)
+	app.SetNetwork(network)
+	saved, err := app.ConfigurationFile(ctx, nodeID)
+	if err != nil || saved.EffectiveRevisionID != saved.CanonicalRevisionID {
+		t.Fatalf("without the network: %+v, %v", saved, err)
+	}
+	if pending, err := app.RestartRequired(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %v, %v", pending, err)
+	}
+
+	network.add = true
+	file, err := app.ConfigurationFile(ctx, nodeID)
+	if err != nil || file.EffectiveRevisionID == file.CanonicalRevisionID {
+		t.Fatalf("with the network: %+v, %v", file, err)
+	}
+	effective, _, err := app.EffectiveRevision(ctx, nodeID)
+	if err != nil || effective.ID != file.EffectiveRevisionID || effective.ParentID != file.CanonicalRevisionID ||
+		!strings.Contains(string(effective.Document), "sbp:exit") {
+		t.Fatalf("effective = %+v, %v", effective, err)
+	}
+	again, _, err := app.EffectiveRevision(ctx, nodeID)
+	if err != nil || again.ID != effective.ID || again.Sequence != effective.Sequence {
+		t.Fatalf("recorded twice: %+v, %v", again, err)
+	}
+	if head, err := db.Head(ctx, nodeID); err != nil || head.ID != file.CanonicalRevisionID {
+		t.Fatalf("head = %+v, %v", head, err)
+	}
+	if pending, err := app.RestartRequired(ctx); err != nil || len(pending) != 1 || pending[0] != nodeID {
+		t.Fatalf("pending = %v, %v", pending, err)
+	}
+
+	other := testutil.CreateNode(t, db, "other")
+	empty, err := app.ConfigurationFile(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := app.SeedConfigurationFile(ctx, other, empty.Revision, effective.ID, string(effective.Document))
+	if err != nil || strings.Contains(seeded.Content, "sbp:") || seeded.CanonicalRevisionID == effective.ID {
+		t.Fatalf("seeded = %+v, %v", seeded, err)
 	}
 }

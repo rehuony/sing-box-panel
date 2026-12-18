@@ -25,8 +25,9 @@ const (
 	LineList          = "list"
 )
 
-// The kinds of a target: through an entry the client picks, straight from
-// the client, nowhere, or to one pool node.
+// The kinds of a target: out of the entry the client picked, straight from
+// the client, nowhere, or out of one node: a fleet node, which the entry
+// reaches over a link, or an imported node the entry connects to.
 const (
 	TargetAuto   = "auto"
 	TargetDirect = "direct"
@@ -38,6 +39,8 @@ const (
 	maximumRuleSetLines = 5000
 	maximumRuleLines    = 20_000
 	maximumRuleLists    = 64
+	// maximumRuleExceptions bounds the entries one set treats apart.
+	maximumRuleExceptions = 64
 )
 
 // RuleLine is one match of a rule set. A list's value is a list source:
@@ -48,20 +51,39 @@ type RuleLine struct {
 }
 
 // RuleTarget is where matched traffic goes. A node target may name a
-// backup the client turns to when the node does not answer.
+// backup an entry turns to when it has no way to the node.
 type RuleTarget struct {
 	Kind         string `json:"kind"`
 	NodeID       string `json:"node_id,omitempty"`
 	BackupNodeID string `json:"backup_node_id,omitempty"`
 }
 
-// RuleSet is a named group of matches with one target.
+// RuleException sends what a rule set matches at one entry, a fleet node,
+// out of that entry or out of one node in place of the set's target.
+type RuleException struct {
+	EntryNodeID string     `json:"entry_node_id"`
+	Target      RuleTarget `json:"target"`
+}
+
+// RuleSet is a named group of matches with one target, and the entries
+// that send its traffic elsewhere.
 type RuleSet struct {
-	ID     string     `json:"id"`
-	Name   string     `json:"name"`
-	Icon   string     `json:"icon"`
-	Lines  []RuleLine `json:"lines"`
-	Target RuleTarget `json:"target"`
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Icon       string          `json:"icon"`
+	Lines      []RuleLine      `json:"lines"`
+	Target     RuleTarget      `json:"target"`
+	Exceptions []RuleException `json:"exceptions"`
+}
+
+// TargetAt is where the set sends what enters at entry, a fleet node.
+func (set RuleSet) TargetAt(entry string) RuleTarget {
+	for _, exception := range set.Exceptions {
+		if exception.EntryNodeID == entry {
+			return exception.Target
+		}
+	}
+	return set.Target
 }
 
 // RuleListStatus is what the panel last downloaded of a remote list.
@@ -151,6 +173,26 @@ func prepareRules(sets []RuleSet, final RuleTarget) ([]RuleSet, []string, error)
 		}
 		if err := validateTarget(set.Target, path+".target"); err != nil {
 			return nil, nil, err
+		}
+		if set.Exceptions == nil {
+			set.Exceptions = []RuleException{}
+		}
+		if len(set.Exceptions) > maximumRuleExceptions {
+			return nil, nil, policyError(path+".exceptions", "too_many_exceptions")
+		}
+		entries := map[string]bool{}
+		for exceptionIndex, exception := range set.Exceptions {
+			exceptionPath := fmt.Sprintf("%s.exceptions[%d]", path, exceptionIndex)
+			if !policyID(exception.EntryNodeID) || entries[exception.EntryNodeID] {
+				return nil, nil, policyError(exceptionPath+".entry_node_id", "invalid_value")
+			}
+			entries[exception.EntryNodeID] = true
+			if exception.Target.Kind != TargetAuto && exception.Target.Kind != TargetNode || exception.Target.BackupNodeID != "" {
+				return nil, nil, policyError(exceptionPath+".target", "invalid_target")
+			}
+			if err := validateTarget(exception.Target, exceptionPath+".target"); err != nil {
+				return nil, nil, err
+			}
 		}
 		set.Lines = lines
 		prepared = append(prepared, set)
@@ -274,7 +316,12 @@ func applicationRules(value store.Rules, lists []store.RuleList) (Rules, error) 
 		if err := json.Unmarshal(set.Lines, &lines); err != nil {
 			return Rules{}, fmt.Errorf("decode rule set %s: %w", set.ID, err)
 		}
-		rules.Sets = append(rules.Sets, RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines, Target: applicationTarget(set.Target)})
+		exceptions := make([]RuleException, 0, len(set.Exceptions))
+		for _, exception := range set.Exceptions {
+			exceptions = append(exceptions, RuleException{EntryNodeID: exception.EntryNodeID, Target: applicationTarget(exception.Target)})
+		}
+		rules.Sets = append(rules.Sets, RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines,
+			Target: applicationTarget(set.Target), Exceptions: exceptions})
 	}
 	for _, list := range lists {
 		rules.Lists = append(rules.Lists, RuleListStatus{Source: list.Source, EntryCount: list.EntryCount, FetchedAt: list.FetchedAt,

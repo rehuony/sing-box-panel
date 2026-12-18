@@ -21,11 +21,14 @@ import { RuleTargetSelect } from './rule-target-select';
 const rowGrid = 'grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,9.5rem)] items-center gap-x-1 px-1.5';
 const countFace = 'font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums';
 
+type Trouble = 'unreachable' | 'backup' | null;
+
 /** The count a set shows: its own lines, and the entries of the lists it names as last downloaded. */
 export type SetSize = (set: DraftSet) => number;
 
-function SetRow({ current, dimmed, nodes, onPick, onTarget, set, size, sortable }: {
+function SetRow({ current, dimmed, nodes, onPick, onTarget, problem, set, size, sortable }: {
   set: DraftSet;
+  problem: Trouble;
   current: boolean;
   dimmed: boolean;
   sortable: boolean;
@@ -54,7 +57,9 @@ function SetRow({ current, dimmed, nodes, onPick, onTarget, set, size, sortable 
       >
         <icon.Icon aria-hidden='true' className='size-4 flex-none text-[var(--color-text-secondary)]' />
         <span className='min-w-0 flex-1 truncate font-medium'>{set.name}</span>
-        <span className={countFace}>{size.toLocaleString()}</span>
+        {problem
+          ? <span className='flex-none text-xs whitespace-nowrap text-[var(--color-warning-text)]'>{t(`rules.trouble.${problem}`)}</span>
+          : <span className={countFace}>{size.toLocaleString()}</span>}
       </button>
       <RuleTargetSelect label={t('rules.targetOf', { name: set.name })} nodes={nodes} onChange={onTarget} value={set.target} />
     </li>
@@ -67,7 +72,8 @@ function SetRow({ current, dimmed, nodes, onPick, onTarget, set, size, sortable 
  * search the sets drag into a new order by their grips.
  */
 export function RuleSetList({
-  current, final, hit, nodes, onFinal, onMove, onPick, onPickRest, onTarget, restCurrent, searching, sets, size,
+  current, final, hit, nodes, onFinal, onMove, onPick, onPickRest, onTarget,
+  restCurrent, searching, sets, size, trouble,
 }: {
   sets: DraftSet[];
   final: RuleTarget;
@@ -79,6 +85,8 @@ export function RuleSetList({
   searching: boolean;
   nodes: TargetNodes;
   size: SetSize;
+  /** What goes wrong for a set at some entry, as the panel found for the saved rules. */
+  trouble: (set: DraftSet) => Trouble;
   onPick: (key: string) => void;
   onPickRest: () => void;
   onTarget: (key: string, target: RuleTarget) => void;
@@ -125,6 +133,7 @@ export function RuleSetList({
                       nodes={nodes}
                       onPick={() => onPick(set.key)}
                       onTarget={target => onTarget(set.key, target)}
+                      problem={trouble(set)}
                       set={set}
                       size={size(set)}
                       sortable={!searching}

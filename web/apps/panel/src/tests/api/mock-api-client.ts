@@ -13,6 +13,7 @@ import type {
   FleetStatus,
   MetricsHistory,
   MetricsSnapshot,
+  Network,
   NodeSettings,
   Rules,
   RuntimeHistoryPage,
@@ -164,12 +165,19 @@ export const testRules: Rules = {
       name: 'Streaming',
       lines: [{ kind: 'domain_suffix', value: 'netflix.com' }, { kind: 'list', value: 'geosite:netflix' }],
       target: { kind: 'auto' },
+      exceptions: [],
     },
-    { id: 'rule_set_direct', icon: 'layers', name: 'Direct', lines: [{ kind: 'domain_suffix', value: 'cn' }], target: { kind: 'direct' } },
+    { id: 'rule_set_direct', icon: 'layers', name: 'Direct', lines: [{ kind: 'domain_suffix', value: 'cn' }], target: { kind: 'direct' }, exceptions: [] },
   ],
   final: { kind: 'auto' },
   lists: [{ source: 'geosite:netflix', entry_count: 1200, fetched_at: '2026-08-26T07:00:00Z', last_attempt_at: '2026-08-26T07:00:00Z' }],
   updated_at: '2026-08-26T07:00:00.000000001Z',
+};
+
+export const testNetwork: Network = {
+  entries: [],
+  inbounds: [],
+  restart_required: [],
 };
 
 export const testSubscriptionProfile: SubscriptionProfile = {
@@ -393,10 +401,14 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     rollbackRuntime: vi.fn<ApiClient['rollbackRuntime']>(),
     getRules: vi.fn<ApiClient['getRules']>().mockResolvedValue(testRules),
     saveRules: vi.fn<ApiClient['saveRules']>().mockImplementation(async input => ({
-      ...testRules, sets: input.sets.map((set, index) => ({ ...set, id: set.id || `rule_set_${index}` })), final: input.final,
+      ...testRules, sets: input.sets.map((set, index) => ({ ...set, id: set.id || `rule_set_${index}`, exceptions: set.exceptions ?? [] })), final: input.final,
       updated_at: '2026-08-26T08:00:00.000000001Z',
     })),
     matchRule: vi.fn<ApiClient['matchRule']>().mockResolvedValue({ target: { kind: 'auto' } }),
+    getNetwork: vi.fn<ApiClient['getNetwork']>().mockResolvedValue(testNetwork),
+    updateNetworkInbound: vi.fn<ApiClient['updateNetworkInbound']>().mockImplementation(async (nodeID, input) => ({
+      node_id: nodeID, host: '', in_use: true, ...input,
+    })),
     getSubscriptionProfile: vi.fn<ApiClient['getSubscriptionProfile']>().mockResolvedValue(testSubscriptionProfile),
     saveSubscriptionProfile: vi.fn<ApiClient['saveSubscriptionProfile']>().mockImplementation(async input => ({
       ...input, updated_at: '2026-08-26T08:00:00.000000001Z',

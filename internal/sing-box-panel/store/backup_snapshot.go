@@ -44,9 +44,9 @@ var Categories = []Category{CategoryNodes, CategorySubscriptions, CategoryRuleSe
 // categoryTables are the tables of each category. Every table of the panel
 // database belongs to one category or to installationTables.
 var categoryTables = map[Category][]string{
-	CategoryNodes:         {"fleet_identity", "nodes", "node_enrollments", "canonical_revisions", "node_configurations"},
+	CategoryNodes:         {"fleet_identity", "nodes", "node_enrollments", "canonical_revisions", "node_configurations", "network_inbounds"},
 	CategorySubscriptions: {"subscription_sources", "subscription_nodes", "subscription_profile", "subscription_entries"},
-	CategoryRuleSets:      {"rule_sets", "rule_final", "rule_lists"},
+	CategoryRuleSets:      {"rule_sets", "rule_final", "rule_lists", "rule_set_exceptions"},
 	CategoryKeys:          {"subscription_tokens", "subscription_token_secrets"},
 	CategoryHistory:       {"runtime_transitions", trafficSamplesTable, "traffic_checkpoint", "traffic_days", "traffic_periods"},
 }

@@ -128,6 +128,9 @@ var routes = []route{
 	{http.MethodPut, "/rules", "saveRules", accessSession, (*Handler).saveRules},
 	{http.MethodGet, "/rules/match", "matchRule", accessSession, (*Handler).matchRule},
 
+	{http.MethodGet, "/network", "getNetwork", accessSession, (*Handler).getNetwork},
+	{http.MethodPut, "/network/inbounds/{nodeId}", "updateNetworkInbound", accessSession, withPathValue("nodeId", (*Handler).updateNetworkInbound)},
+
 	{http.MethodGet, "/subscription/profile", "getSubscriptionProfile", accessSession, (*Handler).getSubscriptionProfile},
 	{http.MethodPut, "/subscription/profile", "saveSubscriptionProfile", accessSession, (*Handler).saveSubscriptionProfile},
 	{http.MethodGet, "/subscription/preview", "previewSubscription", accessSession, (*Handler).previewSubscription},

@@ -67,6 +67,7 @@ func New(database *store.Store, configuration settings.Settings, options Options
 	}
 	panelReleases := releases.New(options.Build, configuration.DataDir, panelSettings, records, releaseOptions)
 	subscriptions := subscription.New(database, panelSettings, records, subscription.Options{})
+	configs.SetNetwork(subscriptions)
 	nodes = fleet.New(database, panelSettings, records, configs, cores, fleet.Options{
 		Build: options.Build, Releases: panelReleases, PublicationChanged: subscriptions.RequestPoolSync,
 	})

@@ -52,7 +52,12 @@ func (application *Service) SaveRules(ctx context.Context, request SaveRulesRequ
 		if err != nil {
 			return Rules{}, err
 		}
-		stored.Sets = append(stored.Sets, store.RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines, Target: storeTarget(set.Target)})
+		exceptions := make([]store.RuleException, 0, len(set.Exceptions))
+		for _, exception := range set.Exceptions {
+			exceptions = append(exceptions, store.RuleException{EntryNodeID: exception.EntryNodeID, Target: storeTarget(exception.Target)})
+		}
+		stored.Sets = append(stored.Sets, store.RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines,
+			Target: storeTarget(set.Target), Exceptions: exceptions})
 	}
 	if _, err := application.database.ReplaceRules(ctx, stored, request.ExpectedUpdatedAt, sources, application.now().UTC()); err != nil {
 		return Rules{}, err

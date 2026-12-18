@@ -322,10 +322,11 @@ func (service *Service) forCore(ctx context.Context, nodeID, artifactID string) 
 	}
 }
 
-// configuration returns the node's saved revision as a command carries it,
-// once validate accepts it.
+// configuration returns the revision the panel sends the node, its saved
+// revision with the network's part, as a command carries it, once validate
+// accepts it.
 func (service *Service) configuration(ctx context.Context, nodeID string, validate func(store.CanonicalRevision) error) (*nodeapi.ConfigurationRevision, error) {
-	revision, fileRevision, err := service.configs.CurrentRevision(ctx, nodeID)
+	revision, fileRevision, err := service.configs.EffectiveRevision(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}

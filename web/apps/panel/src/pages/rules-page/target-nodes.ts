@@ -1,16 +1,24 @@
-import type { SubscriptionNode } from '@/api/api-client';
+import type { FleetStatus, SubscriptionNode } from '@/api/api-client';
 
-/** The pool's nodes as targets: the fleet's inbounds, then the imported ones. */
-export interface TargetNodes {
-  own: SubscriptionNode[];
-  imported: SubscriptionNode[];
-  byID: ReadonlyMap<string, SubscriptionNode>;
+/** A node a rule set's traffic can leave the network at. */
+export interface TargetNode {
+  id: string;
+  name: string;
+  /** What tells it apart in a list: an imported node's protocol. */
+  detail: string;
 }
 
-export function targetNodes(pool: readonly SubscriptionNode[]): TargetNodes {
-  return {
-    own: pool.filter(node => node.origin.kind === 'inbound'),
-    imported: pool.filter(node => node.origin.kind !== 'inbound'),
-    byID: new Map(pool.map(node => [node.id, node])),
-  };
+/** The nodes targets name: the fleet's machines, then the imported nodes. */
+export interface TargetNodes {
+  own: TargetNode[];
+  imported: TargetNode[];
+  byID: ReadonlyMap<string, TargetNode>;
+}
+
+export function targetNodes(fleet: FleetStatus['items'], pool: readonly SubscriptionNode[]): TargetNodes {
+  const own = fleet.map(({ node }) => ({ id: node.id, name: node.name, detail: '' }));
+  const imported = pool
+    .filter(node => node.origin.kind !== 'inbound')
+    .map(node => ({ id: node.id, name: node.display_name, detail: node.protocol }));
+  return { own, imported, byID: new Map([...own, ...imported].map(node => [node.id, node])) };
 }

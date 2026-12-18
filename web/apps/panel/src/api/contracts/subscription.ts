@@ -2,7 +2,13 @@ import type { SubscriptionClient } from '../generated';
 
 export type {
   CreatedSubscriptionToken,
+  Network,
+  NetworkEntry,
+  NetworkInbound,
+  NetworkInboundUpdate,
+  NetworkRoute,
   NodePublication,
+  RuleException,
   RuleLine,
   RuleListStatus,
   RuleMatch,

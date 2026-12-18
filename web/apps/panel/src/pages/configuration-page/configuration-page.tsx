@@ -203,7 +203,7 @@ export function ConfigurationPage() {
       : invalid
         ? t('configuration.file.savedInvalid')
         : runtime?.observation_state === 'running' && runtime.loaded_canonical_revision_id !== undefined
-          ? t(runtime.loaded_canonical_revision_id === file?.canonical_revision_id
+          ? t(runtime.loaded_canonical_revision_id === (file?.effective_revision_id ?? file?.canonical_revision_id)
               ? 'configuration.file.loaded'
               : 'configuration.file.restartRequired')
           : runtime?.observation_state === 'stopped'

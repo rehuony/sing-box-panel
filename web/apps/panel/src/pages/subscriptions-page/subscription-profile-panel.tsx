@@ -20,6 +20,7 @@ import { IssueList } from '@/components/issue-list';
 import { IconAction } from '@/components/icon-action';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
+import { remindRestart } from '@/components/status-line';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
@@ -115,6 +116,8 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
       cache.setQueryData(['profile'], result);
       setDraft(null);
       toast.add({ title: t('subscriptions.profile.saved'), type: 'success' });
+      // The entries decide which nodes the network links.
+      void remindRestart({ cache, client, t });
     },
     onError: (error) => {
       if (error instanceof ApiRequestError && error.status === 412) {

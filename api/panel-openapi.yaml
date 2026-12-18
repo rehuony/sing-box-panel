@@ -1189,8 +1189,11 @@ paths:
         ID is new and gets one. Lines are normalized: domains are lowercased,
         a suffix loses its leading dot and an address becomes a range. A list
         the sets no longer name is forgotten, and one they newly name is
-        downloaded in the background. A target naming a pool node that is
-        gone answers 422 subscription_reference_invalid.
+        downloaded in the background. A target naming neither a fleet node
+        nor an imported pool node, or an exception naming an entry that is no
+        fleet node, answers 422 subscription_reference_invalid. Saving changes
+        the configuration the panel sends the network's nodes; each runs it
+        from its next restart (see /network).
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRFToken"
@@ -1222,6 +1225,50 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/RuleMatch"}}}
         default:
           $ref: "#/components/responses/Problem"
+  /network:
+    get:
+      operationId: getNetwork
+      description: >-
+        The node network the rules and the subscription configuration make.
+        Clients send direct and block traffic themselves and hand the rest to
+        an entry, a fleet node that publishes the inbounds they enter at. The
+        entry sends each rule set's traffic out of itself, out of another fleet
+        node over a VLESS Reality link to that node's network inbound, or out
+        of an imported node it connects to. Reading the network gives each
+        fleet node an entry sends traffic to its network inbound, on a free
+        port with a new identity, if it has none. restart_required names the
+        fleet nodes that run a configuration other than the one the panel
+        would send them now.
+      responses:
+        "200":
+          description: The entries, their routes and the network inbounds.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Network"}}}
+        default:
+          $ref: "#/components/responses/Problem"
+  /network/inbounds/{nodeId}:
+    put:
+      operationId: updateNetworkInbound
+      description: >-
+        Changes the port a fleet node's network inbound listens on and the
+        site whose TLS handshake it borrows. Entries reach it there from their
+        next restart, and the node from its own.
+      parameters:
+        - name: nodeId
+          in: path
+          required: true
+          schema: {type: string}
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NetworkInboundUpdate"}
+      responses:
+        "200":
+          description: The network inbound.
+          content: {application/json: {schema: {$ref: "#/components/schemas/NetworkInbound"}}}
+        default:
+          $ref: "#/components/responses/Problem"
   /subscription/nodes:
     get:
       operationId: listSubscriptionNodes
@@ -1230,10 +1277,11 @@ paths:
         nodes publish and every node their sources keep after filtering. The pool
         is synchronized when a node applies a configuration, changes its public
         host or is deleted, and when a source's content, filter or existence
-        changes. A node that disappears is deleted: an entry that named it is
-        dropped, a rule set sending traffic to it blocks, the rest of the traffic
-        goes direct, and it stops being a backup. New nodes are appended in
-        origin order.
+        changes. A node that disappears is deleted and an entry that named it
+        is dropped; when an imported node disappears, or a fleet node is
+        deleted, a rule set sending traffic to it blocks, the rest of the
+        traffic goes direct, it stops being a backup and its exceptions are
+        dropped. New nodes are appended in origin order.
       parameters:
         - $ref: "#/components/parameters/IfNoneMatch"
       responses:
@@ -2432,6 +2480,12 @@ components:
           maxLength: 2097152
         canonical_revision_id:
           type: string
+        effective_revision_id:
+          type: string
+          description: >-
+            The revision the panel sends the node: the saved one with what the
+            node network adds, or the saved one when the network adds nothing.
+            The node runs the saved configuration when it reports this one.
         syntax_valid:
           type: boolean
           description: Strict JSON object syntax only; does not imply sing-box check succeeded.
@@ -3525,24 +3579,37 @@ components:
       additionalProperties: false
       required: [kind]
       description: >-
-        Where matching traffic goes: through the entry the client picks,
-        straight from the client, nowhere, or to a pool node, with a backup
-        node the client falls back to. A removed node's set blocks, and the
-        rest of the traffic goes direct.
+        Where matching traffic goes: out of the entry the client picked,
+        straight from the client, nowhere, or out of one node, a fleet node or
+        an imported pool node, with a backup an entry turns to when it has no
+        way to the node. A removed node's set blocks, and the rest of the
+        traffic goes direct.
       properties:
         kind: {type: string, enum: [auto, direct, block, node]}
-        node_id: {type: string, description: The pool node; only and always with node.}
-        backup_node_id: {type: string, description: Another pool node; only with node.}
+        node_id: {type: string, description: A fleet node or an imported pool node; only and always with node.}
+        backup_node_id: {type: string, description: Another such node; only with node.}
+    RuleException:
+      type: object
+      additionalProperties: false
+      required: [entry_node_id, target]
+      description: >-
+        Where a rule set sends what enters at one entry in place of its
+        target: out of the entry (auto) or out of one node, without a backup.
+        An exception whose entry or node is removed is dropped.
+      properties:
+        entry_node_id: {type: string, description: The entry's fleet node.}
+        target: {$ref: "#/components/schemas/RuleTarget"}
     RuleSet:
       type: object
       additionalProperties: false
-      required: [id, name, icon, lines, target]
+      required: [id, name, icon, lines, target, exceptions]
       properties:
         id: {type: string, description: Empty or omitted for a new set.}
         name: {type: string, minLength: 1, maxLength: 128, description: Unique ignoring case.}
         icon: {$ref: "#/components/schemas/SubscriptionRuleSetIcon"}
         lines: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/RuleLine"}}
         target: {$ref: "#/components/schemas/RuleTarget"}
+        exceptions: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/RuleException"}}
     RuleListStatus:
       type: object
       additionalProperties: false
@@ -3582,7 +3649,65 @@ components:
               icon: {$ref: "#/components/schemas/SubscriptionRuleSetIcon"}
               lines: {type: array, maxItems: 5000, items: {$ref: "#/components/schemas/RuleLine"}}
               target: {$ref: "#/components/schemas/RuleTarget"}
+              exceptions: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/RuleException"}}
         final: {$ref: "#/components/schemas/RuleTarget"}
+    Network:
+      type: object
+      additionalProperties: false
+      required: [entries, inbounds, restart_required]
+      properties:
+        entries: {type: array, items: {$ref: "#/components/schemas/NetworkEntry"}}
+        inbounds: {type: array, items: {$ref: "#/components/schemas/NetworkInbound"}}
+        restart_required:
+          type: array
+          items: {type: string}
+          description: Fleet nodes, in name order, that run a revision other than the one the panel would send them now.
+    NetworkEntry:
+      type: object
+      additionalProperties: false
+      required: [node_id, inbound_tags, routes]
+      properties:
+        node_id: {type: string, description: The entry's fleet node.}
+        inbound_tags: {type: array, items: {type: string}, description: The inbounds clients enter at.}
+        routes:
+          type: array
+          description: Where the entry sends each rule set's traffic, in order, then the rest's.
+          items: {$ref: "#/components/schemas/NetworkRoute"}
+    NetworkRoute:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: >-
+        client is traffic the client sends direct or blocks; self leaves at
+        the entry as its own configuration routes it; node leaves at another
+        node; unreachable is traffic for a node the entry has no way to,
+        which leaves at the entry.
+      properties:
+        set_id: {type: string, description: Omitted for the rest of the traffic.}
+        kind: {type: string, enum: [client, self, node, unreachable]}
+        node_id: {type: string, description: "Where node traffic leaves, or the node unreachable traffic was for."}
+        backup: {type: boolean, description: The route goes to the target's backup.}
+        problem:
+          type: string
+          enum: [address_unavailable, protocol_unsupported, detour_unavailable]
+          description: Why the entry cannot reach the node.
+    NetworkInbound:
+      type: object
+      additionalProperties: false
+      required: [node_id, host, port, server_name, in_use]
+      properties:
+        node_id: {type: string}
+        host: {type: string, description: Where entries reach the node; empty without a public host or a reported public IP.}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        server_name: {type: string, description: The site whose TLS handshake the inbound borrows.}
+        in_use: {type: boolean, description: An entry sends traffic to the node now.}
+    NetworkInboundUpdate:
+      type: object
+      additionalProperties: false
+      required: [port, server_name]
+      properties:
+        port: {type: integer, minimum: 1, maximum: 65535}
+        server_name: {type: string, minLength: 1, maxLength: 253}
     RuleMatch:
       type: object
       additionalProperties: false

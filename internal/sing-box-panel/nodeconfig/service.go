@@ -19,6 +19,23 @@ type Service struct {
 	nativeSchemas nativeSchemaCache
 	now           func() time.Time
 	random        func([]byte) (int, error)
+	network       NetworkSource
+}
+
+// NetworkSource adds to a node's configuration what the node network takes
+// of it, and takes it out again.
+type NetworkSource interface {
+	// ComposeNetwork returns document with the network's part, canonical,
+	// or the same document when the network adds nothing.
+	ComposeNetwork(ctx context.Context, nodeID string, document []byte) ([]byte, error)
+	// StripNetwork removes the network's part from a document a node runs
+	// and reports whether there was any.
+	StripNetwork(document []byte) ([]byte, bool, error)
+}
+
+// SetNetwork makes every revision sent to a node carry the network's part.
+func (service *Service) SetNetwork(network NetworkSource) {
+	service.network = network
 }
 
 // keptRevisions is how many of each node's newest configuration revisions

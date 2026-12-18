@@ -3,12 +3,16 @@
 package nodeconfig
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
+	"github.com/rehuony/sing-box-panel/internal/database"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
 
@@ -16,10 +20,13 @@ var ErrConfigurationNotSaved = errors.New("no sing-box configuration has been sa
 
 // Content is always text, so invalid JSON and large numbers cross the browser
 // boundary without alteration. SyntaxValid does not claim binary validation.
+// EffectiveRevisionID is the revision the panel sends the node: the saved
+// one with the network's part, or the saved one itself.
 type ConfigurationFile struct {
 	Revision            int64      `json:"revision"`
 	Content             string     `json:"content"`
 	CanonicalRevisionID string     `json:"canonical_revision_id,omitempty"`
+	EffectiveRevisionID string     `json:"effective_revision_id,omitempty"`
 	SyntaxValid         bool       `json:"syntax_valid"`
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
@@ -43,7 +50,21 @@ func (application *Service) ConfigurationFile(ctx context.Context, nodeID string
 	if err != nil {
 		return ConfigurationFile{}, err
 	}
-	return configurationFileView(file), nil
+	return application.fileView(ctx, nodeID, file), nil
+}
+
+// fileView is a saved file with the revision the panel sends for it.
+func (application *Service) fileView(ctx context.Context, nodeID string, file store.ConfigurationFile) ConfigurationFile {
+	view := configurationFileView(file)
+	if view.CanonicalRevisionID != "" {
+		// A configuration the network cannot join keeps its own revision
+		// here; sending it reports why.
+		view.EffectiveRevisionID = view.CanonicalRevisionID
+		if effective, _, err := application.effectiveRevision(ctx, nodeID, false); err == nil {
+			view.EffectiveRevisionID = effective.ID
+		}
+	}
+	return view
 }
 
 func (application *Service) SaveConfigurationFile(ctx context.Context, nodeID string, input ConfigurationFileWrite) (ConfigurationFile, error) {
@@ -55,7 +76,7 @@ func (application *Service) SaveConfigurationFile(ctx context.Context, nodeID st
 	if err != nil {
 		return ConfigurationFile{}, err
 	}
-	return configurationFileView(file), nil
+	return application.fileView(ctx, nodeID, file), nil
 }
 
 // reportedRevisionID matches the revision IDs the panel issues.
@@ -64,8 +85,15 @@ var reportedRevisionID = regexp.MustCompile(`^rev_[0-9a-f]{32}$`)
 // SeedConfigurationFile saves the configuration nodeID already runs as its
 // file, under the revision ID the node reports for it, so the panel holds the
 // revision the node applies and publishes its inbounds without a restart. A
-// malformed ID, or one the panel already uses, is replaced by a new one.
+// malformed ID, or one the panel already uses, is replaced by a new one, and
+// so is the ID of a configuration that carried the network's part, which the
+// file leaves out.
 func (application *Service) SeedConfigurationFile(ctx context.Context, nodeID string, expected int64, revisionID, content string) (ConfigurationFile, error) {
+	if application.network != nil {
+		if stripped, removed, err := application.network.StripNetwork([]byte(content)); err == nil && removed {
+			content, revisionID = string(stripped), ""
+		}
+	}
 	update, err := store.NewConfigurationFileUpdate(application.random, application.now(), expected, content)
 	if err != nil {
 		return ConfigurationFile{}, err
@@ -83,7 +111,7 @@ func (application *Service) SeedConfigurationFile(ctx context.Context, nodeID st
 	if err != nil {
 		return ConfigurationFile{}, err
 	}
-	return configurationFileView(file), nil
+	return application.fileView(ctx, nodeID, file), nil
 }
 
 // CurrentRevision returns the revision of nodeID's saved file, which must
@@ -101,4 +129,64 @@ func (application *Service) CurrentRevision(ctx context.Context, nodeID string) 
 	}
 	revision, err := application.database.GetCanonicalRevision(ctx, file.CanonicalRevisionID)
 	return revision, file.Revision, err
+}
+
+// EffectiveRevision returns the revision the panel sends nodeID: its saved
+// revision with the network's part, recorded once, or the saved revision
+// when the network adds nothing; and the file revision it belongs to.
+func (application *Service) EffectiveRevision(ctx context.Context, nodeID string) (store.CanonicalRevision, int64, error) {
+	return application.effectiveRevision(ctx, nodeID, true)
+}
+
+func (application *Service) effectiveRevision(ctx context.Context, nodeID string, record bool) (store.CanonicalRevision, int64, error) {
+	base, fileRevision, err := application.CurrentRevision(ctx, nodeID)
+	if err != nil || application.network == nil {
+		return base, fileRevision, err
+	}
+	composed, err := application.network.ComposeNetwork(ctx, nodeID, base.Document)
+	if err != nil {
+		return store.CanonicalRevision{}, 0, err
+	}
+	if bytes.Equal(composed, base.Document) {
+		return base, fileRevision, nil
+	}
+	digest := sha256.New()
+	digest.Write([]byte(base.ID))
+	digest.Write([]byte{0})
+	digest.Write(composed)
+	id := "rev_" + hex.EncodeToString(digest.Sum(nil))[:32]
+	if !record {
+		return store.CanonicalRevision{ID: id, ParentID: base.ID, Document: composed}, fileRevision, nil
+	}
+	commandID, err := database.NewID(application.random, "cmd")
+	if err != nil {
+		return store.CanonicalRevision{}, 0, err
+	}
+	revision, err := application.database.SaveComposedRevision(ctx, nodeID, base.ID, store.NewCanonicalRevision{
+		ID: id, SchemaVersion: configuration.SchemaVersion, Document: composed, CommandID: commandID, CreatedAt: application.now(),
+	})
+	return revision, fileRevision, err
+}
+
+// RestartRequired returns the fleet nodes running a revision other than the
+// one the panel would send them now, in name order.
+func (application *Service) RestartRequired(ctx context.Context) ([]string, error) {
+	nodes, err := application.database.NetworkNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pending := []string{}
+	for _, node := range nodes {
+		if node.AppliedRevisionID == "" {
+			continue
+		}
+		effective, _, err := application.effectiveRevision(ctx, node.ID, false)
+		if err != nil {
+			continue
+		}
+		if effective.ID != node.AppliedRevisionID {
+			pending = append(pending, node.ID)
+		}
+	}
+	return pending, nil
 }

@@ -20,6 +20,9 @@ import type {
 } from './contracts/core';
 import type {
   CreatedSubscriptionToken,
+  Network,
+  NetworkInbound,
+  NetworkInboundUpdate,
   RuleMatch,
   Rules,
   RulesSave,
@@ -135,6 +138,8 @@ export interface ApiClient {
   panelBackupDownloadUrl: (name: string) => string;
   /** The rule list with the state of the remote lists it names. */
   getRules: (signal?: AbortSignal) => Promise<Rules>;
+  /** The entries, where each sends every rule set's traffic, the network inbounds and the nodes to restart. */
+  getNetwork: (signal?: AbortSignal) => Promise<Network>;
   /** Asks this client's node to update itself to the panel's release. */
   updateNode: (signal?: AbortSignal) => Promise<NodeUpdate>;
   getSession: (signal?: AbortSignal) => Promise<Session | null>;
@@ -142,9 +147,9 @@ export interface ApiClient {
   /** Every node with its metrics, for the fleet overview. */
   getFleetStatus: (signal?: AbortSignal) => Promise<FleetStatus>;
   getMetrics: (signal?: AbortSignal) => Promise<MetricsSnapshot>;
+
   /** Asks the panel to restart; it answers with the start of the process that stops. */
   restartPanel: (signal?: AbortSignal) => Promise<SystemRestart>;
-
   startRuntime: (signal?: AbortSignal) => Promise<RuntimeStatus>;
   getNodeSettings: (signal?: AbortSignal) => Promise<NodeSettings>;
   /** The panel's build and platform, and when its process started. */
@@ -165,8 +170,8 @@ export interface ApiClient {
   deleteNode: (nodeID: string, signal?: AbortSignal) => Promise<void>;
   /** The backups in the panel's data directory, newest first. */
   listPanelBackups: (signal?: AbortSignal) => Promise<PanelBackupList>;
-  login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
 
+  login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
   /** Where the saved rules take traffic to a domain or an address. */
   matchRule: (target: string, signal?: AbortSignal) => Promise<RuleMatch>;
@@ -204,9 +209,9 @@ export interface ApiClient {
   refreshCatalog: (force?: boolean, signal?: AbortSignal) => Promise<CatalogRefresh>;
   /** Saves the sources' order; ids must be every source once, or they changed and it answers 409. */
   setSubscriptionSourceOrder: (ids: string[], signal?: AbortSignal) => Promise<void>;
-
   /** Deletes the node's runtime states except the current one; log entries stay. */
   renameNode: (nodeID: string, name: string, signal?: AbortSignal) => Promise<FleetNode>;
+
   saveNodeSettings: (input: NodeSettings, signal?: AbortSignal) => Promise<NodeSettings>;
   /** Issues a new one-time enrollment code; the node's current key stays valid until it is redeemed. */
   createNodeEnrollment: (nodeID: string, signal?: AbortSignal) => Promise<NodeEnrollment>;
@@ -247,12 +252,14 @@ export interface ApiClient {
     filter?: CoreArtifactFilter,
     signal?: AbortSignal,
   ) => Promise<CoreArtifactPage>;
-
   readCoreLog: (file: string, offset?: number, generation?: string, signal?: AbortSignal) => Promise<CoreLogChunk>;
+
   applyPanelRestore: (id: string, input: PanelRestoreApply, signal?: AbortSignal) => Promise<PanelRestoreRequested>;
   /** Backs up the current state and applies the staged restore as the panel restarts. */
   /** Counts what restoring categories of a staged restore changes beyond them; changes nothing. */
   planPanelRestore: (id: string, input: PanelRestorePlanRequest, signal?: AbortSignal) => Promise<PanelRestorePlan>;
+  /** Moves a fleet node's network inbound to another port or handshake site. */
+  updateNetworkInbound: (nodeID: string, input: NetworkInboundUpdate, signal?: AbortSignal) => Promise<NetworkInbound>;
 
   savePanelSettings: (
     input: PanelSettingsWrite,

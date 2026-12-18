@@ -58,14 +58,15 @@ func testProfileInput(nodes []RenderNode) ProfileInput {
 			{ID: "gone", Name: "Gone", Icon: "layers", Lines: []RuleLine{{LineDomain, "gone.example"}}, Target: RuleTarget{Kind: TargetNode, NodeID: "sn_missing"}},
 		},
 		Final:    RuleTarget{Kind: TargetAuto},
-		RuleBase: "https://panel.example/sub/KEY/rules/", EntryName: "Entry", RestName: "Rest",
+		RuleBase: "https://panel.example/sub/KEY/rules/", EntryName: "Entry",
 	}
 }
 
 // TestProfileRoutesEveryClientByOneRuleList renders one rule list for each
-// client: entries in a group, a node with a backup in a fallback group, a
-// set with a list as a rule set the client downloads from the panel, other
-// sets as rules, and a missing node as blocking.
+// client: the entries in a group, which takes every set an entry sends on,
+// a set with a list as a rule set the client downloads from the panel, other
+// sets as rules, and no set after the last one that sends traffic elsewhere
+// than the rest.
 func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 	nodes := testProfilePool(t)
 	input := testProfileInput(nodes)
@@ -91,7 +92,7 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 			groups[outbound["tag"].(string)] = outbound["outbounds"].([]any)
 		}
 	}
-	if len(groups) != 2 || len(groups["Entry"]) != 2 || len(groups["AI  chat"]) != 2 || singBox.Route.Final != "Entry" {
+	if len(groups) != 1 || len(groups["Entry"]) != 2 || singBox.Route.Final != "Entry" {
 		t.Fatalf("sing-box groups = %v, final %q", groups, singBox.Route.Final)
 	}
 	if len(singBox.Route.RuleSet) != 1 || singBox.Route.RuleSet[0]["url"] != "https://panel.example/sub/KEY/rules/ai.json" || singBox.Route.RuleSet[0]["format"] != "source" {
@@ -100,16 +101,18 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 	rules, _ := json.Marshal(singBox.Route.Rules)
 	for _, want := range []string{
 		`{"action":"reject","domain_suffix":["ads.example","track.example"]}`,
-		`{"action":"route","outbound":"AI  chat","rule_set":["AI  chat"]}`,
+		`{"action":"route","outbound":"Entry","rule_set":["AI  chat"]}`,
 		`{"action":"route","ip_cidr":["10.1.0.0/16"],"outbound":"direct"}`,
-		`{"action":"reject","domain":["gone.example"]}`,
 		`{"action":"reject","protocol":["stun"]}`,
 	} {
 		if !strings.Contains(string(rules), want) {
 			t.Errorf("sing-box rules lack %s: %s", want, rules)
 		}
 	}
-	if result.NodeCount != 4 || !result.Carries(nodes[0].ID) || !result.Carries(nodes[3].ID) {
+	if strings.Contains(string(rules), "gone.example") {
+		t.Errorf("sing-box wrote a set the rest of the traffic takes anyway: %s", rules)
+	}
+	if result.NodeCount != 2 || !result.Carries(nodes[1].ID) || result.Carries(nodes[2].ID) {
 		t.Fatalf("sing-box carries %d nodes", result.NodeCount)
 	}
 
@@ -125,14 +128,14 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 	if err := yaml.Unmarshal(result.Content, &mihomo); err != nil {
 		t.Fatal(err)
 	}
-	if len(mihomo.Groups) != 2 || mihomo.Groups[0]["type"] != "url-test" || mihomo.Groups[1]["type"] != "fallback" {
+	if len(mihomo.Groups) != 1 || mihomo.Groups[0]["type"] != "url-test" {
 		t.Fatalf("mihomo groups = %v", mihomo.Groups)
 	}
 	if provider := mihomo.Providers["AI  chat"]; provider["behavior"] != "classical" || provider["url"] != "https://panel.example/sub/KEY/rules/ai.list" {
 		t.Fatalf("mihomo providers = %v", mihomo.Providers)
 	}
-	for _, want := range []string{"DOMAIN-SUFFIX,ads.example,REJECT", "RULE-SET,AI  chat,AI  chat,no-resolve", "IP-CIDR,10.1.0.0/16,DIRECT,no-resolve",
-		"DOMAIN,gone.example,REJECT", "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve", "MATCH,Entry"} {
+	for _, want := range []string{"DOMAIN-SUFFIX,ads.example,REJECT", "RULE-SET,AI  chat,Entry,no-resolve", "IP-CIDR,10.1.0.0/16,DIRECT,no-resolve",
+		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve", "MATCH,Entry"} {
 		if !slices.Contains(mihomo.Rules, want) {
 			t.Errorf("mihomo rules lack %s: %v", want, mihomo.Rules)
 		}
@@ -143,7 +146,7 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 		t.Fatal(err)
 	}
 	loon := string(result.Content)
-	for _, want := range []string{"Entry = url-test,", "AI  chat = fallback,", "https://panel.example/sub/KEY/rules/ai.list,policy=AI  chat,tag=AI  chat,enabled=true",
+	for _, want := range []string{"Entry = url-test,", "https://panel.example/sub/KEY/rules/ai.list,policy=Entry,tag=AI  chat,enabled=true",
 		"DOMAIN-KEYWORD", "FINAL,Entry", "disable-stun = true", "bypass-tun = "} {
 		if want == "DOMAIN-KEYWORD" {
 			if strings.Contains(loon, want) {

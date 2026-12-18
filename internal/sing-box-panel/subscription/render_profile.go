@@ -43,10 +43,8 @@ type ProfileInput struct {
 	// RuleBase is the URL a rule set's ID and its extension follow to name
 	// where clients download its matches.
 	RuleBase string `json:"rule_base"`
-	// EntryName names the entry group and RestName the group of the rest of
-	// the traffic when it has a backup.
+	// EntryName names the entry group.
 	EntryName string `json:"entry_name"`
-	RestName  string `json:"rest_name"`
 }
 
 // ruleFileExtension is the extension of a rule set file a client reads.
@@ -64,9 +62,9 @@ var defaultHealthCheck = struct {
 }{"https://www.gstatic.com/generate_204", 300, 50}
 
 // RenderProfile renders a subscription for a client from the pool, in pool
-// order. It publishes only the nodes the entries, rule sets and the rest of
-// the traffic name. It performs no I/O; a target whose node the client
-// cannot take blocks rather than silently taking another path.
+// order. It publishes only the entries: a client decides only what goes
+// direct and what it blocks, and hands everything else to its entry, which
+// sends it on to the node the rules name. It performs no I/O.
 func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) (RenderResult, error) {
 	if format != RenderFormatSingBox && format != RenderFormatMihomo && format != RenderFormatLoon {
 		return RenderResult{}, policyError("client", "unsupported_client")
@@ -85,20 +83,8 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 	for _, id := range entries {
 		published[id] = true
 	}
-	// Group names come first, so a node never takes one.
+	// The group name comes first, so a node never takes it.
 	entryName := b.claim(input.EntryName, "Entry")
-	backupNames := make([]string, len(input.Sets))
-	for index, set := range input.Sets {
-		published[set.Target.NodeID], published[set.Target.BackupNodeID] = true, true
-		if set.Target.BackupNodeID != "" {
-			backupNames[index] = b.claim(set.Name, "Rules")
-		}
-	}
-	published[input.Final.NodeID], published[input.Final.BackupNodeID] = true, true
-	restName := ""
-	if input.Final.BackupNodeID != "" {
-		restName = b.claim(input.RestName, "Rest")
-	}
 	values, ids, skipped, err := prepareNodes(nodes, format, published, b.used)
 	if err != nil {
 		return RenderResult{}, err
@@ -137,10 +123,18 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 	}
 	b.entry = b.group(entryName, entryType, entryMembers)
 	b.rules = append(b.rules, leadingRules(format, input)...)
+	final := b.exit(input.Final)
+	// The sets after the last one that sends traffic elsewhere than the rest
+	// goes add nothing a client would act on.
+	last := -1
 	for index, set := range input.Sets {
-		b.addSet(set, b.exit(set.Target, backupNames[index]), input.RuleBase)
+		if b.exit(set.Target) != final {
+			last = index
+		}
 	}
-	final := b.exit(input.Final, restName)
+	for _, set := range input.Sets[:last+1] {
+		b.addSet(set, b.exit(set.Target), input.RuleBase)
+	}
 
 	generated := map[string]any{}
 	switch format {
@@ -407,7 +401,6 @@ func (b *profileBuilder) group(name, kind string, members []string) string {
 			result["type"] = "selector"
 			result["default"] = members[0]
 		} else {
-			// sing-box has no fallback group; it takes the faster member.
 			result["type"] = "urltest"
 		}
 	} else {
@@ -428,30 +421,17 @@ func (b *profileBuilder) group(name, kind string, members []string) string {
 	return name
 }
 
-// exit is the name traffic to target takes. A node target with a backup
-// takes a fallback group of the two under groupName.
-func (b *profileBuilder) exit(target RuleTarget, groupName string) string {
+// exit is the name traffic to target takes: the entry group for traffic an
+// entry sends on.
+func (b *profileBuilder) exit(target RuleTarget) string {
 	switch target.Kind {
-	case TargetAuto:
+	case TargetAuto, TargetNode:
 		return b.entry
 	case TargetDirect:
 		if b.format == RenderFormatSingBox {
 			return "direct"
 		}
 		return "DIRECT"
-	case TargetNode:
-		members := []string{}
-		for _, id := range []string{target.NodeID, target.BackupNodeID} {
-			if name := b.names[id]; id != "" && name != "" {
-				members = append(members, name)
-			}
-		}
-		if len(members) == 2 {
-			return b.group(groupName, "fallback", members)
-		}
-		if len(members) == 1 {
-			return members[0]
-		}
 	}
 	return "REJECT"
 }

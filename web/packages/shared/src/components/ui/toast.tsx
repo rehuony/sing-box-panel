@@ -181,10 +181,23 @@ function fullText(value: React.ReactNode): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+/** The one action a toast offers, such as acting on what it reports, in the toast's own colour. */
+function ToastAction({ className, ...props }: ToastPrimitive.Action.Props) {
+  return (
+    <ToastPrimitive.Action
+      data-slot='toast-action'
+      render={<Button size='sm' variant='ghost' />}
+      className={cn('shrink-0 font-semibold text-current hover:bg-[var(--color-hover)] hover:text-current', className)}
+      {...props}
+    />
+  );
+}
+
 /**
  * The toasts: what happened in one line, then at most two lines of why, so
  * every toast keeps one size; text past that ends in an ellipsis, shown in
- * full on hover. Longer accounts belong in the run log or the page.
+ * full on hover. Longer accounts belong in the run log or the page. A toast
+ * may end in one action.
  */
 function ToastList() {
   const { toasts } = ToastPrimitive.useToastManager();
@@ -197,6 +210,7 @@ function ToastList() {
           <ToastTitle title={fullText(toastItem.title)} />
           <ToastDescription title={fullText(toastItem.description)} />
         </div>
+        {toastItem.actionProps ? <ToastAction /> : null}
         <ToastClose />
       </ToastContent>
     </Toast>

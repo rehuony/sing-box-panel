@@ -1,6 +1,7 @@
 import { cores } from './cores';
 import { login } from './login';
 import { rules } from './rules';
+import { network } from './network';
 import { notFound } from './not-found';
 import { dashboard } from './dashboard';
 import { telemetry } from './telemetry';
@@ -30,6 +31,7 @@ export const en = {
   language,
   theme,
   nav,
+  network,
   nodes,
   notFound,
   login,

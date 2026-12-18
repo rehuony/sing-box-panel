@@ -27,6 +27,7 @@ import { ApiRequestError } from '@/api/api-client';
 import { messageLine } from '@/utils/message-line';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
+import { remindRestart } from '@/components/status-line';
 import { LoadingState } from '@/components/loading-state';
 import { MAX_TAGS, TagInput } from '@/components/tag-input';
 import { useCurrentNode } from '@/stores/current-node.store';
@@ -34,6 +35,8 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
 import { useEnrollmentDialog } from '@/stores/enrollment-dialog.store';
 import { SettingsCard, SettingsCardState, SettingsField } from '@/components/settings-field';
+
+import { NodeNetworkCard } from './node-network-card';
 
 interface Draft {
   name: string;
@@ -102,9 +105,11 @@ function SettingsForm({ node, settings }: { node: FleetNode; settings: NodeSetti
       }
       if (nameChanged) await client.renameNode(node.id, value.name);
     },
-    onSuccess: () => {
+    onSuccess: (_, value) => {
       setMessage('');
       toast.add({ title: t('node.settings.saved'), type: 'success' });
+      // Entries reach the node at its public host.
+      if (value.publicHost.trim() !== saved.publicHost) void remindRestart({ cache, client, t });
     },
     onError: (error) => {
       setMessage(error instanceof ApiRequestError && error.status === 412
@@ -374,6 +379,8 @@ export function NodeSettingsPage() {
   const node = useCurrentNode();
   const client = useApiClient();
   const settings = useQuery(queries.nodeSettings(client));
+  const network = useQuery(queries.network(client));
+  const inbound = network.data?.inbounds.find(each => each.node_id === node.id);
   return (
     <section className='grid min-w-0 flex-none items-start gap-3 @5xl:grid-cols-2'>
       <h1 className='sr-only'>{t('node.tabs.settings')}</h1>
@@ -388,6 +395,7 @@ export function NodeSettingsPage() {
                   : <LoadingState className='min-h-0 flex-1' label={t('node.settings.loading')} fullScreen={false} />}
               </SettingsCardState>
             )}
+        {inbound ? <NodeNetworkCard inbound={inbound} key={`${inbound.port}:${inbound.server_name}`} /> : null}
       </div>
       <div className='flex min-w-0 flex-col gap-3'>
         <ProfileCard node={node} />

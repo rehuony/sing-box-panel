@@ -51,7 +51,6 @@ func saveCanonicalRevisionTx(
 		return CanonicalRevision{}, fmt.Errorf("read canonical head: %w", err)
 	}
 	actualHead := valueOrEmpty(currentHead)
-	sequence := int64(1)
 	if currentHead.Valid {
 		head, err := getCanonicalRevision(tx.QueryRowContext(
 			ctx,
@@ -64,10 +63,18 @@ func saveCanonicalRevisionTx(
 		if head.SHA256 == prepared.SHA256 {
 			return head, nil
 		}
-		sequence = head.Sequence + 1
 	}
-	prepared.Sequence = sequence
 	prepared.ParentID = actualHead
+	return insertCanonicalRevisionTx(ctx, tx, nodeID, prepared)
+}
+
+// insertCanonicalRevisionTx records prepared after the node's latest
+// revision, composed ones included.
+func insertCanonicalRevisionTx(ctx context.Context, tx *sql.Tx, nodeID string, prepared CanonicalRevision) (CanonicalRevision, error) {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(sequence), 0) + 1 FROM canonical_revisions WHERE node_id = ?`, nodeID).
+		Scan(&prepared.Sequence); err != nil {
+		return CanonicalRevision{}, fmt.Errorf("read canonical sequence: %w", err)
+	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO canonical_revisions(
@@ -87,6 +94,32 @@ func saveCanonicalRevisionTx(
 		return CanonicalRevision{}, fmt.Errorf("insert canonical revision: %w", err)
 	}
 	return prepared, nil
+}
+
+// SaveComposedRevision records revision, a node's saved revision parentID
+// with what the panel adds to it, unless its ID is recorded already, and
+// returns the recorded revision. A composed revision never becomes the
+// node's head.
+func (s *Store) SaveComposedRevision(ctx context.Context, nodeID, parentID string, revision NewCanonicalRevision) (CanonicalRevision, error) {
+	prepared, err := prepareCanonicalSave(revision)
+	if err != nil {
+		return CanonicalRevision{}, err
+	}
+	prepared.ParentID = parentID
+	var saved CanonicalRevision
+	err = s.WithTx(ctx, func(tx *sql.Tx) error {
+		existing, err := getCanonicalRevision(tx.QueryRowContext(ctx, `SELECT `+canonicalRevisionColumns+` FROM canonical_revisions WHERE id = ?`, prepared.ID))
+		if err == nil {
+			saved = existing
+			return nil
+		}
+		if !errors.Is(err, ErrCanonicalRevisionNotFound) {
+			return err
+		}
+		saved, err = insertCanonicalRevisionTx(ctx, tx, nodeID, prepared)
+		return err
+	})
+	return saved, err
 }
 
 func prepareCanonicalSave(

@@ -9,7 +9,7 @@ import { TestRouter } from '@/tests/test-router';
 import { ApiRequestError } from '@/api/api-client';
 import { RulesPage } from '@/pages/rules-page/rules-page';
 import { ApiClientProvider } from '@/api/api-client-context';
-import { createMockApiClient, testRules } from '@/tests/api/mock-api-client';
+import { createMockApiClient, testFleetStatus, testMetrics, testNetwork, testNode, testRules } from '@/tests/api/mock-api-client';
 
 function mount(client = createMockApiClient()) {
   render(<TestRouter initialEntries={['/rules']}><ApiClientProvider client={client}><RulesPage /></ApiClientProvider></TestRouter>);
@@ -51,7 +51,7 @@ describe('rules page', () => {
         .mockImplementation(async input => ({
           ...testRules,
           ...input,
-          sets: input.sets.map((set, index) => ({ ...set, id: set.id || `new_${index}` })),
+          sets: input.sets.map((set, index) => ({ ...set, id: set.id || `new_${index}`, exceptions: set.exceptions ?? [] })),
           updated_at: '2026-08-26T09:00:00Z',
         })),
       getRules: vi.fn()
@@ -78,5 +78,33 @@ describe('rules page', () => {
     await waitFor(() => expect(client.matchRule).toHaveBeenCalledWith('www.netflix.com', expect.any(AbortSignal)));
     const pane = await screen.findByRole('region', { name: 'Streaming' });
     await waitFor(() => expect(within(pane).getByText('netflix.com').closest('li')).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('sends a set elsewhere from one entry and shows the way it takes from the others', async () => {
+    const user = userEvent.setup();
+    const relay = { ...testNode, id: 'node_relay', name: 'relay' };
+    const client = mount(createMockApiClient({
+      getFleetStatus: vi.fn().mockResolvedValue({
+        items: [...testFleetStatus.items, { node: relay, metrics: testMetrics }],
+      }),
+      getNetwork: vi.fn().mockResolvedValue({
+        ...testNetwork,
+        entries: [testNode, relay].map(node => ({ node_id: node.id, inbound_tags: ['vless-in'], routes: [] })),
+      }),
+    }));
+    const pane = await screen.findByRole('region', { name: 'Streaming' });
+    await waitFor(() => expect(within(pane).getByRole('group', { name: 'The way from edge' }))
+      .toHaveTextContent('Entry; it leaves here'));
+
+    await user.click(within(pane).getByRole('button', { name: 'Send it elsewhere from one entry' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'relay' }));
+    expect(within(pane).getByText('Other entries')).toBeVisible();
+    await user.click(within(pane).getByRole('combobox', { name: 'Where Streaming goes from relay' }));
+    await user.click(await screen.findByRole('option', { name: 'edge' }));
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.saveRules).toHaveBeenCalledOnce());
+    expect(vi.mocked(client.saveRules).mock.calls[0][0].sets[0].exceptions)
+      .toEqual([{ entry_node_id: 'node_relay', target: { kind: 'node', node_id: 'node_edge' } }]);
   });
 });

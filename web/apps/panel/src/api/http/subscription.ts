@@ -2,6 +2,8 @@ import type { HttpApiContext } from './shared';
 import type {
   ApiClient,
   CreatedSubscriptionToken,
+  Network,
+  NetworkInbound,
   RuleMatch,
   Rules,
   SubscriptionNodeDetail,
@@ -31,6 +33,14 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
     },
     matchRule(target, signal) {
       return request<RuleMatch>(fetcher, `${baseUrl}/rules/match${buildQuery({ target })}`, { method: 'GET', signal });
+    },
+    getNetwork(signal) {
+      return request<Network>(fetcher, `${baseUrl}/network`, { method: 'GET', signal });
+    },
+    updateNetworkInbound(nodeID, input, signal) {
+      return request<NetworkInbound>(fetcher, `${baseUrl}/network/inbounds/${encodeURIComponent(nodeID)}`, {
+        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders(), signal,
+      });
     },
     getSubscriptionProfile(signal) {
       return request<SubscriptionProfile>(fetcher, `${baseUrl}/subscription/profile`, { method: 'GET', signal });

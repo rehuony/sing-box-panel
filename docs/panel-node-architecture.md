@@ -191,11 +191,14 @@ The panel's configuration for a node is authoritative. The first state report
 of each session carries the configuration of the bundle the node runs, if any;
 while the node's editable file is still the empty document it was created with,
 that report seeds it, so a node enrolled again keeps its configuration. The seed
-keeps the revision ID the node reports unless the panel already uses that ID,
+leaves out what the node network added and keeps the revision ID the node
+reports unless the panel already uses that ID or the network added something,
 so the node's inbounds stay published without a restart. After that, changes
 flow only from the panel, and the node records each revision under the panel's
-ID even when its document matches the one it runs. "Unapplied changes" means the panel's saved revision or selected core
-differs from what the node reports as applied.
+ID even when its document matches the one it runs. The panel sends the saved
+revision with the node network's part, a revision of its own derived from both.
+"Unapplied changes" means that revision or the selected core differs from what
+the node reports as applied.
 
 Both services use SQLite through `modernc.org/sqlite`, each with its own
 numbered migrations from a shared baseline format; neither converts a database

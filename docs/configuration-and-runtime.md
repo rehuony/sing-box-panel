@@ -50,7 +50,10 @@ The Web editor manages this document through `GET/PUT /api/v1/nodes/{nodeId}/con
 The numeric file revision is a compare-and-swap guard: `0` means no save yet,
 and enrolling a new node advances its file to `1`.
 Reads return the stored text exactly, including unfinished
-JSON, together with `revision`, `syntax_valid`, and `canonical_revision_id`.
+JSON, together with `revision`, `syntax_valid`, `canonical_revision_id`, and
+`effective_revision_id`, the revision the panel sends the node: the saved one
+with the [node network's](subscriptions-and-observability.md#node-network) part,
+or the saved one when the network adds nothing.
 A stale save fails instead of merging implicitly. The logical name `config.json`
 is not a filesystem path: the text lives in the `node_configurations` table of
 the panel's `panel.db`, and the file stays editable while the node is offline. There is no second writable runtime configuration
@@ -333,8 +336,8 @@ identity. A changed configuration cannot implicitly restart an already running
 core: use Restart. Restart always performs a real stop/start transition after
 preflight. A save alone never stops, starts or reloads a service. Runtime status
 returns `loaded_canonical_revision_id` only for a verified live process; the UI
-compares this identity with the saved file to distinguish loaded and
-restart-required states.
+compares this identity with the file's effective revision to distinguish loaded
+and restart-required states.
 Rollback uses the previous immutable bundle and its corresponding configuration
 and binary evidence; it does not reinterpret current configuration.
 
@@ -599,9 +602,9 @@ categories chosen of what a backup holds:
 | Category | Holds |
 | --- | --- |
 | `settings` | The saved settings file |
-| `nodes` | The panel identity nodes trust, the nodes, their enrollments and configurations |
+| `nodes` | The panel identity nodes trust, the nodes, their enrollments, configurations and network inbounds |
 | `subscriptions` | Subscription sources, the node pool and the subscription configuration with its entries |
-| `rule_sets` | The rules: rule sets, where the rest of the traffic goes, and the downloaded lists |
+| `rule_sets` | The rules: rule sets with their exceptions, where the rest of the traffic goes, and the downloaded lists |
 | `keys` | Subscription keys |
 | `history` | Nodes' traffic and runtime records |
 

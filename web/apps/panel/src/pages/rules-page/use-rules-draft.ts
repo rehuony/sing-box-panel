@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import type { RuleLine, Rules, RuleSet, RuleTarget } from '@/api/api-client';
+import type { RuleException, RuleLine, Rules, RuleSet, RuleTarget } from '@/api/api-client';
 
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { toastFailure } from '@/components/error-notice';
+import { remindRestart } from '@/components/status-line';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 
 import { lineKey } from './rule-lines';
@@ -36,8 +37,14 @@ function sameLines(a: readonly RuleLine[], b: readonly RuleLine[]): boolean {
   return a.length === b.length && a.every((line, index) => lineKey(line) === lineKey(b[index]!));
 }
 
+export function sameExceptions(a: readonly RuleException[], b: readonly RuleException[]): boolean {
+  return a.length === b.length && a.every((each, index) =>
+    each.entry_node_id === b[index]!.entry_node_id && sameTarget(each.target, b[index]!.target));
+}
+
 function sameSet(a: RuleSet, b: RuleSet): boolean {
-  return a.name === b.name && a.icon === b.icon && sameTarget(a.target, b.target) && sameLines(a.lines, b.lines);
+  return a.name === b.name && a.icon === b.icon && sameTarget(a.target, b.target)
+    && sameExceptions(a.exceptions, b.exceptions) && sameLines(a.lines, b.lines);
 }
 
 /** Sets added, changed or removed, one for a new order and one for the rest of the traffic. */
@@ -72,14 +79,15 @@ export function useRulesDraft(saved: Rules | undefined) {
 
   const save = useMutation({
     mutationFn: (next: Draft) => client.saveRules({
-      sets: next.sets.map(({ icon, id, lines, name, target }) =>
-        ({ ...(id ? { id } : {}), icon, lines, name, target })),
+      sets: next.sets.map(({ exceptions, icon, id, lines, name, target }) =>
+        ({ ...(id ? { id } : {}), exceptions, icon, lines, name, target })),
       final: next.final,
     }, next.base),
     onSuccess: (rules) => {
       cache.setQueryData(['rules'], rules);
       setDraft(null);
       toast.add({ title: t('rules.saved'), type: 'success' });
+      void remindRestart({ cache, client, t });
     },
     onError: async (error) => {
       if (error instanceof ApiRequestError && error.status === 412) {
