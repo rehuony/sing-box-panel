@@ -121,7 +121,11 @@ type NetworkNode struct {
 
 // NetworkNodes reads every fleet node, ordered by name.
 func (s *Store) NetworkNodes(ctx context.Context) ([]NetworkNode, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, public_host, coalesce(reported_public_ip, ''), coalesce(applied_revision_id, '')
+	return readNetworkNodes(ctx, s.db)
+}
+
+func readNetworkNodes(ctx context.Context, q queryer) ([]NetworkNode, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, name, public_host, coalesce(reported_public_ip, ''), coalesce(applied_revision_id, '')
 	    FROM nodes ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list network nodes: %w", err)

@@ -116,8 +116,7 @@ so manually refresh an existing subscription to see it immediately.
 The pool is the one list of nodes subscriptions publish: every inbound the
 fleet's nodes publish and every node a source's filter keeps. It has no manual
 nodes, enable switches or hidden flags. A node in the pool can be published, and
-the configuration's entries and the rules choose which nodes a subscription
-carries. The nodes window's imported tab shows the sources' nodes as cards in
+the client's table in the routing chooses which nodes a subscription carries. The nodes window's imported tab shows the sources' nodes as cards in
 the pool's saved order, without pagination; dragging a card saves the new order
 and the fleet's nodes keep their places.
 
@@ -131,7 +130,7 @@ same origin it continues: the node with the same key and outbound, then one with
 the same outbound, then one with the same key. A node therefore keeps its ID
 when its provider renames it, when one of two nodes with the same name goes, and
 when its address or credential changes; only a node whose key and outbound both
-change at once is new. Order, display name, entries and rule targets that name
+change at once is new. Order, display name, and the groups and lines that name
 an imported node all refer to the ID.
 
 A node's display name is the name every subscription publishes it under and the only
@@ -158,10 +157,8 @@ synchronization whose inputs are those of the last one returns without reading
 any source. Synchronization
 
 1. computes every node the inputs yield and pairs it with the node it continues;
-2. deletes the nodes no input continues together with everything that names them:
-   an entry that named one is removed and, for an imported node, a rule set
-   that targeted it blocks, the rest of the traffic goes direct when it targeted
-   it, and a backup or an exception that named it is dropped;
+2. deletes the nodes no input continues; the [routing](#node-network) lets them
+   go as it is read;
 3. replaces the key and content of the nodes that remain, keeping their
    display names, as above, and positions;
 4. appends the new nodes to the end of the order in origin order: fleet nodes by
@@ -169,7 +166,7 @@ any source. Synchronization
    time, each source's nodes in content order.
 
 Nothing about a removed node is kept, so a node that returns later is new: it
-joins the end of the order and no entry or rule. A source whose stored content no
+joins the end of the order and no group or line. A source whose stored content no
 longer reads keeps its nodes and records the failure in `last_error`, which a
 later synchronization that reads it clears unless a refresh failed since; a
 fleet node whose public host is not known keeps its nodes the same way, as
@@ -195,7 +192,7 @@ no nodes and adds a diagnostic naming it, and the other nodes publish as usual.
 The earlier nodes of a node with a failed revision, digest, core version or
 configuration leave the pool with the next synchronization. A missing public
 host is not a property of the configuration but a hint that may come back: the
-nodes a node published before keep their names, places, entries and targets
+nodes a node published before keep their names, places and the routing that names them
 until its host is known again, so a node that briefly reports no public IP takes
 nothing out of a subscription. The node refreshes its public IP hint before it expires, so a
 healthy node does not report an empty one between refreshes.
@@ -313,75 +310,71 @@ handler reads them and the stored nodes in one consistent SQLite read.
 
 ## Rules
 
-The rules are one list every client receives: rule sets in matching order, then
-where everything else goes. A rule set has a name, unique ignoring case, an icon
-key, its lines and a target. A line is a whole domain (`domain`), a domain and
-its subdomains (`domain_suffix`), a word in the domain (`domain_keyword`), an
-address range (`ip_cidr`, a single address taking `/32` or `/128`), or a remote
-list (`list`). A list is `geosite:<name>` or `geoip:<name>`, which the panel
-downloads from the MetaCubeX rule data, or an http(s) link to a list in classic
-rule lines, domain-per-line text, a sing-box source rule set or a mihomo rule
-provider. The panel holds at most 256 rule sets, 5,000 lines in one set and
-20,000 in all, and 64 distinct lists.
+Rule sets name traffic; where it goes is the [network's routing](#node-network).
+A rule set has a name, unique ignoring case, an icon key and its lines. A line
+is a whole domain (`domain`), a domain and its subdomains (`domain_suffix`), a
+word in the domain (`domain_keyword`), an address range (`ip_cidr`, a single
+address taking `/32` or `/128`), or a remote list (`list`). A list is
+`geosite:<name>` or `geoip:<name>`, which the panel downloads from the MetaCubeX
+rule data, or an http(s) link to a list in classic rule lines, domain-per-line
+text, a sing-box source rule set or a mihomo rule provider. The panel holds at
+most 256 rule sets, 5,000 lines in one set and 20,000 in all, and 64 distinct
+lists.
 
-A target is `auto`, out of the entry the client picked; `direct`, straight from
-the device; `block`; or `node`, out of one node: a fleet node, named by its node
-ID, or an imported pool node, with an optional backup node of either kind that an
-entry turns to when it has no way to the node. A set may also send what enters at
-up to 64 entries elsewhere: each exception names an entry's fleet node and sends
-the set's traffic from it out of the entry (`auto`) or out of one node, without a
-backup. A fleet node that is deleted, or an imported node that leaves the pool,
-turns the sets that target it to `block` and the rest of the traffic to `direct`;
-a backup or an exception that names it is dropped.
-
-`GET /rules` reads the whole list with each remote list's state: when it was
-last fetched and attempted, how many matches it holds and the code of its last
-failure. `PUT /rules` replaces the whole list at the version it was read, given
-in `If-Match`; a stale version answers 412. A refused line answers 422 with the
+`GET /rules` reads the sets in the order they are kept, which carries no
+matching meaning, with each remote list's state: when it was last fetched and
+attempted, how many matches it holds and the code of its last failure.
+`PUT /rules` replaces the whole list at the version it was read, given in
+`If-Match`; a stale version answers 412. A refused line answers 422 with the
 line's path, such as `sets[0].lines[3].value`, and its code; a duplicate line or
-name, an unknown node and a list over the limits are refused the same way. A
-set saved without an ID takes a new one, and IDs never change.
+name and a list over the limits are refused the same way. A set saved without
+an ID takes a new one, and IDs never change. A set the save drops leaves the
+routing's lines.
 
 The panel downloads each list once a day, retries a failed one after an hour,
 and downloads a list a save names for the first time at once, three at a time.
 A list holds at most 16 MiB and 500,000 matches. A list that fails keeps its last
-good matches. `GET /rules/match?target=` traces a domain or an address through
-the saved rules, lists included, and answers the set and the line that match it,
-or the rest of the traffic.
+good matches. `POST /rules/lists/refresh` downloads the named lists, or every
+one, now and answers their state. `GET /rules/lists/entries?source=` answers a
+list's matches as last read, compressed when the browser accepts it.
+`GET /rules/match?target=` answers the sets whose lines, lists included, match a
+domain or an address, each with its first matching line.
 
-The rules window lists the sets in order with each set's match count and
-target; dragging a set reorders it, and the last row is the rest of the traffic.
-A set opens beside the list with its target and backup for every entry, a row for
-each entry split off with its own target, the way traffic takes from the client
-through an entry to where it leaves, its lines and a text
-view that reads classic, mihomo and domain-per-line rules as they are pasted,
-keeping a line it cannot read in place. A domain or address typed in the search
-opens the set it matches with the matching line marked. Sets are added from a
-library of common services or blank. A saved set an entry cannot route to its
-node, or routes to its backup, says so in its row. The window saves the whole list
-at once, counting the unsaved changes; when the rules changed elsewhere the draft
-stays and saving again replaces them.
+The rules window lists the sets in their kept order, which dragging changes,
+each with its entry count; updating the lists and adding a set, from a library
+of common services, blank or from imported rule text, sit at the foot of the
+list. A set opens beside the list with its entries, each with its kind, the
+source it comes from and the other sets that hold it too, an entry another of
+its sources repeats marked; its sources, its own lines and then each list, in an
+order dragging changes; or all of it as rule text with line numbers and
+highlighting that reads classic, mihomo and domain-per-line rules as they are
+pasted, keeping a line it cannot read in place and marked. A domain or address
+typed in the search finds the sets that hold it and marks the entry. A set's way
+opens on the network's topology. The window saves the whole list at once,
+counting the unsaved changes; when the rules changed elsewhere the draft stays
+and saving again replaces them.
 
 ## Subscription configuration
 
-One configuration shapes every key's subscription: its name, the entry nodes,
-how the client picks an entry, `auto` (the fastest by latency test) or `manual`,
-the update interval in hours (6, 12, 24 or 72), the DNS server for domains that
-go direct (AliDNS, DNSPod or the system's), whether local and private addresses
-go direct, and whether STUN is blocked so WebRTC cannot reveal the device's
-address. No entry chosen means every fleet node is an entry, or every pool node
-when the pool holds no fleet node. `GET` and `PUT /subscription/profile` read
-and replace it at its version, as the rules are.
+One configuration shapes every key's subscription: its name, the update interval
+in hours (6, 12, 24 or 72), the DNS server for domains that go direct (AliDNS,
+DNSPod or the system's), whether local and private addresses go direct, and
+whether STUN is blocked so WebRTC cannot reveal the device's address.
+`GET` and `PUT /subscription/profile` read and replace it at its version, as the
+rules are.
 
-A client's subscription carries the entry nodes in one group, named in the panel's
-language. The client decides only what goes direct and what it blocks; every other
-set, whatever its target, goes to the entry group, and the entry sends it on.
-Lines of a set without a remote list are written into the
-configuration; a set with one is a rule set the client downloads from the panel
-under the key, so the client keeps it current without the panel re-rendering.
-STUN blocking leads, then the local addresses, the sets in order and the rest of
-the traffic; sets after the last one that goes elsewhere than the rest are left
-out.
+A client's subscription follows the client's table in the routing. It carries
+only the places the table sends traffic to: a fleet node as the inbounds it
+publishes, in a fastest-first group named after the node when it publishes
+several, where the node routes the traffic on by its own table; an imported
+node with the nodes of its source it dials through; and a group as one group of
+its members' nodes in its mode. Lines of a set without a remote list are written
+into the configuration; a set with one is a rule set the client downloads from
+the panel under the key, so the client keeps it current without the panel
+re-rendering. STUN blocking leads, then the local addresses, the table's lines
+in order and the rest of the traffic; lines after the last one that goes
+elsewhere than the rest are left out. Without a table for the client, everything
+goes direct.
 
 The configuration tab saves from the strip, counting its unsaved changes, and
 shows the saved configuration for each client beside the form, with the nodes
@@ -391,45 +384,94 @@ or leave out some inbounds, show as a warning in the strip.
 
 ## Node network
 
-The rules and the configuration make one network of the fleet. An entry receives
-the client's traffic and sends each set out of itself, out of another fleet node,
-or out of an imported node it connects to itself. Links are direct, entry to exit;
-the panel derives them from the rules, and no traffic crosses a third node.
+The routing makes one network of the fleet. The client, each fleet node outside
+a group and each group of fleet nodes has a table: lines tried top to bottom,
+each sending the traffic its rule sets match to one place, and where the rest
+goes. A place is `direct`, which leaves where the traffic is by that place's own
+routing, `reject`, a fleet node, an imported node, or a policy group. A group
+holds fleet nodes or imported nodes, up to 64, and takes the member chosen in
+the client and the first one at a node (`select`) or the fastest (`urltest`); a
+node in a group is reached only through it, and a fleet group's members share
+its table. A unit without a table sends everything direct, so a fleet node
+without one is an exit, and with no routing at all clients go direct. The
+routing holds at most 64 groups and 512 tables of 64 lines each.
 
-Each fleet node an entry sends traffic out of gets a network inbound: VLESS with
-Reality and the `xtls-rprx-vision` flow, on a port from 20000 to 59999 that its own
-configuration does not use, borrowing the TLS handshake of `www.microsoft.com`,
-with its own key pair, short ID and user. It is made the first time the network is
-read or a configuration is sent, and it keeps its port and identity after the
-node stops being an exit. Entries reach it at the node's public host, or at its
-reported public IP without one; a node with neither cannot be reached, and an
-entry turns to the target's backup, or sends the traffic out of itself.
+`GET /routing` reads the routing; `PUT /routing` replaces it at its version, as
+the rules are. Every set and node it names must exist, a table goes to one place
+once and names a set once, a node belongs to one group of its kind, and no table
+may send traffic back to its unit through others, which answers 422 with
+`routing_loop`. Tables that send everything direct are dropped. A set or node
+that is gone lets the routing go of it as it is read: a member leaves its group,
+a group without members and a table whose unit is gone go, and traffic for a
+place that is gone is rejected, or goes direct when it is the rest, so it never
+takes another node.
 
-The panel sends a fleet node its saved configuration with the network's part added:
-the network inbound on an exit; on an entry, sniffing on the inbounds clients
-enter at, an outbound for each node it sends traffic out of, inline rule sets of
-the sets' lines and, before the configuration's own rules, a route for each set
-that leaves elsewhere. Traffic for the entry itself, and the rest of the traffic
-when it leaves at the entry, follows the configuration's own routing. Every tag the
-network adds starts with `sbp:`, which a saved configuration may not use. An
-imported exit is the pool node's own outbound with the detours of its source;
-WireGuard nodes cannot be exits. A configuration with the network's part is its
-own revision, derived from the saved one and recorded when it is sent; the
-configuration file names it as `effective_revision_id`. A node runs it from its
-next restart: nothing restarts on its own, and saving the rules, the
-configuration or a node's address or network inbound offers to restart the nodes
-that run an older configuration.
+Each fleet node another fleet node sends traffic to gets a network inbound:
+VLESS with Reality and the `xtls-rprx-vision` flow, on a port from 20000 to
+59999 that its own configuration does not use, borrowing the TLS handshake of
+`www.microsoft.com`, with its own key pair, short ID and user. It is made the
+first time the network is read or a configuration is sent, and it keeps its port
+and identity after no node sends traffic to it. Other nodes reach it at the
+node's public host, or at its reported public IP without one. A link has no way
+when the fleet node it goes to has neither (`address_unavailable`), sing-box
+cannot dial the imported node (`protocol_unsupported`), or the imported node
+dials through a node of its source the pool does not hold
+(`detour_unavailable`); that traffic leaves at the node, as `direct` does.
 
-`GET /network` answers the entries with each set's route, the network inbounds
-and the nodes to restart. `PUT /network/inbounds/{nodeId}` moves an inbound to
-another port or handshake site. A node's settings show its network inbound once
-it has one.
+The panel sends a fleet node its saved configuration with the network's part
+added: the network inbound when another node sends traffic to it, an outbound
+for each place its table sends traffic to, inline rule sets of the sets' lines
+and, before the configuration's own rules, sniffing and the table's lines in
+order for what enters at its published inbounds and its network inbound. A link
+to a fleet node goes to that node's network inbound; an imported node is the
+pool node's own outbound with the detours of its source, and WireGuard nodes
+cannot be reached; a group is a selector of its members that takes the first, or
+a URL test of them. Traffic a line sends direct follows the configuration's own
+routing, and no later line takes its sets. Every tag the network adds starts with
+`sbp:`, which a saved configuration may not use. A configuration with the
+network's part is its own revision, derived from the saved one and recorded when
+it is sent; the configuration file names it as `effective_revision_id`. A node
+runs it from its next restart: nothing restarts on its own, and saving the
+rules, the routing or a node's address or network inbound offers to restart the
+nodes that run an older configuration.
+
+`GET /network` answers each link from a fleet node, with why it has no way when
+it has none, the network inbounds and the nodes to restart.
+`PUT /network/inbounds/{nodeId}` moves an inbound to another port or handshake
+site. A node's settings show its network inbound once it has one.
+
+An upgrade turns the configuration's former entries into the client's table:
+sets clients sent direct or blocked keep doing so, and the rest goes to the
+entry, or to a group named `Entry` of every entry, picked as the configuration
+picked them. The entries' table sends the sets that named a node out of it and
+the rest where the rest went; backups and exceptions are dropped.
+
+### Topology
+
+The network window's topology draws the routing. The client, each fleet node,
+imported node and group the routing reaches, or that has a line, is a card, in
+columns by hops from the client; each table draws one line to each place it
+sends traffic to, its label naming the sets it carries or the rest, and direct
+and reject stand beside the unit they belong to. Nodes nothing reaches wait in a
+tray to be brought out. A line is drawn by dragging from a card's edge to
+another card, which asks for the sets it takes, or onto empty floor, which
+offers direct, reject, a new group or a node from the tray; dragging a line's
+end moves it, dragging a label reorders its unit's lines, and dragging a card
+onto another groups them. A card opens its panel with its lines in order, their
+targets and where the rest goes, what comes in, and a group's mode and members;
+a line opens with its target, its place in the order and its sets. A set that
+shares entries with a set on an earlier line of the same unit, which goes
+elsewhere, is marked with how many of its entries the earlier one takes. The
+strip follows one set's way, and the search traces a domain or address, or
+finds a node or group by name. Edits stay a draft, with undo and redo, saved at
+once with their count; when the routing changed elsewhere the draft stays and
+saving again replaces it.
 
 ### Places, traces and link measurements
 
 The network window shows the network on a map and as a topology. It places each
 fleet node at its reported public IP, or at its public host without one; each
-imported exit at its server; and each key at the address it last downloaded the
+imported node the routing sends traffic to at its server; and each key at the address it last downloaded the
 subscription from. Places come from DB-IP's free City Lite and ASN Lite
 databases (CC BY 4.0), which the panel downloads into `geo` in its data
 directory: it looks every hour, takes a month's release once it is out, falls
@@ -439,14 +481,16 @@ as an operation. Private addresses are not placed, and host names are resolved
 by the panel and kept for an hour. The map credits the data as "IP Geolocation
 by DB-IP". `GET /network/places` answers the places and the databases' state.
 
-`GET /network/trace?target=` takes a domain or an address and answers the set
-that takes it, the destination as the panel resolves it, and the route from
-every entry. The panel's resolver may answer otherwise than the exit's.
+`GET /network/trace?target=` takes a domain or an address and answers the sets
+that match it, the destination as the panel resolves it, and each step from the
+client: the unit, the set of the line that takes it, none for the rest, and
+where it goes, until it reaches a place without a table. The panel's resolver
+may answer otherwise than the one where the traffic leaves.
 
-Every 30 seconds a node measures the exits its applied configuration sends
-traffic out of: each `sbp:` outbound it dials over TCP itself gets four TCP
+Every 30 seconds a node measures the nodes its applied configuration sends
+traffic to: each `sbp:` outbound it dials over TCP itself gets four TCP
 connections, and the node reports how many opened and the median time they
-took. Exits reached over UDP, with a QUIC transport or through another outbound
+took. Nodes reached over UDP, with a QUIC transport or through another outbound
 are not measured. The panel keeps each node's latest round in memory, marks it
 stale once three rounds pass without a newer one, and has none after it restarts
 until the nodes report again. `GET /network/probes` answers the latest rounds;
@@ -454,13 +498,14 @@ a link whose current round opened nothing is shown as broken. The panel also
 sums each link's rounds into five-minute buckets and keeps a day of them in
 memory, which a restart loses; `GET /network/probes/history` answers one link's
 buckets and the link's panel draws them as its last 24 hours. A link's live
-traffic is its entry's `live_sample.links` rate for the exit, so it follows the
-entry's sampling, every ten seconds unless the entry's own metrics are viewed.
+traffic is its fleet node's `live_sample.links` rate for the node it goes to, so
+it follows that node's sampling, every ten seconds unless its own metrics are
+viewed.
 
-`GET /network/route` traces one way of a link hop by hop. Out, the entry traces
-to the server its outbound to the exit dials, which an imported exit reached
-through another outbound has none of; back, a fleet exit traces to the entry's
-host. The node sends UDP datagrams with each time to live up to 30, three each
+`GET /network/route` traces one way of a link hop by hop. Out, the link's fleet
+node traces to the server its outbound dials, which an imported node reached
+through another outbound has none of; back, a fleet node at the far end traces
+to the near one's host. The node sends UDP datagrams with each time to live up to 30, three each
 and all at once, and reads the ICMP errors they draw from its sockets' error
 queues, which needs no privilege but only Linux offers; a node elsewhere
 answers `route_trace_unsupported`. The panel places every hop that answered and
@@ -668,10 +713,10 @@ otherwise. A first sample, process change, decrease, or interval over fifteen
 seconds has no rate. The node reads its counters and reports on separate
 clocks, so it may report one reading twice: the repeat changes nothing. A
 sample without traffic hides the live sample until the next reading, whose rate
-still spans the gap. Its `links` give the same interval's rate to each network
-exit: every second the node adds what each open connection moved since its last
+still spans the gap. Its `links` give the same interval's rate to each node the
+network sends traffic to: every second the node adds what each open connection moved since its last
 reading to the outbound that dials it, the first of the connection's chain, and
-reports the outbounds tagged `sbp:` by exit ID. Those counts start at the node's
+reports the outbounds tagged `sbp:` by that node's ID. Those counts start at the node's
 first reading of the process and miss what a connection moved between its last
 reading and closing, so they serve live rates only. Existing cumulative fields remain available; the bundled Web client
 uses the new rate fields directly. Live samples do not enter the persisted accounting totals.

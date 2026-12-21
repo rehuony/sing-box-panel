@@ -5,7 +5,6 @@ package subscription
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,12 +15,6 @@ import (
 type SubscriptionProfile struct {
 	// Name is the name clients give the subscription.
 	Name string `json:"name"`
-	// Entries are the fleet's pool nodes clients enter at, in order; none
-	// means every fleet node.
-	Entries []string `json:"entries"`
-	// EntrySelection is how a client picks its entry: auto takes the
-	// fastest, manual leaves the choice to the client.
-	EntrySelection string `json:"entry_selection"`
 	// UpdateHours is how often clients download the subscription again.
 	UpdateHours int `json:"update_hours"`
 	// DirectDNS resolves the domains clients reach directly: alidns,
@@ -38,8 +31,6 @@ type SubscriptionProfile struct {
 // ExpectedUpdatedAt, which the request's If-Match names.
 type SaveSubscriptionProfileRequest struct {
 	Name              string    `json:"name"`
-	Entries           []string  `json:"entries"`
-	EntrySelection    string    `json:"entry_selection"`
 	UpdateHours       int       `json:"update_hours"`
 	DirectDNS         string    `json:"direct_dns"`
 	LANDirect         bool      `json:"lan_direct"`
@@ -61,28 +52,14 @@ func (application *Service) SaveSubscriptionProfile(ctx context.Context, request
 	if !validRuleSetName(request.Name) {
 		return SubscriptionProfile{}, policyError("name", "invalid_value")
 	}
-	if !oneOf(request.EntrySelection, "auto", "manual") {
-		return SubscriptionProfile{}, policyError("entry_selection", "invalid_value")
-	}
 	if request.UpdateHours != 6 && request.UpdateHours != 12 && request.UpdateHours != 24 && request.UpdateHours != 72 {
 		return SubscriptionProfile{}, policyError("update_hours", "invalid_value")
 	}
 	if _, known := directDNS[request.DirectDNS]; !known {
 		return SubscriptionProfile{}, policyError("direct_dns", "invalid_value")
 	}
-	if request.Entries == nil {
-		return SubscriptionProfile{}, policyError("entries", "required")
-	}
-	seen := map[string]bool{}
-	for index, id := range request.Entries {
-		if !policyID(id) || seen[id] {
-			return SubscriptionProfile{}, policyError("entries["+strconv.Itoa(index)+"]", "invalid_value")
-		}
-		seen[id] = true
-	}
 	saved, err := application.database.SaveSubscriptionProfile(ctx, store.SubscriptionProfile{
-		Name: strings.TrimSpace(request.Name), Entries: request.Entries, EntrySelection: request.EntrySelection,
-		UpdateHours: request.UpdateHours, DirectDNS: request.DirectDNS, LANDirect: request.LANDirect, BlockSTUN: request.BlockSTUN,
+		Name: strings.TrimSpace(request.Name), UpdateHours: request.UpdateHours, DirectDNS: request.DirectDNS, LANDirect: request.LANDirect, BlockSTUN: request.BlockSTUN,
 	}, request.ExpectedUpdatedAt, application.now().UTC())
 	if err != nil {
 		return SubscriptionProfile{}, err
@@ -91,8 +68,7 @@ func (application *Service) SaveSubscriptionProfile(ctx context.Context, request
 }
 
 func applicationProfile(value store.SubscriptionProfile) SubscriptionProfile {
-	return SubscriptionProfile{Name: value.Name, Entries: append([]string{}, value.Entries...), EntrySelection: value.EntrySelection,
-		UpdateHours: value.UpdateHours, DirectDNS: value.DirectDNS, LANDirect: value.LANDirect, BlockSTUN: value.BlockSTUN, UpdatedAt: value.UpdatedAt}
+	return SubscriptionProfile{Name: value.Name, UpdateHours: value.UpdateHours, DirectDNS: value.DirectDNS, LANDirect: value.LANDirect, BlockSTUN: value.BlockSTUN, UpdatedAt: value.UpdatedAt}
 }
 
 // SubscriptionPreview is a client's subscription as a key would receive it

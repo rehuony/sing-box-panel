@@ -27,9 +27,10 @@ const (
 	// their enrollments and their configurations.
 	CategoryNodes Category = "nodes"
 	// CategorySubscriptions is the subscription sources, the node pool and
-	// the subscription configuration with its entries.
+	// the subscription configuration.
 	CategorySubscriptions Category = "subscriptions"
-	// CategoryRuleSets is the rule list and the remote lists it names.
+	// CategoryRuleSets is the rule sets, the remote lists they name and the
+	// network's routing.
 	CategoryRuleSets Category = "rule_sets"
 	// CategoryKeys is the subscription keys.
 	CategoryKeys Category = "keys"
@@ -45,8 +46,8 @@ var Categories = []Category{CategoryNodes, CategorySubscriptions, CategoryRuleSe
 // database belongs to one category or to installationTables.
 var categoryTables = map[Category][]string{
 	CategoryNodes:         {"fleet_identity", "nodes", "node_enrollments", "canonical_revisions", "node_configurations", "network_inbounds"},
-	CategorySubscriptions: {"subscription_sources", "subscription_nodes", "subscription_profile", "subscription_entries"},
-	CategoryRuleSets:      {"rule_sets", "rule_final", "rule_lists", "rule_set_exceptions"},
+	CategorySubscriptions: {"subscription_sources", "subscription_nodes", "subscription_profile"},
+	CategoryRuleSets:      {"rule_sets", "rule_sets_state", "rule_lists", "routing"},
 	CategoryKeys:          {"subscription_tokens", "subscription_token_secrets"},
 	CategoryHistory:       {"runtime_transitions", trafficSamplesTable, "traffic_checkpoint", "traffic_days", "traffic_periods"},
 }

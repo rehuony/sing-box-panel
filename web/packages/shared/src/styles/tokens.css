@@ -49,6 +49,10 @@
   --color-map-line: #3a3c52;
   --color-map-label: #181822;
   --color-network-user: oklch(56% 0.16 255);
+  /* The topology's kinds of place besides the client, which takes the user colour: imported nodes, direct and reject. */
+  --color-node-imported: oklch(63% 0.12 80);
+  --color-node-direct: oklch(60% 0.13 158);
+  --color-node-reject: oklch(58% 0.16 18);
 
   /* States. */
   --color-success: oklch(59% 0.14 165);
@@ -178,6 +182,9 @@
   --color-map-line: #b2b7d6;
   --color-map-label: #ecedf6;
   --color-network-user: oklch(70% 0.15 255);
+  --color-node-imported: oklch(78% 0.11 82);
+  --color-node-direct: oklch(75% 0.12 158);
+  --color-node-reject: oklch(72% 0.14 18);
   --color-success: oklch(72% 0.14 165);
   --color-success-soft: oklch(27% 0.055 165);
   --color-success-text: oklch(83% 0.105 165);

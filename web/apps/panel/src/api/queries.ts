@@ -84,8 +84,10 @@ export const queries = {
   }),
   /** The subscription node pool in its saved order. */
   nodes: (client: ApiClient) => queryOptions({ queryKey: ['nodes'], queryFn: ({ signal }) => client.listSubscriptionNodes(signal), staleTime: 5_000 }),
-  /** The rule list, saved as a whole. */
+  /** The rule sets, saved as a whole. */
   rules: (client: ApiClient) => queryOptions({ queryKey: ['rules'], queryFn: ({ signal }) => client.getRules(signal), staleTime: 5_000 }),
+  /** The network's routing, saved as a whole; saving rule sets may drop sets from it. */
+  routing: (client: ApiClient) => queryOptions({ queryKey: ['routing'], queryFn: ({ signal }) => client.getRouting(signal), staleTime: 5_000 }),
   network: (client: ApiClient) => queryOptions({ queryKey: ['network'], queryFn: ({ signal }) => client.getNetwork(signal), staleTime: 5_000 }),
   /** Where the network's parts are; places change slowly, with the nodes' addresses and the keys' downloads. */
   networkPlaces: (client: ApiClient) => queryOptions({

@@ -25,22 +25,10 @@ const (
 	LineList          = "list"
 )
 
-// The kinds of a target: out of the entry the client picked, straight from
-// the client, nowhere, or out of one node: a fleet node, which the entry
-// reaches over a link, or an imported node the entry connects to.
-const (
-	TargetAuto   = "auto"
-	TargetDirect = "direct"
-	TargetBlock  = "block"
-	TargetNode   = "node"
-)
-
 const (
 	maximumRuleSetLines = 5000
 	maximumRuleLines    = 20_000
 	maximumRuleLists    = 64
-	// maximumRuleExceptions bounds the entries one set treats apart.
-	maximumRuleExceptions = 64
 )
 
 // RuleLine is one match of a rule set. A list's value is a list source:
@@ -50,40 +38,13 @@ type RuleLine struct {
 	Value string `json:"value"`
 }
 
-// RuleTarget is where matched traffic goes. A node target may name a
-// backup an entry turns to when it has no way to the node.
-type RuleTarget struct {
-	Kind         string `json:"kind"`
-	NodeID       string `json:"node_id,omitempty"`
-	BackupNodeID string `json:"backup_node_id,omitempty"`
-}
-
-// RuleException sends what a rule set matches at one entry, a fleet node,
-// out of that entry or out of one node in place of the set's target.
-type RuleException struct {
-	EntryNodeID string     `json:"entry_node_id"`
-	Target      RuleTarget `json:"target"`
-}
-
-// RuleSet is a named group of matches with one target, and the entries
-// that send its traffic elsewhere.
+// RuleSet is a named group of matches. Where its traffic goes is the
+// network routing's to say.
 type RuleSet struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Icon       string          `json:"icon"`
-	Lines      []RuleLine      `json:"lines"`
-	Target     RuleTarget      `json:"target"`
-	Exceptions []RuleException `json:"exceptions"`
-}
-
-// TargetAt is where the set sends what enters at entry, a fleet node.
-func (set RuleSet) TargetAt(entry string) RuleTarget {
-	for _, exception := range set.Exceptions {
-		if exception.EntryNodeID == entry {
-			return exception.Target
-		}
-	}
-	return set.Target
+	ID    string     `json:"id"`
+	Name  string     `json:"name"`
+	Icon  string     `json:"icon"`
+	Lines []RuleLine `json:"lines"`
 }
 
 // RuleListStatus is what the panel last downloaded of a remote list.
@@ -95,21 +56,19 @@ type RuleListStatus struct {
 	LastError     string     `json:"last_error,omitempty"`
 }
 
-// Rules is the rule list every client receives: the sets in matching order,
-// where the rest of the traffic goes, and the remote lists the sets name.
+// Rules is the rule sets in the order the user keeps them, and the remote
+// lists they name.
 type Rules struct {
 	Sets      []RuleSet        `json:"sets"`
-	Final     RuleTarget       `json:"final"`
 	Lists     []RuleListStatus `json:"lists"`
 	UpdatedAt time.Time        `json:"updated_at"`
 }
 
-// SaveRulesRequest replaces the rule list read at ExpectedUpdatedAt, which
+// SaveRulesRequest replaces the rule sets read at ExpectedUpdatedAt, which
 // the request's If-Match names. A set without an ID is new.
 type SaveRulesRequest struct {
-	Sets              []RuleSet  `json:"sets"`
-	Final             RuleTarget `json:"final"`
-	ExpectedUpdatedAt time.Time  `json:"-"`
+	Sets              []RuleSet `json:"sets"`
+	ExpectedUpdatedAt time.Time `json:"-"`
 }
 
 // ruleSetIcon is the form of an icon key; the Web application decides which
@@ -119,10 +78,9 @@ var ruleSetIcon = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 // listName is the form of a geosite or geoip list name.
 var listName = regexp.MustCompile(`^[a-z0-9][a-z0-9!@._-]{0,127}$`)
 
-// prepareRules checks a rule list and returns its sets with their lines
-// normalized, and the list sources they name, in order and each once. Node
-// targets are checked against the pool when the list is saved.
-func prepareRules(sets []RuleSet, final RuleTarget) ([]RuleSet, []string, error) {
+// prepareRules checks the rule sets and returns them with their lines
+// normalized, and the list sources they name, in order and each once.
+func prepareRules(sets []RuleSet) ([]RuleSet, []string, error) {
 	if len(sets) > store.MaximumRuleSets {
 		return nil, nil, policyError("sets", "too_many_rule_sets")
 	}
@@ -171,58 +129,13 @@ func prepareRules(sets []RuleSet, final RuleTarget) ([]RuleSet, []string, error)
 				sources = append(sources, normalized.Value)
 			}
 		}
-		if err := validateTarget(set.Target, path+".target"); err != nil {
-			return nil, nil, err
-		}
-		if set.Exceptions == nil {
-			set.Exceptions = []RuleException{}
-		}
-		if len(set.Exceptions) > maximumRuleExceptions {
-			return nil, nil, policyError(path+".exceptions", "too_many_exceptions")
-		}
-		entries := map[string]bool{}
-		for exceptionIndex, exception := range set.Exceptions {
-			exceptionPath := fmt.Sprintf("%s.exceptions[%d]", path, exceptionIndex)
-			if !policyID(exception.EntryNodeID) || entries[exception.EntryNodeID] {
-				return nil, nil, policyError(exceptionPath+".entry_node_id", "invalid_value")
-			}
-			entries[exception.EntryNodeID] = true
-			if exception.Target.Kind != TargetAuto && exception.Target.Kind != TargetNode || exception.Target.BackupNodeID != "" {
-				return nil, nil, policyError(exceptionPath+".target", "invalid_target")
-			}
-			if err := validateTarget(exception.Target, exceptionPath+".target"); err != nil {
-				return nil, nil, err
-			}
-		}
 		set.Lines = lines
 		prepared = append(prepared, set)
 	}
 	if len(sources) > maximumRuleLists {
 		return nil, nil, policyError("sets", "too_many_lists")
 	}
-	if err := validateTarget(final, "final"); err != nil {
-		return nil, nil, err
-	}
 	return prepared, sources, nil
-}
-
-func validateTarget(target RuleTarget, path string) error {
-	switch target.Kind {
-	case TargetAuto, TargetDirect, TargetBlock:
-		if target.NodeID != "" || target.BackupNodeID != "" {
-			return policyError(path, "unexpected_node")
-		}
-	case TargetNode:
-		if !policyID(target.NodeID) {
-			return policyError(path+".node_id", "invalid_value")
-		}
-		if target.BackupNodeID != "" && (!policyID(target.BackupNodeID) || target.BackupNodeID == target.NodeID) {
-			return policyError(path+".backup_node_id", "invalid_value")
-		}
-	default:
-		return policyError(path+".kind", "invalid_target")
-	}
-	return nil
 }
 
 func validRuleSetName(name string) bool {
@@ -310,30 +223,17 @@ func ruleListURL(source string) string {
 }
 
 func applicationRules(value store.Rules, lists []store.RuleList) (Rules, error) {
-	rules := Rules{Sets: make([]RuleSet, 0, len(value.Sets)), Final: applicationTarget(value.Final), Lists: []RuleListStatus{}, UpdatedAt: value.UpdatedAt}
+	rules := Rules{Sets: make([]RuleSet, 0, len(value.Sets)), Lists: []RuleListStatus{}, UpdatedAt: value.UpdatedAt}
 	for _, set := range value.Sets {
 		lines := []RuleLine{}
 		if err := json.Unmarshal(set.Lines, &lines); err != nil {
 			return Rules{}, fmt.Errorf("decode rule set %s: %w", set.ID, err)
 		}
-		exceptions := make([]RuleException, 0, len(set.Exceptions))
-		for _, exception := range set.Exceptions {
-			exceptions = append(exceptions, RuleException{EntryNodeID: exception.EntryNodeID, Target: applicationTarget(exception.Target)})
-		}
-		rules.Sets = append(rules.Sets, RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines,
-			Target: applicationTarget(set.Target), Exceptions: exceptions})
+		rules.Sets = append(rules.Sets, RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines})
 	}
 	for _, list := range lists {
 		rules.Lists = append(rules.Lists, RuleListStatus{Source: list.Source, EntryCount: list.EntryCount, FetchedAt: list.FetchedAt,
 			LastAttemptAt: list.LastAttemptAt, LastError: list.LastError})
 	}
 	return rules, nil
-}
-
-func applicationTarget(value store.RuleTarget) RuleTarget {
-	return RuleTarget{Kind: value.Kind, NodeID: value.NodeID, BackupNodeID: value.BackupNodeID}
-}
-
-func storeTarget(value RuleTarget) store.RuleTarget {
-	return store.RuleTarget{Kind: value.Kind, NodeID: value.NodeID, BackupNodeID: value.BackupNodeID}
 }

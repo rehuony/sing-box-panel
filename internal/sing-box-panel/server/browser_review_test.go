@@ -119,18 +119,16 @@ func TestBrowserReview(t *testing.T) {
 	}
 	seedReviewSubscriptions(t, commands, db, nodeCount)
 	if fleetCount >= 0 {
-		// Entries count traffic to the exits the review rules send out of.
+		// Nodes count traffic to the nodes the review routing links them to.
 		network, err := commands.Subscriptions.Network(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, node := range reviewFleet {
 			node.links = map[string]telemetry.LinkBytes{}
-			for _, entry := range network.Entries {
-				for _, route := range entry.Routes {
-					if entry.NodeID == node.id && route.Kind == subscription.RouteNode && route.NodeID != node.id {
-						node.links[route.NodeID] = telemetry.LinkBytes{}
-					}
+			for _, link := range network.Links {
+				if link.From == node.id {
+					node.links[link.To] = telemetry.LinkBytes{}
 				}
 			}
 		}
@@ -445,18 +443,23 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 	}
 	line := func(kind, value string) subscription.RuleLine { return subscription.RuleLine{Kind: kind, Value: value} }
 	sets := []subscription.RuleSet{
-		{Name: "广告拦截", Icon: "shield", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:category-ads-all")}, Target: subscription.RuleTarget{Kind: subscription.TargetBlock}},
+		{Name: "广告拦截", Icon: "shield", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:category-ads-all")}},
 		{Name: "AI 服务", Icon: "sparkles", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:openai"), line(subscription.LineList, "geosite:anthropic"),
-			line(subscription.LineDomainSuffix, "gemini.google.com")}, Target: subscription.RuleTarget{Kind: subscription.TargetAuto}},
-		{Name: "局域网", Icon: "house", Lines: []subscription.RuleLine{line(subscription.LineIPCIDR, "192.168.0.0/16"), line(subscription.LineDomainSuffix, "lan")},
-			Target: subscription.RuleTarget{Kind: subscription.TargetDirect}},
+			line(subscription.LineDomainSuffix, "gemini.google.com")}},
+		{Name: "局域网", Icon: "house", Lines: []subscription.RuleLine{line(subscription.LineIPCIDR, "192.168.0.0/16"), line(subscription.LineDomainSuffix, "lan")}},
+		{Name: "流媒体", Icon: "film", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:netflix"), line(subscription.LineDomainKeyword, "youtube")}},
+		{Name: "开发者", Icon: "github", Lines: []subscription.RuleLine{line(subscription.LineDomainSuffix, "github.com"),
+			line(subscription.LineDomainSuffix, "githubusercontent.com")}},
 	}
-	if len(imported) > 1 {
-		sets = append(sets, subscription.RuleSet{Name: "流媒体", Icon: "film", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:netflix"),
-			line(subscription.LineDomainKeyword, "youtube")}, Target: subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: imported[0], BackupNodeID: imported[1]}})
+	rules, err := services.Subscriptions.SaveRules(ctx, subscription.SaveRulesRequest{Sets: sets, ExpectedUpdatedAt: current.UpdatedAt})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A set that leaves at another fleet node than the first entry, which
-	// sends it out of itself.
+	ads, ai, lan, streaming, developer := rules.Sets[0].ID, rules.Sets[1].ID, rules.Sets[2].ID, rules.Sets[3].ID, rules.Sets[4].ID
+	// The client rejects ads, keeps the LAN direct, sends streaming to a
+	// group of imported nodes and the rest to the first fleet node that
+	// publishes, which keeps AI and sends developer sites to another fleet
+	// node.
 	fleet, err := database.NetworkNodes(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -468,13 +471,31 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 			break
 		}
 	}
-	if index := slices.IndexFunc(fleet, func(node store.NetworkNode) bool { return node.ID != entry }); entry != "" && index >= 0 {
-		sets = append(sets, subscription.RuleSet{Name: "开发者", Icon: "github", Lines: []subscription.RuleLine{line(subscription.LineDomainSuffix, "github.com"),
-			line(subscription.LineDomainSuffix, "githubusercontent.com")}, Target: subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: fleet[index].ID},
-			Exceptions: []subscription.RuleException{{EntryNodeID: entry, Target: subscription.RuleTarget{Kind: subscription.TargetAuto}}}})
+	routing := subscription.SaveRoutingRequest{Groups: []subscription.RoutingGroup{}, Tables: []subscription.RoutingTable{}}
+	client := subscription.RoutingTable{Unit: subscription.UnitClient, Lines: []subscription.RoutingLine{
+		{Target: subscription.TargetReject, Sets: []string{ads}}, {Target: subscription.TargetDirect, Sets: []string{lan}},
+	}, Rest: subscription.TargetDirect}
+	if len(imported) > 1 {
+		routing.Groups = append(routing.Groups, subscription.RoutingGroup{ID: "group_streaming", Name: "流媒体出口", Kind: subscription.GroupImported,
+			Mode: subscription.GroupURLTest, Members: imported[:2]})
+		client.Lines = append(client.Lines, subscription.RoutingLine{Target: "group_streaming", Sets: []string{streaming}})
 	}
-	if _, err := services.Subscriptions.SaveRules(ctx, subscription.SaveRulesRequest{Sets: sets, Final: subscription.RuleTarget{Kind: subscription.TargetAuto},
-		ExpectedUpdatedAt: current.UpdatedAt}); err != nil {
+	if entry != "" {
+		client.Rest = entry
+		table := subscription.RoutingTable{Unit: entry, Lines: []subscription.RoutingLine{{Target: subscription.TargetDirect, Sets: []string{ai}}},
+			Rest: subscription.TargetDirect}
+		if index := slices.IndexFunc(fleet, func(node store.NetworkNode) bool { return node.ID != entry }); index >= 0 {
+			table.Lines = append(table.Lines, subscription.RoutingLine{Target: fleet[index].ID, Sets: []string{developer}})
+		}
+		routing.Tables = append(routing.Tables, table)
+	}
+	routing.Tables = append([]subscription.RoutingTable{client}, routing.Tables...)
+	saved, err := services.Subscriptions.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing.ExpectedUpdatedAt = saved.UpdatedAt
+	if _, err := services.Subscriptions.SaveRouting(ctx, routing); err != nil {
 		t.Fatal(err)
 	}
 	// Keys last downloaded from three places, which the network map shows as users.

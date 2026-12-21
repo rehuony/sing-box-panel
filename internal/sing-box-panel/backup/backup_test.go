@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,19 +77,19 @@ func TestBackupRestoresAnotherPanelAtStartup(t *testing.T) {
 	source := newPanel(t, 3100, func(database *store.Store) {
 		node := testutil.CreateNode(t, database, "edge")
 		execute(t, database,
-			`INSERT INTO subscription_nodes (id, node_id, origin_key, origin_name, display_name, protocol, outbound_json, position, created_at, updated_at)
-             VALUES ('p9', '`+node+`', 'in', 'in', 'Edge', 'vless', '{}', 0, 'now', 'now')`,
-			`INSERT INTO rule_sets (id, position, name, icon, lines, target_kind, target_node_id)
-             VALUES ('rs-a', 0, 'Streaming', 'film', '[]', 'node', 'p9')`,
-			`UPDATE rule_final SET target_kind = 'node', target_node_id = 'p9'`)
+			`INSERT INTO subscription_sources (id, name, kind, content, content_sha256, content_format, content_at, created_at, updated_at)
+             VALUES ('source', 'Imported', 'file', X'78', '`+strings.Repeat("0", 64)+`', 'share-links', 'now', 'now', 'now')`,
+			`INSERT INTO subscription_nodes (id, source_id, origin_key, origin_name, display_name, protocol, outbound_json, position, created_at, updated_at)
+             VALUES ('imported', 'source', 'us', 'US', 'US', 'trojan', '{}', 0, 'now', 'now')`,
+			`INSERT INTO rule_sets (id, position, name, icon, lines) VALUES ('rs-a', 0, 'Streaming', 'film', '[]')`,
+			`UPDATE routing SET document = '{"groups":[],"tables":[{"unit":"client","lines":[{"target":"imported","sets":["rs-a"]}],"rest":"`+node+`"}]}'`)
 	})
 	target := newPanel(t, 3200, func(database *store.Store) {
 		node := testutil.CreateNode(t, database, "home")
 		execute(t, database,
-			`INSERT INTO rule_sets (id, position, name, icon, lines, target_kind) VALUES ('rs-b', 0, 'Office', 'layers', '[]', 'direct')`,
+			`INSERT INTO rule_sets (id, position, name, icon, lines) VALUES ('rs-b', 0, 'Office', 'layers', '[]')`,
 			`INSERT INTO subscription_nodes (id, node_id, origin_key, origin_name, display_name, protocol, outbound_json, position, created_at, updated_at)
              VALUES ('p1', '`+node+`', 'in', 'in', 'Home', 'vless', '{}', 0, 'now', 'now')`,
-			`INSERT INTO subscription_entries (node_id, position) VALUES ('p1', 0)`,
 			`INSERT INTO traffic_days (node_id, day_start, inbound_bytes, outbound_bytes, first_observed_at, last_sample_at)
              VALUES ('`+node+`', '2026-11-26', 1, 1, 'a', 'b')`,
 		)
@@ -114,11 +115,13 @@ func TestBackupRestoresAnotherPanelAtStartup(t *testing.T) {
 	if _, err := restore.Plan(ctx, staged.ID, []Category{CategorySettings}); !errors.Is(err, ErrCategories) {
 		t.Fatalf("Plan of a category the backup lacks: %v", err)
 	}
-	if plan, err := restore.Plan(ctx, staged.ID, []Category{CategoryRuleSets}); err != nil || plan.Effects != (store.MergeEffects{BlockedRuleSets: 1, DirectFinal: 1}) {
+	if plan, err := restore.Plan(ctx, staged.ID, []Category{CategoryRuleSets}); err != nil || plan.Effects != (store.MergeEffects{RejectedLines: 1, DirectRests: 1}) {
 		t.Fatalf("Plan of the rule sets = %+v, %v", plan, err)
 	}
 	plan, err := restore.Plan(ctx, staged.ID, partial)
-	want := store.MergeEffects{PoolNodes: 1, BlockedRuleSets: 1, DirectFinal: 1, HistoryNodes: 1}
+	// The fleet node the rest went to comes with the nodes; the imported
+	// node stays behind with the source's subscriptions.
+	want := store.MergeEffects{PoolNodes: 1, RejectedLines: 1, HistoryNodes: 1}
 	if err != nil || plan.Effects != want || plan.SignsOut {
 		t.Fatalf("Plan = %+v, %v", plan, err)
 	}
@@ -138,13 +141,13 @@ func TestBackupRestoresAnotherPanelAtStartup(t *testing.T) {
 	err = database.WithTx(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `SELECT
             (SELECT group_concat(name) FROM nodes) || '|' ||
-            (SELECT group_concat(name || ':' || target_kind) FROM rule_sets) || '|' ||
-            (SELECT target_kind FROM rule_final) || '|' ||
+            (SELECT group_concat(name) FROM rule_sets) || '|' ||
+            (SELECT json_extract(document, '$.tables[0].lines[0].target') FROM routing) || '|' ||
             (SELECT count(*) FROM subscription_nodes) || '|' ||
-            (SELECT count(*) FROM subscription_entries) || '|' ||
             (SELECT count(*) FROM traffic_days)`).Scan(&got)
 	})
-	if err != nil || got != "edge|Streaming:block|direct|0|0|0" {
+	// The routing still names the imported node, and lets it go when read.
+	if err != nil || got != "edge|Streaming|imported|0|0" {
 		t.Fatalf("restored records = %q, %v", got, err)
 	}
 	if kept, err := settings.Load(target.settingsPath); err != nil || kept.Server.Port != 3200 {

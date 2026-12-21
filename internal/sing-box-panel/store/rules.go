@@ -19,39 +19,20 @@ const MaximumRuleSets = 256
 // ErrRuleSetNotFound means no rule set has the ID.
 var ErrRuleSetNotFound = errors.New("rule set not found")
 
-// RuleTarget is where traffic goes: out of the entry it came in at
-// ("auto"), straight from the client ("direct"), nowhere ("block"), or out of
-// one node, a fleet node or an imported pool node, with an optional backup.
-type RuleTarget struct {
-	Kind         string
-	NodeID       string
-	BackupNodeID string
-}
-
-// RuleException sends what one rule set matches at one entry, a fleet node,
-// out of that entry ("auto") or out of one node, in place of the set's
-// target.
-type RuleException struct {
-	EntryNodeID string
-	Target      RuleTarget
-}
-
-// RuleSet is one entry of the rule list. Lines is the JSON array the
+// RuleSet is one named group of matches. Lines is the JSON array the
 // subscription service validated.
 type RuleSet struct {
-	ID         string
-	Name       string
-	Icon       string
-	Lines      json.RawMessage
-	Target     RuleTarget
-	Exceptions []RuleException
+	ID    string
+	Name  string
+	Icon  string
+	Lines json.RawMessage
 }
 
-// Rules is the rule list in matching order, where the traffic no set
-// matches goes, and when the list last changed.
+// Rules is the rule sets in the order the user keeps them, and when they last
+// changed. The order carries no matching meaning: the network's routing
+// orders the sets each node tries.
 type Rules struct {
 	Sets      []RuleSet
-	Final     RuleTarget
 	UpdatedAt time.Time
 }
 
@@ -80,67 +61,37 @@ type rulesReader interface {
 
 func readRules(ctx context.Context, q rulesReader) (Rules, error) {
 	rules := Rules{Sets: []RuleSet{}}
-	rows, err := q.QueryContext(ctx, `SELECT id, name, icon, lines, target_kind, target_node_id, backup_node_id
-	    FROM rule_sets ORDER BY position`)
+	rows, err := q.QueryContext(ctx, `SELECT id, name, icon, lines FROM rule_sets ORDER BY position`)
 	if err != nil {
 		return Rules{}, fmt.Errorf("list rule sets: %w", err)
 	}
 	defer rows.Close()
-	index := map[string]int{}
 	for rows.Next() {
-		set := RuleSet{Exceptions: []RuleException{}}
+		var set RuleSet
 		var lines string
-		var node, backup sql.NullString
-		if err := rows.Scan(&set.ID, &set.Name, &set.Icon, &lines, &set.Target.Kind, &node, &backup); err != nil {
+		if err := rows.Scan(&set.ID, &set.Name, &set.Icon, &lines); err != nil {
 			return Rules{}, fmt.Errorf("scan rule set: %w", err)
 		}
 		set.Lines = json.RawMessage(lines)
-		set.Target.NodeID, set.Target.BackupNodeID = node.String, backup.String
-		index[set.ID] = len(rules.Sets)
 		rules.Sets = append(rules.Sets, set)
 	}
 	if err := rows.Err(); err != nil {
 		return Rules{}, fmt.Errorf("iterate rule sets: %w", err)
 	}
-	rows.Close()
-	exceptions, err := q.QueryContext(ctx, `SELECT rule_set_id, entry_node_id, target_kind, target_node_id
-	    FROM rule_set_exceptions ORDER BY rule_set_id, position`)
-	if err != nil {
-		return Rules{}, fmt.Errorf("list rule set exceptions: %w", err)
-	}
-	defer exceptions.Close()
-	for exceptions.Next() {
-		var setID string
-		var exception RuleException
-		var node sql.NullString
-		if err := exceptions.Scan(&setID, &exception.EntryNodeID, &exception.Target.Kind, &node); err != nil {
-			return Rules{}, fmt.Errorf("scan rule set exception: %w", err)
-		}
-		exception.Target.NodeID = node.String
-		position := index[setID]
-		rules.Sets[position].Exceptions = append(rules.Sets[position].Exceptions, exception)
-	}
-	if err := exceptions.Err(); err != nil {
-		return Rules{}, fmt.Errorf("iterate rule set exceptions: %w", err)
-	}
-	var node, backup sql.NullString
 	var updated string
-	if err := q.QueryRowContext(ctx, `SELECT target_kind, target_node_id, backup_node_id, updated_at FROM rule_final WHERE id = 1`).
-		Scan(&rules.Final.Kind, &node, &backup, &updated); err != nil {
-		return Rules{}, fmt.Errorf("read rule final: %w", err)
+	if err := q.QueryRowContext(ctx, `SELECT updated_at FROM rule_sets_state WHERE id = 1`).Scan(&updated); err != nil {
+		return Rules{}, fmt.Errorf("read rule sets time: %w", err)
 	}
-	rules.Final.NodeID, rules.Final.BackupNodeID = node.String, backup.String
 	if rules.UpdatedAt, err = parseTime(updated); err != nil {
-		return Rules{}, fmt.Errorf("parse rule list time: %w", err)
+		return Rules{}, fmt.Errorf("parse rule sets time: %w", err)
 	}
 	return rules, nil
 }
 
-// ReplaceRules saves the whole rule list in place of the one read at
-// expected, and keeps exactly the remote lists sources names: a new source
-// is due at once, a dropped one is deleted with what it downloaded. A target
-// naming neither a fleet node nor an imported node, or an exception naming
-// an entry that is no fleet node, is a SubscriptionReferenceError.
+// ReplaceRules saves the rule sets in place of the ones read at expected,
+// and keeps exactly the remote lists sources names: a new source is due at
+// once, a dropped one is deleted with what it downloaded. A set the routing
+// names and the request drops leaves the routing, which reads without it.
 func (s *Store) ReplaceRules(ctx context.Context, rules Rules, expected time.Time, sources []string, at time.Time) (Rules, error) {
 	if len(rules.Sets) > MaximumRuleSets {
 		return Rules{}, fmt.Errorf("%w: more than %d rule sets", ErrSubscriptionLimitExceeded, MaximumRuleSets)
@@ -162,39 +113,17 @@ func (s *Store) ReplaceRules(ctx context.Context, rules Rules, expected time.Tim
 		if !updated.After(current.UpdatedAt) {
 			updated = current.UpdatedAt.Add(time.Microsecond)
 		}
-		if err := checkRuleTarget(ctx, tx, rules.Final, "final"); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM rule_sets`); err != nil {
 			return fmt.Errorf("clear rule sets: %w", err)
 		}
 		for index, set := range rules.Sets {
-			if err := checkRuleTarget(ctx, tx, set.Target, fmt.Sprintf("sets[%d].target", index)); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO rule_sets (id, position, name, icon, lines, target_kind, target_node_id, backup_node_id)
-			    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, set.ID, index, set.Name, set.Icon, string(set.Lines),
-				set.Target.Kind, nullableString(set.Target.NodeID), nullableString(set.Target.BackupNodeID)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO rule_sets (id, position, name, icon, lines) VALUES (?, ?, ?, ?, ?)`,
+				set.ID, index, set.Name, set.Icon, string(set.Lines)); err != nil {
 				return fmt.Errorf("insert rule set: %w", err)
 			}
-			for position, exception := range set.Exceptions {
-				path := fmt.Sprintf("sets[%d].exceptions[%d]", index, position)
-				if err := checkFleetNode(ctx, tx, exception.EntryNodeID, path+".entry_node_id"); err != nil {
-					return err
-				}
-				if err := checkRuleTarget(ctx, tx, exception.Target, path+".target"); err != nil {
-					return err
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO rule_set_exceptions (rule_set_id, entry_node_id, position, target_kind, target_node_id)
-				    VALUES (?, ?, ?, ?, ?)`, set.ID, exception.EntryNodeID, position, exception.Target.Kind,
-					nullableString(exception.Target.NodeID)); err != nil {
-					return fmt.Errorf("insert rule set exception: %w", err)
-				}
-			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE rule_final SET target_kind = ?, target_node_id = ?, backup_node_id = ?, updated_at = ? WHERE id = 1`,
-			rules.Final.Kind, nullableString(rules.Final.NodeID), nullableString(rules.Final.BackupNodeID), formatTime(updated)); err != nil {
-			return fmt.Errorf("update rule final: %w", err)
+		if _, err := tx.ExecContext(ctx, `UPDATE rule_sets_state SET updated_at = ? WHERE id = 1`, formatTime(updated)); err != nil {
+			return fmt.Errorf("update rule sets time: %w", err)
 		}
 		if err := keepRuleLists(ctx, tx, sources, at); err != nil {
 			return err
@@ -203,39 +132,6 @@ func (s *Store) ReplaceRules(ctx context.Context, rules Rules, expected time.Tim
 		return err
 	})
 	return saved, err
-}
-
-// checkRuleTarget refuses a target naming neither a fleet node nor an
-// imported pool node.
-func checkRuleTarget(ctx context.Context, tx *sql.Tx, target RuleTarget, path string) error {
-	for field, id := range map[string]string{".node_id": target.NodeID, ".backup_node_id": target.BackupNodeID} {
-		if id == "" {
-			continue
-		}
-		var exists int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?1
-		    UNION ALL SELECT 1 FROM subscription_nodes WHERE id = ?1 AND source_id IS NOT NULL`, id).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &SubscriptionReferenceError{Path: path + field, Code: "node_not_found"}
-		}
-		if err != nil {
-			return fmt.Errorf("check rule target node: %w", err)
-		}
-	}
-	return nil
-}
-
-// checkFleetNode refuses an ID that names no fleet node.
-func checkFleetNode(ctx context.Context, tx *sql.Tx, id, path string) error {
-	var exists int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM nodes WHERE id = ?`, id).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &SubscriptionReferenceError{Path: path, Code: "node_not_found"}
-	}
-	if err != nil {
-		return fmt.Errorf("check fleet node: %w", err)
-	}
-	return nil
 }
 
 func keepRuleLists(ctx context.Context, tx *sql.Tx, sources []string, at time.Time) error {
@@ -284,6 +180,22 @@ func (s *Store) RuleListStatuses(ctx context.Context) ([]RuleList, error) {
 func (s *Store) DueRuleLists(ctx context.Context, at time.Time) ([]RuleList, error) {
 	return s.readRuleLists(ctx, false, `SELECT source, NULL, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at
 	    FROM rule_lists WHERE next_refresh_at <= ? ORDER BY next_refresh_at, source`, formatTime(at))
+}
+
+// ErrRuleListNotFound means the rule sets name no such remote list.
+var ErrRuleListNotFound = errors.New("rule list not found")
+
+// RuleListContent reads one remote list with its content.
+func (s *Store) RuleListContent(ctx context.Context, source string) (RuleList, error) {
+	lists, err := readRuleLists(ctx, s.db, true, `SELECT source, content, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at
+	    FROM rule_lists WHERE source = ?`, source)
+	if err != nil {
+		return RuleList{}, err
+	}
+	if len(lists) == 0 {
+		return RuleList{}, ErrRuleListNotFound
+	}
+	return lists[0], nil
 }
 
 // RuleListContents reads the remote lists with their content.

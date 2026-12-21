@@ -9,7 +9,10 @@ import type {
   NetworkProbeHistory,
   NetworkProbes,
   NetworkTrace,
-  RuleMatch,
+  Routing,
+  RuleListEntries,
+  RuleListStatus,
+  RuleMatches,
   Rules,
   SubscriptionNodeDetail,
   SubscriptionNodeList,
@@ -37,7 +40,24 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
       });
     },
     matchRule(target, signal) {
-      return request<RuleMatch>(fetcher, `${baseUrl}/rules/match${buildQuery({ target })}`, { method: 'GET', signal });
+      return request<RuleMatches>(fetcher, `${baseUrl}/rules/match${buildQuery({ target })}`, { method: 'GET', signal });
+    },
+    getRuleListEntries(source, signal) {
+      return request<RuleListEntries>(fetcher, `${baseUrl}/rules/lists/entries${buildQuery({ source })}`, { method: 'GET', signal });
+    },
+    async refreshRuleLists(sources, signal) {
+      const result = await request<{ lists: RuleListStatus[] }>(fetcher, `${baseUrl}/rules/lists/refresh`, {
+        method: 'POST', body: JSON.stringify({ sources }), headers: writeJSONHeaders(), signal,
+      });
+      return result.lists;
+    },
+    getRouting(signal) {
+      return request<Routing>(fetcher, `${baseUrl}/routing`, { method: 'GET', signal });
+    },
+    saveRouting(input, updatedAt, signal) {
+      return request<Routing>(fetcher, `${baseUrl}/routing`, {
+        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
+      });
     },
     getNetwork(signal) {
       return request<Network>(fetcher, `${baseUrl}/network`, { method: 'GET', signal });

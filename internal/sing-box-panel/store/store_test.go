@@ -170,9 +170,9 @@ func TestWithTxRollsBackCallbackFailure(t *testing.T) {
 	err := store.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO rule_sets(id, position, name, icon, lines, target_kind)
-		     VALUES ('rule-set-1', 0, 'default', 'layers', '[]', ?)`,
-			"direct",
+			`INSERT INTO rule_sets(id, position, name, icon, lines)
+		     VALUES ('rule-set-1', 0, ?, 'layers', '[]')`,
+			"default",
 		); err != nil {
 			return err
 		}

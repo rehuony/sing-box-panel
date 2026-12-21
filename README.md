@@ -64,10 +64,12 @@ server.
 - **Checked configuration.** Each node has one sing-box JSON document, checked
   with the node's own binary before it runs and edited in a form built from the
   schema of its sing-box release line.
-- **Subscriptions.** One rule list and one configuration, rendered for
-  sing-box, Mihomo and Loon from a pool of fleet nodes and third-party sources;
-  the panel downloads the remote rule lists, and each key's link serves every
-  client.
+- **Subscriptions.** Rule sets and one configuration, rendered for sing-box,
+  Mihomo and Loon from a pool of fleet nodes and third-party sources; the panel
+  downloads the remote rule lists, and each key's link serves every client.
+- **Node network.** One routing, drawn and edited as a topology, sends each
+  rule set from the client through fleet nodes, imported nodes and policy
+  groups, over direct links between nodes, on a map of where they are.
 - **Live operations.** Live traffic and connections, per-node quotas and
   periods, a runtime timeline and each node's core log, and batch start, stop,
   restart and update from the panel or its command line.

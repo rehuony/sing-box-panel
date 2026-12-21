@@ -47,7 +47,7 @@ func (handler *Handler) updateNetworkInbound(w http.ResponseWriter, request *htt
 	}
 	inbound, err := handler.services.Subscriptions.UpdateNetworkInbound(request.Context(), nodeID, input)
 	if errors.Is(err, store.ErrNetworkInboundNotFound) {
-		writeProblem(w, request, http.StatusNotFound, "network_inbound_not_found", "Network inbound not found", "No entry sends traffic to this node.")
+		writeProblem(w, request, http.StatusNotFound, "network_inbound_not_found", "Network inbound not found", "No node sends traffic to this node.")
 		return
 	}
 	if err != nil {
@@ -135,7 +135,7 @@ func (handler *Handler) traceNetworkLink(w http.ResponseWriter, request *http.Re
 	nodeID, host, err := handler.services.Subscriptions.LinkRoute(request.Context(), entry, exit, direction == "back")
 	switch {
 	case errors.Is(err, subscription.ErrLinkNotFound):
-		writeProblem(w, request, http.StatusNotFound, "network_link_not_found", "Link not found", "No entry sends traffic out of this node.")
+		writeProblem(w, request, http.StatusNotFound, "network_link_not_found", "Link not found", "This node sends no traffic to that node.")
 		return
 	case errors.Is(err, subscription.ErrLinkUntraced):
 		writeProblem(w, request, http.StatusConflict, "network_link_untraced", "Link cannot be traced", err.Error())

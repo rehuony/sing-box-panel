@@ -188,7 +188,7 @@ func TestPublicSubscriptionHTTPLiveRulesClientsAndKeyLifecycle(t *testing.T) {
 		t.Fatalf("before apply status=%d body=%s", beforeApply.Code, beforeApply.Body.String())
 	}
 
-	publish()
+	published := publish()
 	served := publicSubscriptionRequest(handler, publicPath)
 	if got := served.Header().Get("Subscription-Userinfo"); got != "upload=0; download=0; total=0" {
 		t.Fatalf("subscription traffic header = %q", got)
@@ -241,8 +241,8 @@ func TestPublicSubscriptionHTTPLiveRulesClientsAndKeyLifecycle(t *testing.T) {
 	// The rules are read live, and a rule set naming a list is a file the
 	// key downloads without counting a download.
 	rules := saveRules(t, app, []subscription.RuleSet{{Name: "Media", Icon: "film",
-		Lines:  []subscription.RuleLine{{Kind: subscription.LineDomain, Value: "media.example"}, {Kind: subscription.LineList, Value: "geosite:netflix"}},
-		Target: subscription.RuleTarget{Kind: subscription.TargetDirect}}}, subscription.RuleTarget{Kind: subscription.TargetAuto})
+		Lines: []subscription.RuleLine{{Kind: subscription.LineDomain, Value: "media.example"}, {Kind: subscription.LineList, Value: "geosite:netflix"}}}})
+	routeClient(t, app, []subscription.RoutingLine{{Target: subscription.TargetDirect, Sets: []string{rules.Sets[0].ID}}}, published)
 	live := publicSubscriptionRequest(handler, publicPath)
 	ruleFile := "/panel/sub/" + created.Token + "/rules/" + rules.Sets[0].ID
 	if live.Code != http.StatusOK || bytes.Equal(live.Body.Bytes(), served.Body.Bytes()) || !strings.Contains(live.Body.String(), "http://example.com"+ruleFile+".json") {
@@ -346,9 +346,12 @@ func newSubscriptionHTTPServices(t *testing.T, basePath string) (*store.Store, a
 func newSubscriptionPublicationHTTPFixture(t *testing.T, basePath string) (*store.Store, app.Services, *Handler, func() string) {
 	t.Helper()
 	database, services, handler := newSubscriptionHTTPServices(t, basePath)
+	// publish adds a node the client sends everything to.
 	publish := func() string {
 		t.Helper()
-		return createSourceNodes(t, services, "publish", "ss://YWVzLTI1Ni1nY206c2VjcmV0@publish.example:443#publish\n")[0]
+		node := createSourceNodes(t, services, "publish", "ss://YWVzLTI1Ni1nY206c2VjcmV0@publish.example:443#publish\n")[0]
+		routeClient(t, services, nil, node)
+		return node
 	}
 	return database, services, handler, publish
 }

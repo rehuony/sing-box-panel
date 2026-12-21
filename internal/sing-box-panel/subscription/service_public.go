@@ -218,23 +218,9 @@ func quotaSum(nodes []telemetry.NodeTrafficUsage) int64 {
 // fleet nodes it carries, from the render cache when nothing it reads
 // changed. ruleBase is where the client downloads rule sets.
 func (application *Service) renderState(ctx context.Context, state store.PublicSubscriptionState, client store.SubscriptionFormat, ruleBase string) (RenderResult, []string, error) {
-	rules, err := applicationRules(state.Rules, nil)
+	input, err := profileInput(state, ruleBase)
 	if err != nil {
 		return RenderResult{}, nil, err
-	}
-	effective, err := application.settings.EffectiveSettings(ctx)
-	if err != nil {
-		return RenderResult{}, nil, err
-	}
-	entryName := "Entry"
-	if effective.Panel.Language == "zh-CN" {
-		entryName = "入口"
-	}
-	input := ProfileInput{
-		EntrySelection: state.Profile.EntrySelection, DirectDNS: state.Profile.DirectDNS,
-		LANDirect: state.Profile.LANDirect, BlockSTUN: state.Profile.BlockSTUN,
-		Entries: state.Profile.Entries, Sets: rules.Sets, Final: rules.Final, RuleBase: ruleBase,
-		EntryName: entryName,
 	}
 	format := RenderFormat(client)
 	key, err := renderDigest(state.Pool, format, input)
@@ -258,6 +244,26 @@ func (application *Service) renderState(ctx context.Context, state store.PublicS
 	}
 	application.renders.put(key, cachedRender{result: rendered, nodeIDs: fleetNodes})
 	return rendered, fleetNodes, nil
+}
+
+// profileInput is what state's subscription routes by.
+func profileInput(state store.PublicSubscriptionState, ruleBase string) (ProfileInput, error) {
+	rules, err := applicationRules(state.Rules, nil)
+	if err != nil {
+		return ProfileInput{}, err
+	}
+	routing, err := resolveRouting(state.Routing, stateWorld(state, rules.Sets))
+	if err != nil {
+		return ProfileInput{}, err
+	}
+	names := make(map[string]string, len(state.Nodes))
+	for _, node := range state.Nodes {
+		names[node.ID] = node.Name
+	}
+	return ProfileInput{
+		DirectDNS: state.Profile.DirectDNS, LANDirect: state.Profile.LANDirect, BlockSTUN: state.Profile.BlockSTUN,
+		Sets: rules.Sets, Table: routing.Tables[0], Groups: routing.Groups, NodeNames: names, RuleBase: ruleBase,
+	}, nil
 }
 
 // RecordPublicSubscriptionUse records a key's download: its size, where it

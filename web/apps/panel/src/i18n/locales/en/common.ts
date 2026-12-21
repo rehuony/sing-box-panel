@@ -20,6 +20,7 @@ export const common = {
   delete: 'Delete',
   edit: 'Edit',
   loading: 'Loading',
+  listSeparator: ', ',
   dragStart: 'Moving {{name}}.',
   dragPosition: 'Position {{position}} of {{count}}.',
   dragCancel: 'Reordering canceled.',

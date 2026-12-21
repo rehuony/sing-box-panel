@@ -1,3 +1,5 @@
+import type { EditorView } from '@codemirror/view';
+
 import type { RuleLine } from '@/api/api-client';
 
 import { domain, ipv4 } from '@/utils/traffic-target';
@@ -132,4 +134,26 @@ export function readLines(text: string): ReadLines {
     lines.push(line);
   });
   return { lines, refused };
+}
+
+/** A set as rule text, a line for each of its lines. */
+export function textOf(set: { lines: readonly RuleLine[] }): string {
+  return set.lines.map(lineText).join('\n');
+}
+
+/** The lines of a text that do not read, counted from 1. */
+export function unreadLines(text: string): number[] {
+  const out: number[] = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (readLine(line) === null) out.push(index + 1);
+  });
+  return out;
+}
+
+/** Selects a line of the editor and brings it into view. */
+export function selectLine(view: EditorView | null, line: number) {
+  if (!view) return;
+  const at = view.state.doc.line(Math.min(line, view.state.doc.lines));
+  view.dispatch({ selection: { anchor: at.from, head: at.to }, scrollIntoView: true });
+  view.focus();
 }

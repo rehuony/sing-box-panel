@@ -3,29 +3,30 @@ import type {
   GeoNames,
   GeoPlace,
   Network,
+  NetworkLink,
   NetworkPlaces,
   NetworkProbes,
-  NetworkRoute,
   NetworkTrace,
+  Routing,
   RuleSet,
   SubscriptionNode,
   SubscriptionToken,
 } from '@/api/api-client';
 
-/** A fleet node, or an imported node an entry sends traffic out of. */
+import { CLIENT, DIRECT, REJECT } from './routing-graph';
+
+/** A fleet node, or an imported node of the pool. */
 export interface NetNode {
   id: string;
   name: string;
-  /** Clients enter the network here. */
-  entry: boolean;
+  /** Traffic from the clients reaches it, or it sends traffic on. */
+  used: boolean;
   online: boolean;
   address?: string;
   place?: GeoPlace;
   imported: boolean;
   status?: NodeStatus;
   pool?: SubscriptionNode;
-  /** The rule sets that leave here, null standing for the rest of the traffic. */
-  exitSets: (string | null)[];
 }
 
 /** A key's last download: where a user is. */
@@ -36,42 +37,42 @@ export interface NetUser {
   key: SubscriptionToken;
 }
 
-/** How the entry last reached the exit: a few TCP connections, as the entry measured them. */
+/** How a node last reached another: a few TCP connections, as it measured them. */
 export interface LinkReading {
   sent: number;
-  /** The entry has reported no newer round for three rounds: kept, and shown as old. */
+  /** The node has reported no newer round for three rounds: kept, and shown as old. */
   stale: boolean;
   received: number;
   /** The median connection's time; absent when none opened. */
   roundTripMs?: number;
 }
 
-/** An entry's traffic to an exit in bytes a second, upload toward the exit, and when the entry read it. */
+/** A node's traffic to another in bytes a second, upload toward it, and when the node read it. */
 export interface LinkRate {
   at: string;
   upload: number;
   download: number;
 }
 
-/** A link from an entry to the node it sends some rule sets out of. */
+/** A fleet node's way to a node its routing sends traffic to. */
 export interface NetLink {
   to: string;
   key: string;
   from: string;
-  /** Offline, or the entry's latest current reading opened no connection. */
+  /** Offline, without a way there, or the latest current reading opened no connection. */
   broken: boolean;
-  /** What the entry moved to the exit and back over its latest live interval; absent while it has no reading. */
+  /** What the node moved there and back over its latest live interval; absent while it has no reading. */
   rate?: LinkRate;
   /** One end is offline. */
   offline: boolean;
-  /** Absent while the entry has not measured it: an exit it reaches over UDP or through another node. */
+  /** Absent while the node has not measured it: a node it reaches over UDP or through another. */
   reading?: LinkReading;
-  /** The rule sets it carries, null standing for the rest of the traffic. */
-  sets: (string | null)[];
+  /** Why the node has no way there; that traffic leaves at the node. */
+  problem?: NetworkLink['problem'];
 }
 
 export interface NetModel {
-  /** Fleet nodes in the fleet's order, then imported exits. */
+  /** Fleet nodes in the fleet's order, then imported nodes. */
   order: string[];
   links: NetLink[];
   users: NetUser[];
@@ -83,50 +84,65 @@ export const userID = (keyID: string) => `key:${keyID}`;
 export const SITE = 'site';
 export const linkKey = (from: string, to: string) => `${from}>${to}`;
 
-export function buildModel({ fleet, network, places, pool, probes, sets, tokens }: {
+/** The nodes a routing names: what a unit or target stands for, a group its members. */
+function nodesOf(routing: Routing | undefined, id: string): string[] {
+  const group = routing?.groups.find(each => each.id === id);
+  return group ? group.members : [id];
+}
+
+/** The nodes traffic from the clients reaches, as the saved routing sends it. */
+function reached(routing: Routing | undefined): Set<string> {
+  const seen = new Set<string>();
+  const stack = [CLIENT];
+  while (stack.length > 0) {
+    const unit = stack.pop()!;
+    const table = routing?.tables.find(each => each.unit === unit);
+    const targets = table ? [...table.lines.map(line => line.target), table.rest] : [DIRECT];
+    for (const target of targets) {
+      if (target === DIRECT || target === REJECT || seen.has(target)) continue;
+      seen.add(target);
+      for (const id of nodesOf(routing, target)) seen.add(id);
+      stack.push(target);
+    }
+  }
+  return seen;
+}
+
+export function buildModel({ fleet, network, places, pool, probes, routing, sets, tokens }: {
   fleet: readonly NodeStatus[];
   network: Network | undefined;
   places: NetworkPlaces | undefined;
   probes: NetworkProbes | undefined;
   pool: readonly SubscriptionNode[] | undefined;
+  routing: Routing | undefined;
   sets: readonly RuleSet[] | undefined;
   tokens: readonly SubscriptionToken[] | undefined;
 }): NetModel {
   const placed = new Map((places?.nodes ?? []).map(each => [each.node_id, each]));
+  const used = reached(routing);
+  for (const link of network?.links ?? []) used.add(link.from).add(link.to);
   const nodes = new Map<string, NetNode>();
   for (const status of fleet) {
     const where = placed.get(status.node.id);
     nodes.set(status.node.id, {
-      address: where?.address, entry: false, exitSets: [], id: status.node.id, imported: false, name: status.node.name,
-      online: status.node.state === 'online', place: where?.place, status,
+      address: where?.address, id: status.node.id, imported: false, name: status.node.name,
+      online: status.node.state === 'online', place: where?.place, status, used: used.has(status.node.id),
     });
   }
-  const byPool = new Map((pool ?? []).map(each => [each.id, each]));
+  // Imported nodes the routing uses stand on the map; the others only in the topology's tray.
+  for (const each of pool ?? []) {
+    if (each.origin.kind !== 'source' || !used.has(each.id)) continue;
+    const where = placed.get(each.id);
+    nodes.set(each.id, {
+      address: where?.address, id: each.id, imported: true, name: each.display_name, online: true,
+      place: where?.place, pool: each, used: true,
+    });
+  }
   const links = new Map<string, NetLink>();
-  for (const entry of network?.entries ?? []) {
-    const node = nodes.get(entry.node_id);
-    if (node) node.entry = true;
-    for (const route of entry.routes) {
-      const exit = exitOf(entry.node_id, route);
-      if (exit === null) continue;
-      let target = nodes.get(exit);
-      if (!target) {
-        const imported = byPool.get(exit);
-        const where = placed.get(exit);
-        target = {
-          address: where?.address, entry: false, exitSets: [], id: exit, imported: true,
-          name: imported?.display_name ?? exit, online: true, place: where?.place, pool: imported,
-        };
-        nodes.set(exit, target);
-      }
-      const set = route.set_id ?? null;
-      if (!target.exitSets.includes(set)) target.exitSets.push(set);
-      if (exit === entry.node_id) continue;
-      const key = linkKey(entry.node_id, exit);
-      const link = links.get(key) ?? { broken: false, from: entry.node_id, key, offline: false, sets: [], to: exit };
-      if (!link.sets.includes(set)) link.sets.push(set);
-      links.set(key, link);
-    }
+  for (const each of network?.links ?? []) {
+    if (!nodes.has(each.from) || !nodes.has(each.to)) continue;
+    const key = linkKey(each.from, each.to);
+    links.set(key, { broken: false, from: each.from, key, offline: false, problem: each.problem, to: each.to });
   }
   for (const probe of probes?.items ?? []) {
     const link = links.get(linkKey(probe.entry_node_id, probe.exit_id));
@@ -141,7 +157,8 @@ export function buildModel({ fleet, network, places, pool, probes, sets, tokens 
       link.rate = { at: live.sampled_at, download, upload };
     }
     link.offline = !nodes.get(link.from)?.online || !nodes.get(link.to)?.online;
-    link.broken = link.offline || (link.reading !== undefined && !link.reading.stale && link.reading.received === 0);
+    link.broken = link.offline || link.problem !== undefined
+      || (link.reading !== undefined && !link.reading.stale && link.reading.received === 0);
   }
   const keys = new Map((tokens ?? []).map(each => [each.id, each]));
   const users: NetUser[] = [];
@@ -155,22 +172,18 @@ export function buildModel({ fleet, network, places, pool, probes, sets, tokens 
   };
 }
 
-/**
- * Where a route's traffic leaves: the entry itself, another node, or nowhere
- * in the network for traffic the client handles.
- */
-export function exitOf(entry: string, route: NetworkRoute): string | null {
-  if (route.kind === 'client') return null;
-  if (route.kind === 'node' && route.node_id) return route.node_id;
-  return entry;
-}
-
-/** What is in focus. */
+/** What is in focus on the map. */
 export type Focus
   = | { kind: 'node'; id: string }
     | { kind: 'user'; id: string }
     | { kind: 'link'; key: string }
     | { kind: 'trace'; trace: NetworkTrace };
+
+/** What is open on the topology: a place, or a line, whose panel shows. */
+export type TopologyPick = { kind: 'node'; id: string } | { kind: 'line'; key: string };
+
+/** Where the topology follows traffic: one rule set's, the rest's ('*'), or a traced address's. */
+export type RouteFocus = { kind: 'set'; set: string } | { kind: 'trace'; trace: NetworkTrace };
 
 /** The places and links a focus lights up; everything else fades. */
 export interface Scene {
@@ -178,8 +191,41 @@ export interface Scene {
   places: Set<string>;
 }
 
-export function sceneOf(model: NetModel, focus: Focus | null): Scene | null {
+/**
+ * The places and links a trace passes on the map: every hop between fleet
+ * nodes, a group standing for its members, then out to the destination
+ * where it is placed and the last node sends the traffic out directly.
+ */
+function traceScene(model: NetModel, routing: Routing | undefined, trace: NetworkTrace): Scene {
+  const scene: Scene = { links: new Set(), places: new Set() };
+  const last = trace.steps.at(-1);
+  for (const step of trace.steps) {
+    const from = step.unit === CLIENT ? [] : nodesOf(routing, step.unit);
+    const to = step.target === DIRECT || step.target === REJECT ? [] : nodesOf(routing, step.target);
+    for (const id of [...from, ...to]) {
+      if (model.nodes.has(id)) scene.places.add(id);
+    }
+    for (const a of from) {
+      for (const b of to) {
+        if (model.links.some(link => link.key === linkKey(a, b))) scene.links.add(linkKey(a, b));
+      }
+    }
+  }
+  if (trace.place && last && last.target !== REJECT) {
+    let exits = nodesOf(routing, last.target);
+    if (last.target === DIRECT) exits = last.unit === CLIENT ? [] : nodesOf(routing, last.unit);
+    for (const exit of exits) {
+      if (!model.nodes.has(exit)) continue;
+      scene.places.add(SITE);
+      scene.links.add(linkKey(exit, SITE));
+    }
+  }
+  return scene;
+}
+
+export function sceneOf(model: NetModel, routing: Routing | undefined, focus: Focus | null): Scene | null {
   if (!focus) return null;
+  if (focus.kind === 'trace') return traceScene(model, routing, focus.trace);
   const scene: Scene = { links: new Set(), places: new Set() };
   if (focus.kind === 'node') {
     scene.places.add(focus.id);
@@ -190,22 +236,11 @@ export function sceneOf(model: NetModel, focus: Focus | null): Scene | null {
     }
   } else if (focus.kind === 'user') {
     scene.places.add(focus.id);
-  } else if (focus.kind === 'link') {
+  } else {
     const link = model.links.find(each => each.key === focus.key);
     if (link) {
       scene.links.add(link.key);
       scene.places.add(link.from).add(link.to);
-    }
-  } else {
-    for (const way of focus.trace.ways) {
-      const exit = exitOf(way.entry_node_id, way.route);
-      if (exit === null) continue;
-      scene.places.add(way.entry_node_id).add(exit);
-      if (exit !== way.entry_node_id) scene.links.add(linkKey(way.entry_node_id, exit));
-      if (focus.trace.place) {
-        scene.places.add(SITE);
-        scene.links.add(linkKey(exit, SITE));
-      }
     }
   }
   return scene;

@@ -103,8 +103,8 @@ func recordRestore(records *telemetry.Service, applied *backup.Applied) {
 	}
 	// Only the repairs the restore made to the categories it kept.
 	for key, count := range map[string]int{
-		"pool_nodes": applied.Effects.PoolNodes, "blocked_rule_sets": applied.Effects.BlockedRuleSets,
-		"direct_final": applied.Effects.DirectFinal, "history_nodes": applied.Effects.HistoryNodes,
+		"pool_nodes": applied.Effects.PoolNodes, "rejected_lines": applied.Effects.RejectedLines,
+		"direct_rests": applied.Effects.DirectRests, "history_nodes": applied.Effects.HistoryNodes,
 	} {
 		if count > 0 {
 			metadata[key] = count

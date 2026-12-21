@@ -22,19 +22,27 @@ import type { Focus, LinkReading, NetLink, NetModel, NetNode } from './network-m
 
 import { LinkRoute } from './link-route';
 import { Section } from './panel-section';
+import { Chain } from './topology-panels';
+import { SetIcon } from './topology-sheet';
 import { LatencyChart } from './latency-chart';
-import { cityOf, exitOf, placeName } from './network-model';
+import { CLIENT, DIRECT } from './routing-graph';
+import { cityOf, placeName } from './network-model';
 
 /** A header action named by its tooltip. */
 type ActionTarget = { onClick: () => void } | { to: string };
 
-function HeaderAction({ children, label, ...props }: { children: ReactNode; label: string } & ActionTarget) {
+export function HeaderAction({ children, danger, label, ...props }: {
+  children: ReactNode;
+  danger?: boolean;
+  label: string;
+} & ActionTarget) {
+  const tone = danger ? 'text-[var(--color-danger-text)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger-text)]' : undefined;
   return (
     <Tooltip>
       <TooltipTrigger
         render={'to' in props
-          ? <Button aria-label={label} nativeButton={false} render={<Link to={props.to} />} size='icon-sm' variant='ghost' />
-          : <Button aria-label={label} onClick={props.onClick} size='icon-sm' variant='ghost' />}
+          ? <Button aria-label={label} className={tone} nativeButton={false} render={<Link to={props.to} />} size='icon-sm' variant='ghost' />
+          : <Button aria-label={label} className={tone} onClick={props.onClick} size='icon-sm' variant='ghost' />}
       >
         {children}
       </TooltipTrigger>
@@ -43,20 +51,26 @@ function HeaderAction({ children, label, ...props }: { children: ReactNode; labe
   );
 }
 
-function Header({ children, onClose, open }: { children: ReactNode; onClose: () => void; open?: string }) {
+export function Header({ actions, children, onClose, open }: {
+  actions?: ReactNode;
+  children: ReactNode;
+  onClose: () => void;
+  open?: string;
+}) {
   const { t } = useTranslation();
   return (
     <header className='flex h-12 flex-none items-center gap-2 ps-4 pe-2 text-base whitespace-nowrap'>
       {children}
       <span className='flex-1' />
       {open ? <HeaderAction label={t('network.panel.open')} to={open}><ArrowUpRight aria-hidden='true' /></HeaderAction> : null}
+      {actions}
       <HeaderAction label={t('common.close')} onClick={onClose}><X aria-hidden='true' /></HeaderAction>
     </header>
   );
 }
 
 /** Three key figures under the header. */
-function Figures({ items }: { items: [string, ReactNode][] }) {
+export function Figures({ items }: { items: [string, ReactNode][] }) {
   return (
     <dl className='grid flex-none grid-cols-3 border-y border-border'>
       {items.map(([label, value], index) => (
@@ -70,7 +84,7 @@ function Figures({ items }: { items: [string, ReactNode][] }) {
 }
 
 /** Facts as label and value rows. */
-function Facts({ rows }: { rows: ([string, ReactNode, boolean?] | null)[] }) {
+export function Facts({ rows }: { rows: ([string, ReactNode, boolean?] | null)[] }) {
   const shown = rows.filter(row => row !== null);
   if (shown.length === 0) return null;
   return (
@@ -86,7 +100,7 @@ function Facts({ rows }: { rows: ([string, ReactNode, boolean?] | null)[] }) {
 }
 
 /** A live rate with its direction's arrow, in its series' colour unless zero. */
-function Rate({ direction, value }: { direction: 'download' | 'upload'; value: number }) {
+export function Rate({ direction, value }: { direction: 'download' | 'upload'; value: number }) {
   const { i18n } = useTranslation();
   return (
     <>
@@ -97,7 +111,7 @@ function Rate({ direction, value }: { direction: 'download' | 'upload'; value: n
 }
 
 /** The entry's live traffic over a link: download, its busier way, with both ways on hover. */
-function LinkTraffic({ link }: { link: NetLink }) {
+export function LinkTraffic({ link }: { link: NetLink }) {
   const { i18n } = useTranslation();
   const { download, upload } = link.rate ?? { download: 0, upload: 0 };
   return (
@@ -118,7 +132,7 @@ function lossOf(reading: LinkReading): number {
  * How long the entry took to reach the exit: offline, unreachable, a time, or
  * — while it has not measured; a reading the entry has not renewed is faint.
  */
-function Latency({ link, withLoss }: { link: NetLink; withLoss?: boolean }) {
+export function Latency({ link, withLoss }: { link: NetLink; withLoss?: boolean }) {
   const { t } = useTranslation();
   const { offline, reading } = link;
   if (offline) return <span className={warning}>{t('network.legend.offline')}</span>;
@@ -139,7 +153,7 @@ function Latency({ link, withLoss }: { link: NetLink; withLoss?: boolean }) {
 }
 
 /** The share of the entry's connections that did not open, in warning colour when any. */
-function Loss({ link }: { link: NetLink }) {
+export function Loss({ link }: { link: NetLink }) {
   const { t } = useTranslation();
   const { offline, reading } = link;
   if (offline || !reading) return '—';
@@ -148,38 +162,19 @@ function Loss({ link }: { link: NetLink }) {
   return <span className={faint ?? (loss > 0 ? warning : undefined)} title={reading.stale ? t('network.panel.staleReading') : undefined}>{`${loss}%`}</span>;
 }
 
-function Dot({ className }: { className: string }) {
+export function Dot({ className }: { className: string }) {
   return <span aria-hidden='true' className={cn('size-2 flex-none rounded-full', className)} />;
 }
 
 const nodeDot = (node: NetNode | undefined) => (node?.online === false ? 'bg-[var(--color-danger)]' : 'bg-[var(--color-success)]');
 
-function Carrier({ place }: { place: GeoPlace | undefined }) {
+export function Carrier({ place }: { place: GeoPlace | undefined }) {
   if (!place?.organization && !place?.asn) return null;
   return (
     <>
       {place.organization}
       {place.asn ? <span className='ms-2 font-[family-name:var(--font-data)] text-xs text-muted-foreground'>{`AS${place.asn}`}</span> : null}
     </>
-  );
-}
-
-/** The rule sets a node or link carries, as icon and name. */
-function SetChips({ model, sets }: { model: NetModel; sets: (string | null)[] }) {
-  const { t } = useTranslation();
-  return (
-    <div className='flex flex-wrap gap-x-3.5 gap-y-1.5 px-4 py-1'>
-      {sets.map((id) => {
-        const set = id === null ? undefined : model.sets.get(id);
-        const icon = ruleSetIcon(set?.icon);
-        return (
-          <span className='inline-flex min-w-0 items-center gap-1.5 text-compact' key={id ?? 'rest'}>
-            <icon.Icon aria-hidden='true' className='size-[15px] flex-none text-[var(--color-text-secondary)]' stroke={1.75} />
-            <span className='truncate'>{set?.name ?? t('rules.rest')}</span>
-          </span>
-        );
-      })}
-    </div>
   );
 }
 
@@ -224,10 +219,6 @@ function NodePanel({ model, node, onFocus }: {
             node.place ? [t('network.panel.place'), [placeName(node.place.city, language), placeName(node.place.country, language)].filter(Boolean).join(', ')] : null,
           ]}
         />
-        {node.entry ? <Section title={t('network.panel.entry')}><p className='px-4 py-1 text-compact text-muted-foreground'>{t('network.panel.entryDetail')}</p></Section> : null}
-        {node.exitSets.length > 0
-          ? <Section count={node.exitSets.length} title={t('network.panel.leaving')}><SetChips model={model} sets={node.exitSets} /></Section>
-          : null}
         {links.length > 0
           ? (
               <Section count={links.length} title={t('network.panel.links')}>
@@ -240,7 +231,7 @@ function NodePanel({ model, node, onFocus }: {
                         <span aria-label={t(outward ? 'network.panel.to' : 'network.panel.from')} className='text-muted-foreground'>{outward ? '→' : '←'}</span>
                         <span className='truncate'>{other?.name}</span>
                         <span className='text-xs text-muted-foreground tabular-nums'>
-                          {link.offline || link.reading ? <Latency link={link} withLoss /> : t('network.panel.setCount', { count: link.sets.length })}
+                          <Latency link={link} withLoss />
                         </span>
                       </button>
                     );
@@ -328,7 +319,9 @@ function LinkPanel({ linkKey, model, network, onClose }: {
               </Section>
             )
           : null}
-        <Section count={link.sets.length} title={t('network.panel.carries')}><SetChips model={model} sets={link.sets} /></Section>
+        {link.problem
+          ? <p className='px-4 pt-3 text-compact text-[var(--color-warning-text)]'>{t(`network.problem.${link.problem}`, { from: from?.name ?? link.from, node: to?.name ?? link.to })}</p>
+          : null}
         {from?.online
           ? <LinkRoute back={!!to?.online && !to.imported} entry={link.from} exit={link.to} key={link.key} />
           : null}
@@ -344,25 +337,31 @@ function LinkPanel({ linkKey, model, network, onClose }: {
   );
 }
 
-function TracePanel({ model, onClose, onFocus, trace }: {
+function TracePanel({ model, nameOf, onClose, onFocus, trace }: {
   model: NetModel;
+  nameOf: (id: string) => string;
   onClose: () => void;
   onFocus: (focus: Focus) => void;
   trace: NetworkTrace;
 }) {
   const { i18n, t } = useTranslation();
   const language = i18n.language;
-  const set = trace.match.set_id ? model.sets.get(trace.match.set_id) : undefined;
+  const matched = trace.matches[0];
+  const set = matched ? model.sets.get(matched.set_id) : undefined;
   const icon = ruleSetIcon(set?.icon);
-  const target = trace.match.target;
-  const handled = target.kind === 'direct' || target.kind === 'block';
-  const exits = [...new Set(trace.ways.map(way => exitOf(way.entry_node_id, way.route)).filter(each => each !== null))];
-  let result: ReactNode = exits.length === 1 ? model.nodes.get(exits[0]!)?.name ?? exits[0] : exits.length;
-  if (exits.length === 0) result = '—';
-  if (handled && trace.ways.every(way => way.route.kind === 'client')) {
-    result = t(target.kind === 'block' ? 'network.trace.blocked' : 'network.trace.direct');
-  }
-  const line = trace.match.line;
+  const last = trace.steps.at(-1);
+  const stops = [
+    { id: CLIENT, name: nameOf(CLIENT), stop: false },
+    ...trace.steps.map((step) => {
+      const through = step.set_id ? model.sets.get(step.set_id) : undefined;
+      const hop = step.set_id
+        ? <span className='flex' title={through?.name ?? step.set_id}><SetIcon className='size-3.5 flex-none text-[var(--color-text-secondary)]' icon={through?.icon} /></span>
+        : <span className='text-xs text-muted-foreground'>{t('network.topology.rest')}</span>;
+      return { hop, id: step.target, name: nameOf(step.target), stop: model.nodes.has(step.target) };
+    }),
+  ];
+  let result = '—';
+  if (last) result = nameOf(last.target === DIRECT && last.unit !== CLIENT ? last.unit : last.target);
   return (
     <>
       <Header onClose={onClose}>
@@ -371,47 +370,23 @@ function TracePanel({ model, onClose, onFocus, trace }: {
       </Header>
       <Figures
         items={[
-          [t('network.trace.matched'), set?.name ?? t('rules.rest')],
-          [t('network.trace.entries'), trace.ways.length],
-          [t(exits.length > 1 ? 'network.trace.exits' : 'network.trace.result'), result],
+          [t('network.trace.matched'), set?.name ?? t('network.trace.noSet')],
+          [t('network.trace.hops'), trace.steps.length],
+          [t('network.trace.result'), result],
         ]}
       />
       <div className='min-h-0 flex-1 overflow-y-auto pb-3'>
         <Facts
           rows={[
-            line ? [t(`rules.kind.${line.kind}`), line.value, true] : [t('network.trace.why'), t('network.trace.noSet')],
+            matched?.line ? [t(`rules.kind.${matched.line.kind}`), matched.line.value, true] : null,
+            matched?.list ? [t('rules.kind.list'), matched.list, true] : null,
             [t('network.trace.address'), trace.address ?? '—', true],
-            trace.match.list ? [t('rules.kind.list'), trace.match.list, true] : null,
             trace.place ? [t('network.panel.place'), [placeName(trace.place.city, language), placeName(trace.place.country, language)].filter(Boolean).join(', ')] : null,
             trace.place?.organization || trace.place?.asn ? [t('network.panel.network'), <Carrier key='network' place={trace.place} />] : null,
           ]}
         />
-        <Section count={trace.ways.length} title={t('network.trace.ways')}>
-          <ol className='space-y-3 px-4 pt-1'>
-            {trace.ways.map((way) => {
-              const entry = model.nodes.get(way.entry_node_id);
-              const exit = exitOf(way.entry_node_id, way.route);
-              const out = exit ? model.nodes.get(exit) : undefined;
-              let says = t('network.trace.leavesEntry');
-              if (way.route.kind === 'client') {
-                says = t(target.kind === 'block' ? 'network.trace.clientBlocks' : 'network.trace.clientDirect');
-              } else if (way.route.kind === 'unreachable') {
-                says = t(`rules.way.unreachable.${way.route.problem ?? 'address_unavailable'}`, { node: model.nodes.get(way.route.node_id ?? '')?.name ?? way.route.node_id });
-              } else if (exit && exit !== way.entry_node_id) {
-                says = t(way.route.backup ? 'network.trace.backupTo' : 'network.trace.sendsTo', { node: out?.name ?? exit });
-              }
-              return (
-                <li className='grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2 text-compact' key={way.entry_node_id}>
-                  <Dot className={cn('mt-1.5', nodeDot(entry))} />
-                  <button className='w-fit max-w-full cursor-pointer truncate text-start font-medium outline-none hover:underline focus-visible:underline' onClick={() => onFocus({ id: way.entry_node_id, kind: 'node' })} type='button'>
-                    {entry?.name ?? way.entry_node_id}
-                  </button>
-                  <span />
-                  <span className={cn('text-xs/[18px]', way.route.kind === 'unreachable' ? 'text-[var(--color-warning-text)]' : 'text-muted-foreground')}>{says}</span>
-                </li>
-              );
-            })}
-          </ol>
+        <Section title={t('network.panel.route')}>
+          <Chain onStop={id => onFocus({ id, kind: 'node' })} stops={stops} />
         </Section>
         <p className='px-4 pt-3 text-xs text-[var(--color-text-faint)]'>{t('network.trace.resolver')}</p>
       </div>
@@ -420,9 +395,11 @@ function TracePanel({ model, onClose, onFocus, trace }: {
 }
 
 /** The one panel of the network window: what is in focus, beside the view on wide screens and below it on phones. */
-export function NetworkPanel({ focus, model, network, onFocus }: {
+export function NetworkPanel({ focus, model, nameOf, network, onFocus }: {
   focus: Focus;
   model: NetModel;
+  /** A node's or a group's name, the client's role and direct or reject. */
+  nameOf: (id: string) => string;
   network: Network | undefined;
   onFocus: (focus: Focus | null) => void;
 }) {
@@ -436,7 +413,7 @@ export function NetworkPanel({ focus, model, network, onFocus }: {
   } else if (focus.kind === 'link') {
     body = <LinkPanel linkKey={focus.key} model={model} network={network} onClose={close} />;
   } else {
-    body = <TracePanel model={model} onClose={close} onFocus={onFocus} trace={focus.trace} />;
+    body = <TracePanel model={model} nameOf={nameOf} onClose={close} onFocus={onFocus} trace={focus.trace} />;
   }
   return (
     <aside

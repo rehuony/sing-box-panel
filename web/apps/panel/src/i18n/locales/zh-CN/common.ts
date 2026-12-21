@@ -20,6 +20,7 @@ export const common = {
   delete: '删除',
   edit: '编辑',
   loading: '正在加载',
+  listSeparator: '、',
   dragStart: '正在移动 {{name}}。',
   dragPosition: '第 {{position}} 项，共 {{count}} 项。',
   dragCancel: '已取消排序。',

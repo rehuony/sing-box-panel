@@ -54,7 +54,7 @@ func compareRuleLines(a, b RuleLine) int {
 func TestRulesNormalizeAndRefuseWhatNoClientTakes(t *testing.T) {
 	sets, sources, err := prepareRules([]RuleSet{{Name: "Mixed", Icon: "layers", Lines: []RuleLine{
 		{LineDomainSuffix, ".Example.COM"}, {LineIPCIDR, "192.0.2.7"}, {LineList, "geosite:OpenAI"}, {LineList, "https://lists.example/a.list"},
-	}, Target: RuleTarget{Kind: TargetAuto}}}, RuleTarget{Kind: TargetDirect})
+	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,13 +65,12 @@ func TestRulesNormalizeAndRefuseWhatNoClientTakes(t *testing.T) {
 		t.Fatalf("sources = %v", sources)
 	}
 	for _, bad := range []RuleSet{
-		{Name: "a", Icon: "layers", Lines: []RuleLine{{LineDomain, "a,b"}}, Target: RuleTarget{Kind: TargetAuto}},
-		{Name: "a", Icon: "layers", Lines: []RuleLine{{LineList, "ftp://lists.example/a"}}, Target: RuleTarget{Kind: TargetAuto}},
-		{Name: "a", Icon: "layers", Lines: []RuleLine{{LineDomain, "a.example"}, {LineDomain, "A.example"}}, Target: RuleTarget{Kind: TargetAuto}},
-		{Name: "a", Icon: "layers", Target: RuleTarget{Kind: TargetNode, NodeID: "sn_a", BackupNodeID: "sn_a"}},
-		{Name: "a", Icon: "Bad Icon", Target: RuleTarget{Kind: TargetAuto}},
+		{Name: "a", Icon: "layers", Lines: []RuleLine{{LineDomain, "a,b"}}},
+		{Name: "a", Icon: "layers", Lines: []RuleLine{{LineList, "ftp://lists.example/a"}}},
+		{Name: "a", Icon: "layers", Lines: []RuleLine{{LineDomain, "a.example"}, {LineDomain, "A.example"}}},
+		{Name: "a", Icon: "Bad Icon"},
 	} {
-		if _, _, err := prepareRules([]RuleSet{bad}, RuleTarget{Kind: TargetAuto}); !errors.Is(err, ErrInvalidSubscription) {
+		if _, _, err := prepareRules([]RuleSet{bad}); !errors.Is(err, ErrInvalidSubscription) {
 			t.Errorf("accepted %+v: %v", bad, err)
 		}
 	}

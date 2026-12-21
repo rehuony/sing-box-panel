@@ -15,6 +15,7 @@ import type {
   MetricsSnapshot,
   Network,
   NodeSettings,
+  Routing,
   Rules,
   RuntimeHistoryPage,
   RuntimeStatus,
@@ -164,26 +165,27 @@ export const testRules: Rules = {
       icon: 'tv',
       name: 'Streaming',
       lines: [{ kind: 'domain_suffix', value: 'netflix.com' }, { kind: 'list', value: 'geosite:netflix' }],
-      target: { kind: 'auto' },
-      exceptions: [],
     },
-    { id: 'rule_set_direct', icon: 'layers', name: 'Direct', lines: [{ kind: 'domain_suffix', value: 'cn' }], target: { kind: 'direct' }, exceptions: [] },
+    { id: 'rule_set_direct', icon: 'layers', name: 'Direct', lines: [{ kind: 'domain_suffix', value: 'cn' }] },
   ],
-  final: { kind: 'auto' },
-  lists: [{ source: 'geosite:netflix', entry_count: 1200, fetched_at: '2026-08-26T07:00:00Z', last_attempt_at: '2026-08-26T07:00:00Z' }],
+  lists: [{ source: 'geosite:netflix', entry_count: 2, fetched_at: '2026-08-26T07:00:00Z', last_attempt_at: '2026-08-26T07:00:00Z' }],
+  updated_at: '2026-08-26T07:00:00.000000001Z',
+};
+
+export const testRouting: Routing = {
+  groups: [],
+  tables: [{ unit: 'client', lines: [{ target: 'direct', sets: ['rule_set_direct'] }], rest: 'direct' }],
   updated_at: '2026-08-26T07:00:00.000000001Z',
 };
 
 export const testNetwork: Network = {
-  entries: [],
+  links: [],
   inbounds: [],
   restart_required: [],
 };
 
 export const testSubscriptionProfile: SubscriptionProfile = {
   name: 'sing-box-panel',
-  entries: [],
-  entry_selection: 'auto',
   update_hours: 24,
   direct_dns: 'alidns',
   lan_direct: true,
@@ -401,10 +403,19 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     rollbackRuntime: vi.fn<ApiClient['rollbackRuntime']>(),
     getRules: vi.fn<ApiClient['getRules']>().mockResolvedValue(testRules),
     saveRules: vi.fn<ApiClient['saveRules']>().mockImplementation(async input => ({
-      ...testRules, sets: input.sets.map((set, index) => ({ ...set, id: set.id || `rule_set_${index}`, exceptions: set.exceptions ?? [] })), final: input.final,
+      ...testRules, sets: input.sets.map((set, index) => ({ ...set, id: set.id || `rule_set_${index}` })),
       updated_at: '2026-08-26T08:00:00.000000001Z',
     })),
-    matchRule: vi.fn<ApiClient['matchRule']>().mockResolvedValue({ target: { kind: 'auto' } }),
+    matchRule: vi.fn<ApiClient['matchRule']>().mockResolvedValue({ target: 'example.com', matches: [] }),
+    getRuleListEntries: vi.fn<ApiClient['getRuleListEntries']>().mockImplementation(async source => ({
+      source, fetched_at: '2026-08-26T07:00:00Z',
+      lines: [{ kind: 'domain_suffix', value: 'netflix.com' }, { kind: 'domain_suffix', value: 'nflxvideo.net' }],
+    })),
+    refreshRuleLists: vi.fn<ApiClient['refreshRuleLists']>().mockResolvedValue(testRules.lists),
+    getRouting: vi.fn<ApiClient['getRouting']>().mockResolvedValue(testRouting),
+    saveRouting: vi.fn<ApiClient['saveRouting']>().mockImplementation(async input => ({
+      ...input, updated_at: '2026-08-26T08:00:00.000000001Z',
+    })),
     getNetwork: vi.fn<ApiClient['getNetwork']>().mockResolvedValue(testNetwork),
     getNetworkPlaces: vi.fn<ApiClient['getNetworkPlaces']>().mockResolvedValue({ geo: {}, nodes: [], users: [] }),
     getNetworkProbes: vi.fn<ApiClient['getNetworkProbes']>().mockResolvedValue({ items: [] }),

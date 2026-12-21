@@ -5,6 +5,7 @@ package subscription
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ const (
 	ruleListRetry   = time.Hour
 )
 
-// Rules reads the rule list with the state of the remote lists it names.
+// Rules reads the rule sets with the state of the remote lists they name.
 func (application *Service) Rules(ctx context.Context) (Rules, error) {
 	value, err := application.database.Rules(ctx)
 	if err != nil {
@@ -34,14 +35,15 @@ func (application *Service) Rules(ctx context.Context) (Rules, error) {
 	return applicationRules(value, lists)
 }
 
-// SaveRules replaces the rule list. New sets take new IDs; a list no set
-// named before is downloaded soon after.
+// SaveRules replaces the rule sets. New sets take new IDs; a list no set
+// named before is downloaded soon after. A set the routing names and the
+// request drops leaves the routing.
 func (application *Service) SaveRules(ctx context.Context, request SaveRulesRequest) (Rules, error) {
-	sets, sources, err := prepareRules(request.Sets, request.Final)
+	sets, sources, err := prepareRules(request.Sets)
 	if err != nil {
 		return Rules{}, err
 	}
-	stored := store.Rules{Sets: make([]store.RuleSet, 0, len(sets)), Final: storeTarget(request.Final)}
+	stored := store.Rules{Sets: make([]store.RuleSet, 0, len(sets))}
 	for _, set := range sets {
 		if set.ID == "" {
 			if set.ID, err = database.NewID(application.random, "rule_set"); err != nil {
@@ -52,18 +54,80 @@ func (application *Service) SaveRules(ctx context.Context, request SaveRulesRequ
 		if err != nil {
 			return Rules{}, err
 		}
-		exceptions := make([]store.RuleException, 0, len(set.Exceptions))
-		for _, exception := range set.Exceptions {
-			exceptions = append(exceptions, store.RuleException{EntryNodeID: exception.EntryNodeID, Target: storeTarget(exception.Target)})
-		}
-		stored.Sets = append(stored.Sets, store.RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines,
-			Target: storeTarget(set.Target), Exceptions: exceptions})
+		stored.Sets = append(stored.Sets, store.RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines})
 	}
 	if _, err := application.database.ReplaceRules(ctx, stored, request.ExpectedUpdatedAt, sources, application.now().UTC()); err != nil {
 		return Rules{}, err
 	}
 	application.RequestRuleListRefresh()
 	return application.Rules(ctx)
+}
+
+// RuleListEntries is what the panel last downloaded of a remote list, as the
+// matches it read.
+type RuleListEntries struct {
+	Source    string     `json:"source"`
+	FetchedAt *time.Time `json:"fetched_at,omitempty"`
+	Lines     []RuleLine `json:"lines"`
+}
+
+// RuleListEntries reads the matches of a remote list the rule sets name; a
+// list not downloaded yet has none.
+func (application *Service) RuleListEntries(ctx context.Context, source string) (RuleListEntries, error) {
+	list, err := application.database.RuleListContent(ctx, source)
+	if err != nil {
+		return RuleListEntries{}, err
+	}
+	entries := RuleListEntries{Source: list.Source, FetchedAt: list.FetchedAt, Lines: []RuleLine{}}
+	if list.Content != nil {
+		// The panel wrote the content, so it reads.
+		lines, _ := parseRuleList(list.Content)
+		entries.Lines = append(entries.Lines, lines...)
+	}
+	return entries, nil
+}
+
+// RefreshRuleLists downloads the named remote lists now, or every one the
+// rule sets name when sources is empty, and returns the state of them all.
+// A list that fails keeps what it last read.
+func (application *Service) RefreshRuleLists(ctx context.Context, sources []string) ([]RuleListStatus, error) {
+	held, err := application.database.RuleListStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, list := range held {
+		known[list.Source] = true
+	}
+	if len(sources) == 0 {
+		for _, list := range held {
+			sources = append(sources, list.Source)
+		}
+	}
+	for index, source := range sources {
+		if !known[source] {
+			return nil, policyError(fmt.Sprintf("sources[%d]", index), "unknown_list")
+		}
+	}
+	results := make(chan error, len(sources))
+	for _, source := range sources {
+		go func() {
+			err := application.refreshRuleList(ctx, source)
+			application.telemetry.RecordOperation(ctx, "rules.refresh", "Rule list download", err, telemetry.OperationLogContext{})
+			results <- err
+		}()
+	}
+	for range sources {
+		<-results
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rules, err := application.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return rules.Lists, nil
 }
 
 // RequestRuleListRefresh asks the refresh loop to download the lists that
@@ -130,25 +194,31 @@ func (application *Service) fetchRuleList(ctx context.Context, url string) ([]by
 	return fetchURL(ctx, url, effective.Subscription.PrivateSourceCIDRs, MaximumRuleListBytes)
 }
 
-// RuleMatch is the rule set that takes traffic to a domain or address,
-// and the match that takes it; SetID is empty when no set does and the
-// rest of the traffic takes it.
+// RuleMatch is a rule set that matches traffic to a domain or address, and
+// its first match that does; List names the remote list the match is from.
 type RuleMatch struct {
-	SetID  string     `json:"set_id,omitempty"`
-	Line   *RuleLine  `json:"line,omitempty"`
-	List   string     `json:"list,omitempty"`
-	Target RuleTarget `json:"target"`
+	SetID string   `json:"set_id"`
+	Line  RuleLine `json:"line"`
+	List  string   `json:"list,omitempty"`
 }
 
-// MatchRule finds where the saved rules take traffic to target, a domain
-// or an address, testing the remote lists as the panel last downloaded them.
-func (application *Service) MatchRule(ctx context.Context, target string) (RuleMatch, error) {
+// RuleMatches is every rule set that matches traffic to Target, in the
+// order the sets are kept.
+type RuleMatches struct {
+	Target  string      `json:"target"`
+	Matches []RuleMatch `json:"matches"`
+}
+
+// MatchRule finds the rule sets that match traffic to target, a domain or an
+// address, testing the remote lists as the panel last downloaded them. Which
+// one takes the traffic is the routing's to say.
+func (application *Service) MatchRule(ctx context.Context, target string) (RuleMatches, error) {
 	target = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(target), "."))
 	address, addressErr := netip.ParseAddr(target)
 	domain := ""
 	if addressErr != nil {
 		if !validRuleDomain(target) {
-			return RuleMatch{}, policyError("target", "invalid_target")
+			return RuleMatches{}, policyError("target", "invalid_target")
 		}
 		domain = target
 	} else {
@@ -156,32 +226,42 @@ func (application *Service) MatchRule(ctx context.Context, target string) (RuleM
 	}
 	value, err := application.database.Rules(ctx)
 	if err != nil {
-		return RuleMatch{}, err
+		return RuleMatches{}, err
 	}
 	rules, err := applicationRules(value, nil)
 	if err != nil {
-		return RuleMatch{}, err
+		return RuleMatches{}, err
 	}
 	lists, err := application.ruleListMatches(ctx)
 	if err != nil {
-		return RuleMatch{}, err
+		return RuleMatches{}, err
 	}
-	for _, set := range rules.Sets {
+	return RuleMatches{Target: target, Matches: matchSets(rules.Sets, lists, domain, address)}, nil
+}
+
+// matchSets returns each set that matches domain or address, with its first
+// match that does.
+func matchSets(sets []RuleSet, lists map[string][]RuleLine, domain string, address netip.Addr) []RuleMatch {
+	matches := []RuleMatch{}
+	for _, set := range sets {
+	lines:
 		for _, line := range set.Lines {
 			if line.Kind != LineList {
 				if lineMatches(line, domain, address) {
-					return RuleMatch{SetID: set.ID, Line: &line, Target: set.Target}, nil
+					matches = append(matches, RuleMatch{SetID: set.ID, Line: line})
+					break
 				}
 				continue
 			}
 			for _, entry := range lists[line.Value] {
 				if lineMatches(entry, domain, address) {
-					return RuleMatch{SetID: set.ID, Line: &entry, List: line.Value, Target: set.Target}, nil
+					matches = append(matches, RuleMatch{SetID: set.ID, Line: entry, List: line.Value})
+					break lines
 				}
 			}
 		}
 	}
-	return RuleMatch{Target: rules.Final}, nil
+	return matches
 }
 
 // ruleListMatches reads every remote list's matches as the panel last

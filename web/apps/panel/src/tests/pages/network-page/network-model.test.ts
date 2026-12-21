@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { NodeStatus } from '@/utils/fleet-summary';
-import type { Network, NetworkProbes, NetworkTrace } from '@/api/api-client';
+import type { Network, NetworkProbes, NetworkTrace, Routing } from '@/api/api-client';
 
 import { testMetrics, testNode } from '@/tests/api/mock-api-client';
 import { buildModel, sceneOf, SITE } from '@/pages/network-page/network-model';
@@ -10,74 +10,67 @@ function status(id: string, state: 'offline' | 'online'): NodeStatus {
   return { metrics: testMetrics, node: { ...testNode, id, name: id, state } };
 }
 
-const fleet = [status('hk', 'online'), status('de', 'offline'), status('idle', 'online')];
+const fleet = [status('hk', 'online'), status('de', 'offline'), status('jp', 'online'), status('idle', 'online')];
 
-// hk reached imported once in four tries and de not at all, but de is offline anyway; jp measured nothing hk runs.
-const probes: NetworkProbes = {
-  items: [
-    { entry_node_id: 'hk', exit_id: 'imported', measured_at: '2026-12-18T08:00:00Z', received: 3, round_trip_ms: 42.5, sent: 4, stale: false },
-    { entry_node_id: 'hk', exit_id: 'de', measured_at: '2026-12-18T08:00:00Z', received: 0, sent: 4, stale: false },
-    { entry_node_id: 'jp', exit_id: 'de', measured_at: '2026-12-18T08:00:00Z', received: 4, round_trip_ms: 9, sent: 4, stale: false },
+// The client goes through hk; hk sends video to a group of de and jp and the rest out directly.
+const routing: Routing = {
+  groups: [{ id: 'group_eu', kind: 'fleet', members: ['de', 'jp'], mode: 'urltest', name: 'Far' }],
+  tables: [
+    { lines: [], rest: 'hk', unit: 'client' },
+    { lines: [{ sets: ['video'], target: 'group_eu' }], rest: 'direct', unit: 'hk' },
   ],
+  updated_at: '2026-12-18T08:00:00Z',
 };
 
 const network: Network = {
-  entries: [{
-    inbound_tags: ['in'], node_id: 'hk', routes: [
-      { kind: 'node', node_id: 'de', set_id: 'video' },
-      { kind: 'client', set_id: 'local' },
-      { kind: 'node', node_id: 'imported', set_id: 'ai' },
-      { kind: 'node', node_id: 'de', set_id: 'dev' },
-      { kind: 'self' },
-    ],
-  }],
   inbounds: [],
+  links: [{ from: 'hk', to: 'de' }, { from: 'hk', to: 'jp', problem: 'address_unavailable' }],
   restart_required: [],
 };
 
+// hk reached de once in four tries, but de is offline anyway; jp has no way there.
+const probes: NetworkProbes = {
+  items: [{ entry_node_id: 'hk', exit_id: 'de', measured_at: '2026-12-18T08:00:00Z', received: 1, round_trip_ms: 42.5, sent: 4, stale: false }],
+};
+
+function build(extra: Partial<Parameters<typeof buildModel>[0]> = {}) {
+  return buildModel({ fleet, network, places: undefined, pool: [], probes, routing, sets: [], tokens: [], ...extra });
+}
+
 describe('network model', () => {
-  it('links each entry to the nodes it sends rule sets out of, and nowhere for what clients handle', () => {
-    const model = buildModel({ fleet, network, places: undefined, pool: [], probes, sets: [], tokens: [] });
-    expect(model.order).toEqual(['hk', 'de', 'idle', 'imported']);
+  it('links nodes as the network reports, breaking those offline or without a way, and marks what the routing uses', () => {
+    const model = build();
     expect(model.links).toEqual([
-      {
-        broken: true, from: 'hk', key: 'hk>de', offline: true, reading: { received: 0, roundTripMs: undefined, sent: 4, stale: false },
-        sets: ['video', 'dev'], to: 'de',
-      },
-      {
-        broken: false, from: 'hk', key: 'hk>imported', offline: false, reading: { received: 3, roundTripMs: 42.5, sent: 4, stale: false },
-        sets: ['ai'], to: 'imported',
-      },
+      { broken: true, from: 'hk', key: 'hk>de', offline: true, problem: undefined, reading: { received: 1, roundTripMs: 42.5, sent: 4, stale: false }, to: 'de' },
+      { broken: true, from: 'hk', key: 'hk>jp', offline: false, problem: 'address_unavailable', to: 'jp' },
     ]);
-    expect(model.nodes.get('hk')).toMatchObject({ entry: true, exitSets: [null] });
-    expect(model.nodes.get('imported')).toMatchObject({ entry: false, exitSets: ['ai'], imported: true });
-    expect(model.nodes.get('idle')).toMatchObject({ entry: false, exitSets: [] });
+    expect([...model.nodes.values()].filter(node => node.used).map(node => node.id)).toEqual(['hk', 'de', 'jp']);
   });
 
   it('breaks a link whose latest reading opened nothing, unless the reading is old', () => {
-    const items = [{ entry_node_id: 'hk', exit_id: 'imported', measured_at: '2026-12-18T08:00:00Z', received: 0, sent: 4, stale: false }];
-    const fresh = buildModel({ fleet, network, places: undefined, pool: [], probes: { items }, sets: [], tokens: [] });
-    expect(fresh.links.find(link => link.to === 'imported')).toMatchObject({ broken: true, offline: false });
-    const probes = { items: items.map(each => ({ ...each, stale: true })) };
-    const old = buildModel({ fleet, network, places: undefined, pool: [], probes, sets: [], tokens: [] });
-    expect(old.links.find(link => link.to === 'imported')).toMatchObject({ broken: false, reading: { stale: true } });
+    const items = [{ entry_node_id: 'hk', exit_id: 'de', measured_at: '2026-12-18T08:00:00Z', received: 0, sent: 4, stale: false }];
+    const online = fleet.map(each => ({ ...each, node: { ...each.node, state: 'online' as const } }));
+    const links = [{ from: 'hk', to: 'de' }];
+    const fresh = build({ fleet: online, network: { ...network, links }, probes: { items } });
+    expect(fresh.links[0]).toMatchObject({ broken: true, offline: false });
+    const stale = items.map(each => ({ ...each, stale: true }));
+    const old = build({ fleet: online, network: { ...network, links }, probes: { items: stale } });
+    expect(old.links[0]).toMatchObject({ broken: false, reading: { stale: true } });
   });
 
-  it('lights the way a trace takes from each entry, out to the destination when it is placed', () => {
-    const model = buildModel({ fleet, network, places: undefined, pool: [], probes, sets: [], tokens: [] });
+  it('lights the hops a trace takes, a group standing for its members, out to the destination where it is placed', () => {
+    const model = build();
     const trace: NetworkTrace = {
-      match: { set_id: 'video', target: { kind: 'node', node_id: 'de' } },
+      matches: [{ line: { kind: 'domain_suffix', value: 'video.example' }, set_id: 'video' }],
       place: { city: { en: 'Ashburn' }, country: { en: 'United States' }, country_code: 'US', latitude: 39, longitude: -77 },
+      steps: [{ target: 'hk', unit: 'client' }, { set_id: 'video', target: 'group_eu', unit: 'hk' }],
       target: 'video.example',
-      ways: [
-        { entry_node_id: 'hk', route: { kind: 'node', node_id: 'de', set_id: 'video' } },
-        { entry_node_id: 'idle', route: { kind: 'self', set_id: 'video' } },
-        { entry_node_id: 'phone', route: { kind: 'client', set_id: 'video' } },
-      ],
     };
-    const scene = sceneOf(model, { kind: 'trace', trace });
-    expect(scene?.places).toEqual(new Set(['hk', 'de', SITE, 'idle']));
-    expect(scene?.links).toEqual(new Set(['hk>de', `de>${SITE}`, `idle>${SITE}`]));
-    expect(sceneOf(model, { kind: 'trace', trace: { ...trace, place: undefined } })?.links).toEqual(new Set(['hk>de']));
+    const scene = sceneOf(model, routing, { kind: 'trace', trace });
+    expect(scene?.places).toEqual(new Set(['hk', 'de', 'jp', SITE]));
+    expect(scene?.links).toEqual(new Set(['hk>de', 'hk>jp', `de>${SITE}`, `jp>${SITE}`]));
+    // Traffic hk sends out directly leaves at hk.
+    const direct = { ...trace, steps: [{ target: 'hk', unit: 'client' }, { target: 'direct', unit: 'hk' }] };
+    expect(sceneOf(model, routing, { kind: 'trace', trace: direct })?.links).toEqual(new Set([`hk>${SITE}`]));
   });
 });

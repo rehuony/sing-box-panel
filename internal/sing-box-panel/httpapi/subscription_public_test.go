@@ -24,10 +24,11 @@ func TestPublicSubscriptionTrafficRefreshesOn304AndIsSharedAcrossClients(t *test
 	if _, err := db.SaveNodeSettings(ctx, nodeID, 2, store.NodeSettings{PublicHost: "edge.example", Traffic: store.NodeTrafficSettings{QuotaGiB: &quota, PeriodMonths: 1, ResetDay: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	// The fleet node is the entry; the imported node is no target, so the
-	// subscription carries only the fleet node.
+	// The client sends everything to the fleet node; the imported node is
+	// no target, so the subscription carries only the fleet node.
 	publish()
 	syncInboundNode(t, app.Subscriptions, nodeID)
+	routeClient(t, app, nil, nodeID)
 	expires := time.Now().UTC().Add(30 * 24 * time.Hour)
 	key, err := app.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "traffic", ExpiresAt: &expires})
 	if err != nil {
@@ -82,9 +83,8 @@ func TestPublicSubscriptionFailuresDoNotExposeTrafficOrConsumeDownloads(t *testi
 				db, app, handler := newSubscriptionHTTPServices(t, "")
 				// The header reads the traffic of the fleet node the subscription carries.
 				edge := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "edge.example", "")
-				manual := createSourceNodes(t, app, "manual", "socks5://manual.example:1080#manual\n")[0]
 				syncInboundNode(t, app.Subscriptions, edge)
-				saveRules(t, app, nil, subscription.RuleTarget{Kind: subscription.TargetNode, NodeID: manual})
+				routeClient(t, app, nil, edge)
 				key, err := app.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: "traffic"})
 				if err != nil {
 					t.Fatal(err)

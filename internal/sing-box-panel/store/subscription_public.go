@@ -11,8 +11,8 @@ import (
 )
 
 // PublicSubscriptionState is one point-in-time view of what a key
-// receives: the key, the configuration, the rule list, the remote lists'
-// contents and the pool, read in one transaction.
+// receives: the key, the configuration, the rule sets, the remote lists'
+// contents, the routing, the fleet and the pool, read in one transaction.
 type PublicSubscriptionState struct {
 	TokenID string
 	// TokenExpiresAt is when the key expires, nil when it never does.
@@ -20,7 +20,10 @@ type PublicSubscriptionState struct {
 	Profile        SubscriptionProfile
 	Rules          Rules
 	// Lists are the remote lists the rule sets name, with their content.
-	Lists []RuleList
+	Lists   []RuleList
+	Routing Routing
+	// Nodes is every fleet node, ordered by name.
+	Nodes []NetworkNode
 	Pool  []SubscriptionPoolNode
 }
 
@@ -188,6 +191,12 @@ func loadPublicationState(ctx context.Context, tx *sql.Tx, state *PublicSubscrip
 		return err
 	}
 	if state.Lists, err = readRuleListContents(ctx, tx); err != nil {
+		return err
+	}
+	if state.Routing, err = readRouting(ctx, tx); err != nil {
+		return err
+	}
+	if state.Nodes, err = readNetworkNodes(ctx, tx); err != nil {
 		return err
 	}
 	state.Pool, err = loadSubscriptionPool(ctx, tx)

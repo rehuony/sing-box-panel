@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import type { RuleException, RuleLine, Rules, RuleSet, RuleTarget } from '@/api/api-client';
+import type { RuleLine, Rules, RuleSet } from '@/api/api-client';
 
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
@@ -22,32 +22,21 @@ interface Draft {
   /** The version the draft saves over. */
   base: string;
   sets: DraftSet[];
-  final: RuleTarget;
 }
 
 function fromSaved(rules: Rules): Draft {
-  return { sets: rules.sets.map(set => ({ ...set, key: set.id })), final: rules.final, base: rules.updated_at };
-}
-
-export function sameTarget(a: RuleTarget, b: RuleTarget): boolean {
-  return a.kind === b.kind && (a.node_id ?? '') === (b.node_id ?? '') && (a.backup_node_id ?? '') === (b.backup_node_id ?? '');
+  return { sets: rules.sets.map(set => ({ ...set, key: set.id })), base: rules.updated_at };
 }
 
 function sameLines(a: readonly RuleLine[], b: readonly RuleLine[]): boolean {
   return a.length === b.length && a.every((line, index) => lineKey(line) === lineKey(b[index]!));
 }
 
-export function sameExceptions(a: readonly RuleException[], b: readonly RuleException[]): boolean {
-  return a.length === b.length && a.every((each, index) =>
-    each.entry_node_id === b[index]!.entry_node_id && sameTarget(each.target, b[index]!.target));
-}
-
 function sameSet(a: RuleSet, b: RuleSet): boolean {
-  return a.name === b.name && a.icon === b.icon && sameTarget(a.target, b.target)
-    && sameExceptions(a.exceptions, b.exceptions) && sameLines(a.lines, b.lines);
+  return a.name === b.name && a.icon === b.icon && sameLines(a.lines, b.lines);
 }
 
-/** Sets added, changed or removed, one for a new order and one for the rest of the traffic. */
+/** Sets added, changed or removed, and one for a new order. */
 function countChanges(draft: Draft, saved: Rules): number {
   const byID = new Map(saved.sets.map(set => [set.id, set]));
   let count = draft.sets.filter((set) => {
@@ -59,13 +48,12 @@ function countChanges(draft: Draft, saved: Rules): number {
   const order = draft.sets.filter(set => byID.has(set.id)).map(set => set.id);
   const savedOrder = saved.sets.filter(set => kept.has(set.id)).map(set => set.id);
   if (order.some((id, index) => id !== savedOrder[index])) count += 1;
-  if (!sameTarget(draft.final, saved.final)) count += 1;
   return count;
 }
 
 /**
- * The rule list as it is edited: every set and the rest of the traffic in
- * one draft, saved as a whole at the version it started from. Leaving with
+ * The rule sets as they are edited, in one draft saved as a whole at the
+ * version it started from. Leaving with
  * changes asks first. A save over a list changed elsewhere keeps the draft,
  * so saving again replaces what changed.
  */
@@ -79,12 +67,12 @@ export function useRulesDraft(saved: Rules | undefined) {
 
   const save = useMutation({
     mutationFn: (next: Draft) => client.saveRules({
-      sets: next.sets.map(({ exceptions, icon, id, lines, name, target }) =>
-        ({ ...(id ? { id } : {}), exceptions, icon, lines, name, target })),
-      final: next.final,
+      sets: next.sets.map(({ icon, id, lines, name }) => ({ ...(id ? { id } : {}), icon, lines, name })),
     }, next.base),
     onSuccess: (rules) => {
       cache.setQueryData(['rules'], rules);
+      // Saving drops removed sets from the routing.
+      void cache.invalidateQueries({ queryKey: ['routing'] });
       setDraft(null);
       toast.add({ title: t('rules.saved'), type: 'success' });
       void remindRestart({ cache, client, t });
@@ -117,14 +105,19 @@ export function useRulesDraft(saved: Rules | undefined) {
 
   return {
     sets: current?.sets ?? [],
-    final: current?.final ?? { kind: 'auto' as const },
     changes,
     saving: save.isPending,
     discard,
     save: () => current && changes > 0 && !save.isPending && save.mutate(current),
     updateSet: (key: string, patch: Partial<RuleSet>) =>
       edit(value => ({ ...value, sets: value.sets.map(set => set.key === key ? { ...set, ...patch } : set) })),
-    addSets: (sets: DraftSet[]) => edit(value => ({ ...value, sets: [...value.sets, ...sets] })),
+    /** Adds sets at the end, or after the set at a key. */
+    addSets: (sets: DraftSet[], after?: string) => edit((value) => {
+      const at = after ? value.sets.findIndex(set => set.key === after) + 1 : 0;
+      const next = [...value.sets];
+      next.splice(at > 0 ? at : next.length, 0, ...sets);
+      return { ...value, sets: next };
+    }),
     removeSet: (key: string) => edit(value => ({ ...value, sets: value.sets.filter(set => set.key !== key) })),
     moveSet: (from: string, to: string) => edit((value) => {
       const sets = [...value.sets];
@@ -134,7 +127,6 @@ export function useRulesDraft(saved: Rules | undefined) {
       sets.splice(end, 0, sets.splice(start, 1)[0]!);
       return { ...value, sets };
     }),
-    setFinal: (final: RuleTarget) => edit(value => ({ ...value, final })),
   };
 }
 

@@ -275,8 +275,8 @@ names only when its bytes match the digest the node reported. A published
 endpoint uses the node's public host override or, without one, the public IP the
 node reports; a node with neither, or whose revision cannot be published,
 publishes nothing and is named in a diagnostic while the other nodes publish.
-Each inbound's pool ID and default display name include its node, and entries
-and rule targets refer to these stable IDs. The subscription traffic
+Each inbound's pool ID and default display name include its node, and the
+routing refers to nodes by these stable IDs. The subscription traffic
 header sums the usage and the quotas of the nodes a subscription carries. Third-party sources belong to the panel and depend on no node.
 
 ## Management API and Web UI

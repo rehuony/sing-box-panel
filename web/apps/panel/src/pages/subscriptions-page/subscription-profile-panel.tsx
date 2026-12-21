@@ -33,7 +33,7 @@ import { SubscriptionContentState } from '@/components/subscription-content-stat
 import { PoolDiagnostics } from './pool-diagnostics';
 
 type Field = keyof SubscriptionProfileSave;
-const FIELDS: readonly Field[] = ['name', 'entries', 'entry_selection', 'update_hours', 'direct_dns', 'lan_direct', 'block_stun'];
+const FIELDS: readonly Field[] = ['name', 'update_hours', 'direct_dns', 'lan_direct', 'block_stun'];
 const HOURS = [6, 12, 24, 72] as const;
 const DNS = ['alidns', 'dnspod', 'system'] as const;
 const dataFace = 'font-[family-name:var(--font-data)]';
@@ -43,7 +43,7 @@ function writable({ updated_at: _version, ...fields }: SubscriptionProfile): Sub
 }
 
 function same(field: Field, a: SubscriptionProfileSave, b: SubscriptionProfileSave): boolean {
-  return field === 'entries' ? a.entries.join('\n') === b.entries.join('\n') : a[field] === b[field];
+  return a[field] === b[field];
 }
 
 /** The nodes a client cannot take, grouped by why, each named with the field that stops it. */
@@ -107,8 +107,6 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
   const saved = useMemo(() => profile.data ? writable(profile.data) : null, [profile.data]);
   const value = draft ?? saved;
   const changed = new Set(value && saved ? FIELDS.filter(field => !same(field, value, saved)) : []);
-  const entryNodes = useMemo(() => (pool.data?.items ?? []).filter(node => node.origin.kind === 'inbound'), [pool.data]);
-  const entryNames = new Map(entryNodes.map(node => [node.id, node.display_name]));
 
   const save = useMutation({
     mutationFn: (next: SubscriptionProfileSave) => client.saveSubscriptionProfile(next, profile.data!.updated_at),
@@ -170,43 +168,6 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
       <>
         <SettingsField {...field('profile-name', 'name')} help={t('subscriptions.profile.nameHelp')} label={t('subscriptions.profile.name')}>
           <Input autoComplete='off' id='profile-name' maxLength={128} onChange={event => update('name', event.target.value)} spellCheck={false} value={value.name} />
-        </SettingsField>
-        <SettingsField {...field('profile-entries', 'entries')} help={t('subscriptions.profile.entriesHelp')} label={t('subscriptions.profile.entries')}>
-          <Select<string, true> multiple onValueChange={next => update('entries', next)} value={value.entries}>
-            <SelectTrigger className='w-full min-w-0 justify-between' id='profile-entries'>
-              <span className={cn('min-w-0 truncate', value.entries.length > 0 && dataFace)}>
-                {value.entries.length > 0
-                  ? value.entries.map(id => entryNames.get(id) ?? id).join(t('subscriptions.profile.entrySeparator'))
-                  : t('subscriptions.profile.allEntries')}
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {entryNodes.length === 0
-                  ? <p className='px-2.5 py-2 text-sm text-muted-foreground'>{t('subscriptions.profile.noEntries')}</p>
-                  : entryNodes.map(node => (
-                      <SelectItem key={node.id} value={node.id}>
-                        <span className={cn('min-w-0 flex-1 truncate', dataFace)}>{node.display_name}</span>
-                        <span className={cn('flex-none text-xs text-[var(--color-text-faint)]', dataFace)}>{node.protocol}</span>
-                      </SelectItem>
-                    ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingsField>
-        <SettingsField {...field('profile-selection', 'entry_selection')} label={t('subscriptions.profile.selection')}>
-          <Select<SubscriptionProfileSave['entry_selection']>
-            items={(['auto', 'manual'] as const).map(each => ({ value: each, label: t(`subscriptions.profile.selectionChoice.${each}`) }))}
-            onValueChange={next => next && update('entry_selection', next)}
-            value={value.entry_selection}
-          >
-            <SelectTrigger id='profile-selection'><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {(['auto', 'manual'] as const).map(each => <SelectItem key={each} value={each}>{t(`subscriptions.profile.selectionChoice.${each}`)}</SelectItem>)}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
         </SettingsField>
         <SettingsField {...field('profile-hours', 'update_hours')} label={t('subscriptions.profile.interval')}>
           <Select<SubscriptionProfileSave['update_hours']>

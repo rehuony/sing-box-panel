@@ -11,7 +11,7 @@ import (
 
 func TestRenderCacheKeysOnEverythingARenderingReadsAndStaysBounded(t *testing.T) {
 	pool := []store.SubscriptionPoolNode{{ID: "sn_a", SourceID: "src", DisplayName: "A", OriginName: "A", Protocol: "socks", Outbound: json.RawMessage(`{"type":"socks"}`)}}
-	input := ProfileInput{EntrySelection: "auto", DirectDNS: "alidns", Final: RuleTarget{Kind: TargetDirect}, RuleBase: "https://panel.example/sub/a/rules/"}
+	input := ProfileInput{DirectDNS: "alidns", Table: RoutingTable{Unit: UnitClient, Rest: TargetDirect}, RuleBase: "https://panel.example/sub/a/rules/"}
 	key, err := renderDigest(pool, RenderFormatSingBox, input)
 	if err != nil {
 		t.Fatal(err)
@@ -21,12 +21,15 @@ func TestRenderCacheKeysOnEverythingARenderingReadsAndStaysBounded(t *testing.T)
 	otherKey := input
 	otherKey.RuleBase = "https://panel.example/sub/b/rules/"
 	ruled := input
-	ruled.Sets = []RuleSet{{ID: "set", Name: "Set", Icon: "layers", Target: RuleTarget{Kind: TargetBlock}}}
+	ruled.Sets = []RuleSet{{ID: "set", Name: "Set", Icon: "layers"}}
+	routed := input
+	routed.Table.Rest = "sn_a"
 	for _, other := range []func() (renderKey, error){
 		func() (renderKey, error) { return renderDigest(renamed, RenderFormatSingBox, input) },
 		func() (renderKey, error) { return renderDigest(pool, RenderFormatMihomo, input) },
 		func() (renderKey, error) { return renderDigest(pool, RenderFormatSingBox, otherKey) },
 		func() (renderKey, error) { return renderDigest(pool, RenderFormatSingBox, ruled) },
+		func() (renderKey, error) { return renderDigest(pool, RenderFormatSingBox, routed) },
 	} {
 		if changed, err := other(); err != nil || changed == key {
 			t.Fatalf("a changed input kept the key: %v", err)

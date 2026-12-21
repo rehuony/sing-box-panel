@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -174,7 +175,10 @@ func TestPoolFollowsRenamedNodesAndNormalizesNames(t *testing.T) {
 	}
 }
 
-func TestPoolRemovalReleasesRuleTargets(t *testing.T) {
+// TestPoolRemovalLetsTheRoutingGo refuses a routing that names a node
+// outside the pool, and reads one that names a removed node without it: its
+// lines reject, the rest goes direct and its group loses it.
+func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 	ctx := t.Context()
 	_, app := newPoolTestApplication(t)
 	source := createFileSource(t, app, "source", "socks5://a.example:1080#A\nsocks5://b.example:1080#B\n")
@@ -184,29 +188,51 @@ func TestPoolRemovalReleasesRuleTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{{Name: "Unknown", Icon: "layers", Target: RuleTarget{Kind: TargetNode, NodeID: "sn_unknown"}}},
-		Final: RuleTarget{Kind: TargetAuto}, ExpectedUpdatedAt: current.UpdatedAt}); !errors.As(err, new(*store.SubscriptionReferenceError)) {
-		t.Fatalf("a rule set named a node outside the pool: %v", err)
-	}
-	saved, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{
-		{Name: "To A", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.org"}}, Target: RuleTarget{Kind: TargetNode, NodeID: a, BackupNodeID: b}},
-		{Name: "To B", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.net"}}, Target: RuleTarget{Kind: TargetNode, NodeID: b, BackupNodeID: a}},
-	}, Final: RuleTarget{Kind: TargetNode, NodeID: a}, ExpectedUpdatedAt: current.UpdatedAt})
+	rules, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{
+		{Name: "To A", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.org"}}},
+		{Name: "To both", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.net"}}},
+	}, ExpectedUpdatedAt: current.UpdatedAt})
 	if err != nil {
+		t.Fatal(err)
+	}
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy *PolicyError
+	unknown := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{}, Rest: "sn_unknown"}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{unknown},
+		ExpectedUpdatedAt: routing.UpdatedAt}); !errors.As(err, &policy) || policy.Code != "unknown_target" {
+		t.Fatalf("a routing named a node outside the pool: %v", err)
+	}
+	group := RoutingGroup{ID: "group_both", Name: "Both", Kind: GroupImported, Mode: GroupSelect, Members: []string{a, b}}
+	client := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{
+		{a, []string{rules.Sets[0].ID}}, {group.ID, []string{rules.Sets[1].ID}},
+	}, Rest: a}
+	// A member is reached only through its group.
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{group}, Tables: []RoutingTable{client},
+		ExpectedUpdatedAt: routing.UpdatedAt}); !errors.As(err, &policy) || policy.Code != "node_grouped" {
+		t.Fatalf("a member was named outside its group: %v", err)
+	}
+	group.Members = []string{b}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{group}, Tables: []RoutingTable{client},
+		ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
 
 	replaceContent(t, app, source.ID, "socks5://b.example:1080#B\n")
-	rules, err := app.Rules(ctx)
+	routing, err = app.Routing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rules.Sets[0].ID != saved.Sets[0].ID || rules.Sets[0].Target != (RuleTarget{Kind: TargetBlock}) ||
-		rules.Sets[1].Target != (RuleTarget{Kind: TargetNode, NodeID: b}) || rules.Final != (RuleTarget{Kind: TargetDirect}) {
-		t.Fatalf("rules after removal = %+v, final %+v", rules.Sets, rules.Final)
+	want := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{
+		{TargetReject, []string{rules.Sets[0].ID}}, {group.ID, []string{rules.Sets[1].ID}},
+	}, Rest: TargetDirect}
+	if len(routing.Tables) != 1 || !reflect.DeepEqual(routing.Tables[0], want) || len(routing.Groups) != 1 {
+		t.Fatalf("routing after removal = %+v", routing)
 	}
 
-	// Deleting the source releases the targets that name its nodes the same way.
+	// Deleting the source lets the group go, and its line rejects with the other.
 	source, err = app.SubscriptionSource(ctx, source.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -214,8 +240,9 @@ func TestPoolRemovalReleasesRuleTargets(t *testing.T) {
 	if err := app.DeleteSubscriptionSource(ctx, source.ID, source.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if rules, err = app.Rules(ctx); err != nil || rules.Sets[1].Target != (RuleTarget{Kind: TargetBlock}) {
-		t.Fatalf("rules after source deletion = %+v, %v", rules.Sets, err)
+	want.Lines = []RoutingLine{{TargetReject, []string{rules.Sets[0].ID, rules.Sets[1].ID}}}
+	if routing, err = app.Routing(ctx); err != nil || len(routing.Groups) != 0 || !reflect.DeepEqual(routing.Tables[0], want) {
+		t.Fatalf("routing after source deletion = %+v, %v", routing, err)
 	}
 }
 
@@ -350,14 +377,6 @@ func TestPoolKeepsNodesOfAFleetNodeThatCannotPublish(t *testing.T) {
 	app.PoolInputsChanged(ctx)
 	_, nodes := poolSummary(t, app)
 	edge := nodes["edge · vless-in"]
-	profile, err := app.SubscriptionProfile(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.SaveSubscriptionProfile(ctx, SaveSubscriptionProfileRequest{Name: profile.Name, Entries: []string{edge.ID}, EntrySelection: "auto",
-		UpdateHours: 24, DirectDNS: "alidns", ExpectedUpdatedAt: profile.UpdatedAt}); err != nil {
-		t.Fatal(err)
-	}
 	moveHost := func(host string) {
 		t.Helper()
 		node, err := db.Node(ctx, id)
@@ -371,24 +390,16 @@ func TestPoolKeepsNodesOfAFleetNodeThatCannotPublish(t *testing.T) {
 		}
 		app.PoolInputsChanged(ctx)
 	}
-	entries := func() []string {
-		t.Helper()
-		profile, err := app.SubscriptionProfile(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return profile.Entries
-	}
 
-	// With neither a public host nor a reported IP the node cannot publish: its pool node stays, an entry.
+	// With neither a public host nor a reported IP the node cannot publish: its pool node stays.
 	moveHost("")
 	_, kept := poolSummary(t, app)
-	if kept["edge · vless-in"].ID != edge.ID || kept["edge · vless-in"].Server != "edge.example" || !slices.Equal(entries(), []string{edge.ID}) {
-		t.Fatalf("pool = %+v, entries = %v", kept, entries())
+	if kept["edge · vless-in"].ID != edge.ID || kept["edge · vless-in"].Server != "edge.example" {
+		t.Fatalf("pool = %+v", kept)
 	}
 	moveHost("moved.example")
 	_, moved := poolSummary(t, app)
-	if moved["edge · vless-in"].ID != edge.ID || moved["edge · vless-in"].Server != "moved.example" || !slices.Equal(entries(), []string{edge.ID}) {
-		t.Fatalf("pool = %+v, entries = %v", moved, entries())
+	if moved["edge · vless-in"].ID != edge.ID || moved["edge · vless-in"].Server != "moved.example" {
+		t.Fatalf("pool = %+v", moved)
 	}
 }

@@ -1,7 +1,7 @@
 import { cn } from '@shared/lib/utils';
 import { useMemo, useState } from 'react';
+import { Check, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Check, Plus, Search } from 'lucide-react';
 import { Button } from '@shared/components/ui/button';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
@@ -14,14 +14,13 @@ import type { LibrarySet } from './rule-library';
 import { RULE_LIBRARY } from './rule-library';
 
 /**
- * Adds rule sets from the library, several at once, or one blank set. A set
- * whose name the list already uses shows as added and cannot be picked.
+ * Adds rule sets from the library, several at once. A set whose name the
+ * list already uses shows as added and cannot be picked.
  */
-export function RuleLibraryDialog({ onAdd, onBlank, onClose, taken }: {
+export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   /** Names the list uses, compared ignoring case. */
   taken: readonly string[];
   onAdd: (sets: { set: LibrarySet; name: string }[]) => void;
-  onBlank: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -44,7 +43,7 @@ export function RuleLibraryDialog({ onAdd, onBlank, onClose, taken }: {
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent size='wide'>
         <DialogHeader>
-          <DialogTitle>{t('rules.addSets')}</DialogTitle>
+          <DialogTitle>{t('rules.libraryTitle')}</DialogTitle>
         </DialogHeader>
         <InputGroup>
           <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
@@ -86,10 +85,6 @@ export function RuleLibraryDialog({ onAdd, onBlank, onClose, taken }: {
               )}
         </ScrollArea>
         <DialogFooter className='flex-nowrap'>
-          <Button className='me-auto' onClick={onBlank} type='button' variant='ghost'>
-            <Plus aria-hidden='true' data-icon='inline-start' />
-            {t('rules.blankSet')}
-          </Button>
           <Button onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
           <Button
             onClick={() => onAdd(RULE_LIBRARY

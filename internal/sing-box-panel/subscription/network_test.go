@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +20,11 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
 )
 
-// TestNetworkSendsEachSetOutOfItsNode routes an entry's rule sets out of
-// itself, another fleet node and an imported node, gives the fleet node a
-// network inbound, and follows an exception.
-func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
+// TestNetworkRoutesByEachUnitsTable has the client reject one set and hand
+// the rest to a fleet node, which keeps one set, sends one to another fleet
+// node over a link and one to an imported node; a group stands for its
+// members, and a loop is refused.
+func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "panel.db"))
 	if err != nil {
@@ -45,51 +47,50 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var entryInbound, imported string
+	var imported string
 	for _, node := range pool.Items {
-		switch {
-		case node.Origin.NodeID == entry:
-			entryInbound = node.ID
-		case node.Origin.Kind != originInbound:
+		if node.Origin.Kind != originInbound {
 			imported = node.ID
 		}
 	}
-	profile, err := app.SubscriptionProfile(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.SaveSubscriptionProfile(ctx, SaveSubscriptionProfileRequest{Name: "network", Entries: []string{entryInbound},
-		EntrySelection: "auto", UpdateHours: 24, DirectDNS: "alidns", ExpectedUpdatedAt: profile.UpdatedAt}); err != nil {
-		t.Fatal(err)
-	}
-	set := func(name, value string, target RuleTarget) RuleSet {
-		return RuleSet{Name: name, Icon: "layers", Lines: []RuleLine{{LineDomainSuffix, value}}, Target: target}
+	set := func(name, value string) RuleSet {
+		return RuleSet{Name: name, Icon: "layers", Lines: []RuleLine{{LineDomainSuffix, value}}}
 	}
 	current, err := app.Rules(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rules, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{
-		set("Ads", "ads.example", RuleTarget{Kind: TargetBlock}),
-		set("Local", "local.example", RuleTarget{Kind: TargetAuto}),
-		set("Video", "video.example", RuleTarget{Kind: TargetNode, NodeID: exit}),
-		set("Chat", "chat.example", RuleTarget{Kind: TargetNode, NodeID: imported}),
-	}, Final: RuleTarget{Kind: TargetAuto}, ExpectedUpdatedAt: current.UpdatedAt})
+		set("Ads", "ads.example"), set("Local", "local.example"), set("Video", "video.example"), set("Chat", "chat.example"),
+	}, ExpectedUpdatedAt: current.UpdatedAt})
 	if err != nil {
 		t.Fatal(err)
+	}
+	ads, local, video, chat := rules.Sets[0].ID, rules.Sets[1].ID, rules.Sets[2].ID, rules.Sets[3].ID
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{{TargetReject, []string{ads}}}, Rest: entry}
+	hk := RoutingTable{Unit: entry, Lines: []RoutingLine{{TargetDirect, []string{local}}, {exit, []string{video}}, {imported, []string{chat}}}, Rest: TargetDirect}
+	if routing, err = app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{client, hk},
+		ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
+		t.Fatal(err)
+	}
+	// Traffic that comes back to where it was is refused.
+	loop := RoutingTable{Unit: exit, Lines: []RoutingLine{}, Rest: entry}
+	var policy *PolicyError
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{client, hk, loop},
+		ExpectedUpdatedAt: routing.UpdatedAt}); !errors.As(err, &policy) || policy.Code != "routing_loop" {
+		t.Fatalf("loop: %v", err)
 	}
 
 	network, err := app.Network(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := []string{}
-	for _, route := range network.Entries[0].Routes {
-		kinds = append(kinds, route.Kind+":"+route.NodeID)
-	}
-	if len(network.Entries) != 1 || network.Entries[0].NodeID != entry || strings.Join(network.Entries[0].InboundTags, ",") != "vless-in" ||
-		strings.Join(kinds, " ") != "client: self: node:"+exit+" node:"+imported+" self:" {
-		t.Fatalf("entries = %+v", network.Entries)
+	if len(network.Links) != 2 || network.Links[0] != (NetworkLink{From: entry, To: exit}) || network.Links[1] != (NetworkLink{From: entry, To: imported}) {
+		t.Fatalf("links = %+v", network.Links)
 	}
 	if len(network.Inbounds) != 1 || network.Inbounds[0].NodeID != exit || network.Inbounds[0].Host != "us.example" || !network.Inbounds[0].InUse ||
 		network.Inbounds[0].Port < networkPortFirst {
@@ -125,10 +126,10 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 	}
 	root := compose(entry)
 	route := root["route"].(map[string]any)
-	setTag := func(index int) string { return networkTagPrefix + "set:" + rules.Sets[index].ID }
+	setTag := func(id string) string { return networkTagPrefix + "set:" + id }
 	for _, want := range []string{
-		`{"action":"sniff","inbound":["vless-in"]}`,
-		`{"action":"route","mode":"and","outbound":"sbp:` + exit + `","rules":[{"inbound":["vless-in"],"rule_set":["` + setTag(2) + `"]},{"invert":true,"rule_set":["` + setTag(1) + `"]}],"type":"logical"}`,
+		`{"action":"sniff","inbound":["vless-in","sbp:network"]}`,
+		`{"action":"route","mode":"and","outbound":"sbp:` + exit + `","rules":[{"inbound":["vless-in","sbp:network"],"rule_set":["` + setTag(video) + `"]},{"invert":true,"rule_set":["` + setTag(local) + `"]}],"type":"logical"}`,
 		`"outbound":"sbp:` + imported + `"`,
 	} {
 		if !strings.Contains(encoded(route["rules"]), want) {
@@ -141,7 +142,7 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 			t.Errorf("entry outbounds lack %s: %s", want, outbounds)
 		}
 	}
-	if sets := encoded(route["rule_set"]); strings.Contains(sets, setTag(0)) || !strings.Contains(sets, `"domain_suffix":["video.example"]`) {
+	if sets := encoded(route["rule_set"]); strings.Contains(sets, setTag(ads)) || !strings.Contains(sets, `"domain_suffix":["video.example"]`) {
 		t.Errorf("entry rule sets = %s", sets)
 	}
 	if inbounds := encoded(compose(exit)["inbounds"]); !strings.Contains(inbounds, `"tag":"sbp:network"`) || !strings.Contains(inbounds, inbound.PrivateKey) {
@@ -156,8 +157,8 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 		t.Fatalf("reserved tag: %v", err)
 	}
 
-	// The map places the fleet nodes, the imported exit and the key's last
-	// download; a trace follows the set that takes a domain from each entry.
+	// The map places the fleet nodes, the imported node and the key's last
+	// download; a trace follows a domain from the client until it leaves.
 	app.SetLocator(testLocator{})
 	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
 	if err != nil {
@@ -182,8 +183,8 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trace.Match.SetID != rules.Sets[2].ID || trace.Address != "192.0.2.80" || len(trace.Ways) != 1 || trace.Ways[0].EntryNodeID != entry ||
-		trace.Ways[0].Route.Kind != RouteNode || trace.Ways[0].Route.NodeID != exit {
+	wantSteps := []NetworkTraceStep{{Unit: UnitClient, Target: entry}, {Unit: entry, SetID: video, Target: exit}, {Unit: exit, Target: TargetDirect}}
+	if len(trace.Matches) != 1 || trace.Matches[0].SetID != video || trace.Address != "192.0.2.80" || !slices.Equal(trace.Steps, wantSteps) {
 		t.Fatalf("trace = %+v", trace)
 	}
 	// Out, the entry traces to the server it dials; back, only a fleet exit can trace to the entry.
@@ -205,16 +206,21 @@ func TestNetworkSendsEachSetOutOfItsNode(t *testing.T) {
 		}
 	}
 
-	// Traffic that leaves at the entry itself needs no link to the exit.
-	rules.Sets[2].Exceptions = []RuleException{{EntryNodeID: entry, Target: RuleTarget{Kind: TargetAuto}}}
-	if _, err := app.SaveRules(ctx, SaveRulesRequest{Sets: rules.Sets, Final: rules.Final, ExpectedUpdatedAt: rules.UpdatedAt}); err != nil {
+	// A group stands for its members, and traffic that leaves at the entry
+	// itself needs no link to the exit.
+	group := RoutingGroup{ID: "group_imported", Name: "Imported", Kind: GroupImported, Mode: GroupURLTest, Members: []string{imported}}
+	hk.Lines = []RoutingLine{{TargetDirect, []string{local, video}}, {group.ID, []string{chat}}}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{group}, Tables: []RoutingTable{client, hk},
+		ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
-	if network, err = app.Network(ctx); err != nil || network.Inbounds[0].InUse || network.Entries[0].Routes[2].Kind != RouteSelf {
-		t.Fatalf("after the exception: %+v, %v", network, err)
+	if network, err = app.Network(ctx); err != nil || network.Inbounds[0].InUse || len(network.Links) != 1 || network.Links[0].To != imported {
+		t.Fatalf("after the group: %+v, %v", network, err)
 	}
-	if strings.Contains(encoded(compose(entry)), "sbp:"+exit) || strings.Contains(encoded(compose(exit)), networkTagPrefix) {
-		t.Fatal("an unused link stayed in the configurations")
+	composed := encoded(compose(entry))
+	if strings.Contains(composed, "sbp:"+exit) || strings.Contains(encoded(compose(exit)), networkTagPrefix) ||
+		!strings.Contains(composed, `"outbounds":["sbp:`+imported+`"],"tag":"sbp:group_imported","tolerance":50,"type":"urltest"`) {
+		t.Fatalf("after the group: entry = %s", composed)
 	}
 }
 

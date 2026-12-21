@@ -62,7 +62,17 @@ func TestEachNodePublishesItsAppliedInboundsAtItsOwnHost(t *testing.T) {
 		t.Fatalf("diagnostics = %+v, want the hostless node named", list.Diagnostics)
 	}
 
-	// With no entries chosen, every fleet node is an entry.
+	// The client reaches a group of the fleet nodes: those that publish.
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{
+		Groups: []RoutingGroup{{ID: "group_fleet", Name: "Fleet", Kind: GroupFleet, Mode: GroupURLTest, Members: []string{override, reported, hostless}}},
+		Tables: []RoutingTable{{Unit: UnitClient, Lines: []RoutingLine{}, Rest: "group_fleet"}}, ExpectedUpdatedAt: routing.UpdatedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	preview, err := app.PreviewSubscription(ctx, store.SubscriptionFormatSingBox, "https://panel.example")
 	if err != nil {
 		t.Fatal(err)

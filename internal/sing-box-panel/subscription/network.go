@@ -14,14 +14,17 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
 
-// The network: a client decides only what goes direct and what it blocks,
-// and hands everything else to its entry, a fleet node. The entry sends it
-// out of the node the rules name: itself, another fleet node over a link to
-// that node's network inbound, or an imported node it connects to. What the
-// network adds to a fleet node's configuration carries tags that start with
-// networkTagPrefix, and the node's own configuration may use none of them.
-// An entry's outbound to an exit is tagged with the prefix and the exit's ID,
-// which is how the entry finds the exits it measures.
+// The network: a client sends what its table does not send direct or
+// reject to a fleet node's inbound, an imported node, or a group of either.
+// A fleet node routes what it takes, from clients on its published inbounds
+// and from other nodes on its network inbound, by its own table or its
+// group's: on to another fleet node over a link to that node's network
+// inbound, to an imported node it connects to, or out by its own
+// configuration's routing. What the network adds to a fleet node's
+// configuration carries tags that start with networkTagPrefix, and the
+// node's own configuration may use none of them. A node's outbound to another
+// node is tagged with the prefix and that node's ID, which is how the node
+// finds the links it measures.
 const (
 	networkTagPrefix  = nodeapi.NetworkTagPrefix
 	networkInboundTag = networkTagPrefix + "network"
@@ -40,22 +43,7 @@ func NetworkTag(tag string) bool {
 	return strings.HasPrefix(tag, networkTagPrefix)
 }
 
-// The ways an entry treats one kind of traffic.
-const (
-	// RouteClient is traffic the client sends direct or blocks; it never
-	// reaches the entry.
-	RouteClient = "client"
-	// RouteSelf leaves the network at the entry, as the entry's own
-	// configuration routes it.
-	RouteSelf = "self"
-	// RouteNode leaves the network at another node.
-	RouteNode = "node"
-	// RouteUnreachable is traffic for a node the entry has no way to: it
-	// leaves at the entry like the traffic no rule set matches.
-	RouteUnreachable = "unreachable"
-)
-
-// Why an entry cannot reach a node.
+// Why a node cannot reach another.
 const (
 	// UnreachableAddress: the fleet node has no public host and reports no
 	// public IP.
@@ -68,71 +56,61 @@ const (
 	UnreachableDetour = "detour_unavailable"
 )
 
-// NetworkRoute is where one entry sends the traffic of one rule set, or of
-// the rest when SetID is empty.
-type NetworkRoute struct {
-	SetID string `json:"set_id,omitempty"`
-	Kind  string `json:"kind"`
-	// NodeID is the node the traffic leaves at for RouteNode, and the node
-	// the entry cannot reach for RouteUnreachable.
-	NodeID string `json:"node_id,omitempty"`
-	// Backup tells a route to the target's backup, the target being out of
-	// reach.
-	Backup  bool   `json:"backup,omitempty"`
-	Problem string `json:"problem,omitempty"`
+// networkLink is a fleet node's way to another node its table sends traffic
+// to, and why it has none when Problem is set.
+type networkLink struct {
+	From    string
+	To      string
+	Problem string
 }
 
 // networkInput is everything the network derives from, read at one point.
 type networkInput struct {
-	sets  []RuleSet
-	final RuleTarget
-	lists map[string][]RuleLine
-	// entries holds each entry's inbound tags by fleet node ID, and
-	// entryOrder the entries in fleet order.
-	entries    map[string][]string
-	entryOrder []string
-	// hosts holds the host each fleet node is reached at, empty when none
-	// is known.
-	hosts map[string]string
+	sets    map[string]RuleSet
+	lists   map[string][]RuleLine
+	routing Routing
+	router  router
+	// nodes holds the fleet nodes in name order.
+	nodes []store.NetworkNode
+	// inbounds holds the tags of each fleet node's inbounds the pool
+	// publishes; hosts the host each fleet node is reached at, empty when
+	// none is known.
+	inbounds map[string][]string
+	hosts    map[string]string
 	// imported holds the pool's imported nodes by ID.
 	imported map[string]store.SubscriptionPoolNode
 }
 
-// newNetworkInput derives the entries and the targets from what the panel
-// holds.
-func newNetworkInput(state store.PublicSubscriptionState, nodes []store.NetworkNode) (networkInput, error) {
+// newNetworkInput derives the network from what the panel holds.
+func newNetworkInput(state store.PublicSubscriptionState) (networkInput, error) {
 	rules, err := applicationRules(state.Rules, nil)
 	if err != nil {
 		return networkInput{}, err
 	}
-	input := networkInput{sets: rules.Sets, final: rules.Final, lists: decodeRuleLists(state.Lists),
-		entries: map[string][]string{}, hosts: map[string]string{}, imported: map[string]store.SubscriptionPoolNode{}}
-	order := map[string]int{}
-	for index, node := range nodes {
-		order[node.ID] = index
+	world := stateWorld(state, rules.Sets)
+	routing, err := resolveRouting(state.Routing, world)
+	if err != nil {
+		return networkInput{}, err
+	}
+	input := networkInput{sets: map[string]RuleSet{}, lists: decodeRuleLists(state.Lists), routing: routing,
+		router: newRouter(routing.document(), world), nodes: state.Nodes, inbounds: map[string][]string{},
+		hosts: map[string]string{}, imported: map[string]store.SubscriptionPoolNode{}}
+	for _, set := range rules.Sets {
+		input.sets[set.ID] = set
+	}
+	for _, node := range state.Nodes {
 		input.hosts[node.ID] = networkHost(node)
 	}
-	byID := map[string]store.SubscriptionPoolNode{}
 	for _, node := range state.Pool {
-		byID[node.ID] = node
-		if node.SourceID != "" {
+		switch {
+		case node.SourceID != "":
 			input.imported[node.ID] = node
+		case node.NodeID != "":
+			if tag := inboundTag(node.OriginKey); !slices.Contains(input.inbounds[node.NodeID], tag) {
+				input.inbounds[node.NodeID] = append(input.inbounds[node.NodeID], tag)
+			}
 		}
 	}
-	for _, id := range entryNodes(renderNodes(state.Pool), state.Profile.Entries) {
-		node := byID[id]
-		if _, known := order[node.NodeID]; !known {
-			continue
-		}
-		tag := inboundTag(node.OriginKey)
-		if _, entered := input.entries[node.NodeID]; !entered {
-			input.entryOrder = append(input.entryOrder, node.NodeID)
-		}
-		if !slices.Contains(input.entries[node.NodeID], tag) {
-			input.entries[node.NodeID] = append(input.entries[node.NodeID], tag)
-		}
-	}
-	slices.SortStableFunc(input.entryOrder, func(a, b string) int { return order[a] - order[b] })
 	return input, nil
 }
 
@@ -148,47 +126,32 @@ func networkHost(node store.NetworkNode) string {
 	return ""
 }
 
-// routes returns where entry sends each set's traffic, in order, then the
-// rest's.
-func (input networkInput) routes(entry string) []NetworkRoute {
-	routes := make([]NetworkRoute, 0, len(input.sets)+1)
-	for _, set := range input.sets {
-		route := input.route(entry, set.TargetAt(entry))
-		route.SetID = set.ID
-		routes = append(routes, route)
-	}
-	return append(routes, input.route(entry, input.final))
+// table is the table node follows: its group's, or its own.
+func (input networkInput) table(node string) RoutingTable {
+	return input.router.table(input.router.unitOf(node))
 }
 
-func (input networkInput) route(entry string, target RuleTarget) NetworkRoute {
-	switch target.Kind {
-	case TargetDirect, TargetBlock:
-		return NetworkRoute{Kind: RouteClient}
-	case TargetAuto:
-		return NetworkRoute{Kind: RouteSelf}
+// links returns each fleet node's links, in fleet order: one to every node
+// its table sends traffic to, a group standing for its members.
+func (input networkInput) links() []networkLink {
+	links := []networkLink{}
+	for _, node := range input.nodes {
+		seen := map[string]bool{}
+		for _, target := range input.table(node.ID).targets() {
+			for _, member := range input.router.members(target) {
+				if member == node.ID || seen[member] {
+					continue
+				}
+				seen[member] = true
+				links = append(links, networkLink{From: node.ID, To: member, Problem: input.unreachable(member)})
+			}
+		}
 	}
-	problem := input.unreachable(entry, target.NodeID)
-	if problem == "" {
-		return input.leave(entry, target.NodeID, false)
-	}
-	if target.BackupNodeID != "" && input.unreachable(entry, target.BackupNodeID) == "" {
-		return input.leave(entry, target.BackupNodeID, true)
-	}
-	return NetworkRoute{Kind: RouteUnreachable, NodeID: target.NodeID, Problem: problem}
+	return links
 }
 
-func (input networkInput) leave(entry, node string, backup bool) NetworkRoute {
-	if node == entry {
-		return NetworkRoute{Kind: RouteSelf, Backup: backup}
-	}
-	return NetworkRoute{Kind: RouteNode, NodeID: node, Backup: backup}
-}
-
-// unreachable is why entry has no way to node, empty when it has one.
-func (input networkInput) unreachable(entry, node string) string {
-	if node == entry {
-		return ""
-	}
+// unreachable is why a node has no way to node, empty when it has one.
+func (input networkInput) unreachable(node string) string {
 	if host, fleet := input.hosts[node]; fleet {
 		if host == "" {
 			return UnreachableAddress
@@ -233,15 +196,13 @@ func (input networkInput) importedChain(id string) ([]store.SubscriptionPoolNode
 	return chain, ""
 }
 
-// linkTargets returns the fleet nodes some entry sends traffic to over a
-// link.
+// linkTargets returns the fleet nodes some fleet node sends traffic to over
+// a link.
 func (input networkInput) linkTargets() map[string]bool {
 	targets := map[string]bool{}
-	for _, entry := range input.entryOrder {
-		for _, route := range input.routes(entry) {
-			if _, fleet := input.hosts[route.NodeID]; route.Kind == RouteNode && fleet {
-				targets[route.NodeID] = true
-			}
+	for _, link := range input.links() {
+		if _, fleet := input.hosts[link.To]; fleet && link.Problem == "" {
+			targets[link.To] = true
 		}
 	}
 	return targets
@@ -260,90 +221,137 @@ func (overlay networkOverlay) empty() bool {
 	return len(overlay.inbounds)+len(overlay.outbounds)+len(overlay.rules)+len(overlay.ruleSets) == 0
 }
 
-// overlay builds what node takes: its network inbound when an entry sends
-// traffic to it, and its entry's routing when it is an entry. inbounds
-// holds the network inbound of every link target.
+// overlay builds what node takes: its network inbound when another node
+// sends traffic to it, and its table's routing of what reaches it on its
+// published inbounds and its network inbound. A line to a place the node
+// has no way to leaves at the node, like one that goes direct: the node's
+// own routing takes it. inbounds holds the network inbound of every link
+// target.
 func (input networkInput) overlay(node string, inbounds map[string]store.NetworkInbound) networkOverlay {
 	var overlay networkOverlay
 	if inbound, found := inbounds[node]; found && input.linkTargets()[node] {
 		overlay.inbounds = append(overlay.inbounds, networkInboundValue(inbound))
 	}
-	tags := input.entries[node]
-	if len(tags) == 0 {
-		return overlay
-	}
-	routes := input.routes(node)
+	table := input.table(node)
+	// The network inbound's tag is always named: it marks every rule as the
+	// network's, and names no inbound where the node has none.
+	tags := append(slices.Clone(input.inbounds[node]), networkInboundTag)
 	setTags := map[string]string{}
-	ruleSets := map[string]bool{}
 	outbounds := map[string]bool{}
-	// self holds the sets earlier than the one at hand that leave at the
-	// entry: their traffic follows the entry's own routing, so no later
-	// set may take it.
-	self := []string{}
+	// direct holds the sets of earlier lines that leave at the node: their
+	// traffic follows the node's own routing, so no later line may take it.
+	direct := []string{}
 	rules := []any{}
-	for index, route := range routes {
-		set, isSet := RuleSet{}, index < len(input.sets)
-		if isSet {
-			set = input.sets[index]
+	add := func(match map[string]any, outbound string) {
+		rule := match
+		if len(direct) > 0 {
+			rule = map[string]any{"type": "logical", "mode": "and",
+				"rules": []any{match, map[string]any{"rule_set": slices.Clone(direct), "invert": true}}}
 		}
-		matches := []RuleLine{}
-		if isSet {
-			matches = setMatches(set, input.lists)
-			if len(matches) == 0 {
-				continue
-			}
-			setTags[set.ID] = networkTagPrefix + "set:" + set.ID
-		}
-		switch {
-		case route.Kind == RouteSelf && isSet:
-			self = append(self, set.ID)
-		case route.Kind == RouteNode:
-			outbound, ok := input.outboundTag(route.NodeID, outbounds, inbounds, &overlay)
-			if !ok {
-				continue
-			}
-			match := map[string]any{"inbound": tags}
-			if isSet {
-				match["rule_set"] = []string{setTags[set.ID]}
-				ruleSets[set.ID] = true
-			}
-			rule := match
-			if len(self) > 0 {
-				excluded := make([]string, len(self))
-				for position, id := range self {
-					excluded[position] = setTags[id]
-					ruleSets[id] = true
-				}
-				rule = map[string]any{"type": "logical", "mode": "and",
-					"rules": []any{match, map[string]any{"rule_set": excluded, "invert": true}}}
-			}
+		if outbound == "" {
+			rule["action"] = "reject"
+		} else {
 			rule["action"], rule["outbound"] = "route", outbound
-			rules = append(rules, rule)
 		}
+		rules = append(rules, rule)
+	}
+	place := func(target string) (string, bool) {
+		switch target {
+		case TargetDirect:
+			return "", false
+		case TargetReject:
+			return "", true
+		}
+		return input.outboundTag(target, node, outbounds, inbounds, &overlay)
+	}
+	for _, line := range table.Lines {
+		matched := []string{}
+		for _, id := range line.Sets {
+			if len(setMatches(input.sets[id], input.lists)) > 0 {
+				setTags[id] = networkTagPrefix + "set:" + id
+				matched = append(matched, setTags[id])
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		if outbound, taken := place(line.Target); taken {
+			add(map[string]any{"inbound": tags, "rule_set": matched}, outbound)
+		} else {
+			direct = append(direct, matched...)
+		}
+	}
+	if outbound, taken := place(table.Rest); taken {
+		add(map[string]any{"inbound": tags}, outbound)
 	}
 	if len(rules) == 0 {
 		return overlay
 	}
 	overlay.rules = append([]any{map[string]any{"inbound": tags, "action": "sniff"}}, rules...)
-	for index, set := range input.sets {
-		if ruleSets[set.ID] {
-			overlay.ruleSets = append(overlay.ruleSets, map[string]any{"type": "inline", "tag": setTags[set.ID],
-				"rules": singBoxHeadlessRules(setMatches(input.sets[index], input.lists))})
+	for _, set := range input.routedSets(table) {
+		if tag, found := setTags[set.ID]; found {
+			overlay.ruleSets = append(overlay.ruleSets, map[string]any{"type": "inline", "tag": tag,
+				"rules": singBoxHeadlessRules(setMatches(set, input.lists))})
 		}
 	}
 	return overlay
 }
 
-// outboundTag adds the outbound that leaves at node, once, and returns its
+// routedSets are the sets table names, in its order.
+func (input networkInput) routedSets(table RoutingTable) []RuleSet {
+	sets := []RuleSet{}
+	for _, line := range table.Lines {
+		for _, id := range line.Sets {
+			sets = append(sets, input.sets[id])
+		}
+	}
+	return sets
+}
+
+// outboundTag adds the outbound from node to target, once, and returns its
+// tag: a group's tag names a selector of its members, which takes the first
+// one, or a URL test of them. It reports false when node has no way there.
+func (input networkInput) outboundTag(target, node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) (string, bool) {
+	group, isGroup := input.router.groups[target]
+	if !isGroup {
+		return input.nodeOutbound(target, added, inbounds, overlay)
+	}
+	tag := networkTagPrefix + target
+	if added[target] {
+		return tag, true
+	}
+	members := []string{}
+	for _, member := range group.Members {
+		if member == node {
+			continue
+		}
+		if memberTag, ok := input.nodeOutbound(member, added, inbounds, overlay); ok {
+			members = append(members, memberTag)
+		}
+	}
+	if len(members) == 0 {
+		return "", false
+	}
+	added[target] = true
+	value := map[string]any{"type": "selector", "tag": tag, "outbounds": members, "default": members[0]}
+	if group.Mode == GroupURLTest {
+		value = map[string]any{"type": "urltest", "tag": tag, "outbounds": members, "url": defaultHealthCheck.url,
+			"interval": fmt.Sprintf("%ds", defaultHealthCheck.interval), "tolerance": defaultHealthCheck.tolerance}
+	}
+	overlay.outbounds = append(overlay.outbounds, value)
+	return tag, true
+}
+
+// nodeOutbound adds the outbound that leaves at node, once, and returns its
 // tag.
-func (input networkInput) outboundTag(node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) (string, bool) {
+func (input networkInput) nodeOutbound(node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) (string, bool) {
 	tag := networkTagPrefix + node
 	if added[node] {
 		return tag, true
 	}
 	if host, fleet := input.hosts[node]; fleet {
 		inbound, found := inbounds[node]
-		if !found {
+		if !found || host == "" {
 			return "", false
 		}
 		added[node] = true

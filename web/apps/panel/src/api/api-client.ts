@@ -59,7 +59,11 @@ import type {
   NetworkProbeHistory,
   NetworkProbes,
   NetworkTrace,
-  RuleMatch,
+  Routing,
+  RoutingSave,
+  RuleListEntries,
+  RuleListStatus,
+  RuleMatches,
   Rules,
   RulesSave,
   SubscriptionClient,
@@ -145,6 +149,7 @@ export interface ApiClient {
   getRules: (signal?: AbortSignal) => Promise<Rules>;
   /** The entries, where each sends every rule set's traffic, the network inbounds and the nodes to restart. */
   getNetwork: (signal?: AbortSignal) => Promise<Network>;
+  getRouting: (signal?: AbortSignal) => Promise<Routing>;
   /** Asks this client's node to update itself to the panel's release. */
   updateNode: (signal?: AbortSignal) => Promise<NodeUpdate>;
   getSession: (signal?: AbortSignal) => Promise<Session | null>;
@@ -181,13 +186,13 @@ export interface ApiClient {
   login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
 
-  /** Where the saved rules take traffic to a domain or an address. */
-  matchRule: (target: string, signal?: AbortSignal) => Promise<RuleMatch>;
   deleteCoreLogFile: (file: string, signal?: AbortSignal) => Promise<void>;
   deletePanelBackup: (name: string, signal?: AbortSignal) => Promise<void>;
   discardPanelRestore: (id: string, signal?: AbortSignal) => Promise<void>;
   /** The entries in scope and the size of the whole log's files on disk. */
   listFleetNodes: (signal?: AbortSignal) => Promise<{ items: FleetNode[] }>;
+  /** Where the saved rules take traffic to a domain or an address. */
+  matchRule: (target: string, signal?: AbortSignal) => Promise<RuleMatches>;
   getConfigurationFile: (signal?: AbortSignal) => Promise<ConfigurationFile>;
   /** Issues a new node's one-time enrollment code; the node exists once a host enrolls with it. */
   createNode: (name: string, signal?: AbortSignal) => Promise<NodeEnrollment>;
@@ -219,12 +224,14 @@ export interface ApiClient {
   refreshCatalog: (force?: boolean, signal?: AbortSignal) => Promise<CatalogRefresh>;
   /** Saves the sources' order; ids must be every source once, or they changed and it answers 409. */
   setSubscriptionSourceOrder: (ids: string[], signal?: AbortSignal) => Promise<void>;
+  getRuleListEntries: (source: string, signal?: AbortSignal) => Promise<RuleListEntries>;
   /** Deletes the node's runtime states except the current one; log entries stay. */
   renameNode: (nodeID: string, name: string, signal?: AbortSignal) => Promise<FleetNode>;
   saveNodeSettings: (input: NodeSettings, signal?: AbortSignal) => Promise<NodeSettings>;
-
   /** Issues a new one-time enrollment code; the node's current key stays valid until it is redeemed. */
   createNodeEnrollment: (nodeID: string, signal?: AbortSignal) => Promise<NodeEnrollment>;
+
+  refreshRuleLists: (sources: string[], signal?: AbortSignal) => Promise<RuleListStatus[]>;
   /** Replaces the rule list at the version it was read. */
   saveRules: (input: RulesSave, updatedAt: string, signal?: AbortSignal) => Promise<Rules>;
   getSubscriptionNode: (id: string, signal?: AbortSignal) => Promise<SubscriptionNodeDetail>;
@@ -235,6 +242,7 @@ export interface ApiClient {
   importCoreArchive: (input: CoreImportUpload, signal?: AbortSignal) => Promise<CoreArtifact>;
   rollbackRuntime: (activationBundleID: string, signal?: AbortSignal) => Promise<RuntimeStatus>;
   getSubscriptionSource: (sourceID: string, signal?: AbortSignal) => Promise<SubscriptionSource>;
+  saveRouting: (input: RoutingSave, updatedAt: string, signal?: AbortSignal) => Promise<Routing>;
   createPanelBackup: (input: PanelBackupCreate, signal?: AbortSignal) => Promise<PanelBackupInfo>;
   getSubscriptionTokenSecret: (tokenID: string, signal?: AbortSignal) => Promise<{ token: string }>;
   listFilesystemEntries: (query?: FilesystemQuery, signal?: AbortSignal) => Promise<FilesystemPage>;

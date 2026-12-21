@@ -278,8 +278,8 @@ func effectsText(effects store.MergeEffects) string {
 		text  string
 	}{
 		{effects.PoolNodes, "pool nodes removed"},
-		{effects.BlockedRuleSets, "rule sets now block"},
-		{effects.DirectFinal, "rest of the traffic now direct"},
+		{effects.RejectedLines, "routing lines now reject"},
+		{effects.DirectRests, "rests of the traffic now direct"},
 		{effects.HistoryNodes, "nodes' records removed"},
 	} {
 		if change.count > 0 {

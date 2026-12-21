@@ -165,7 +165,7 @@ export function WorldMap({ controls, dark, focusID, labels, model, onFocus, pane
       if (!node.place) continue;
       list.push({
         city: cityOf(node.place, language), id, kind: node.online ? 'node' : 'offline', latitude: node.place.latitude,
-        longitude: node.place.longitude, name: node.name, used: node.entry || node.exitSets.length > 0,
+        longitude: node.place.longitude, name: node.name, used: node.used,
       });
     }
     if (trace?.place) {

@@ -8,10 +8,8 @@ import { buildModel } from '@/pages/network-page/network-model';
 import { testMetrics, testNode } from '@/tests/api/mock-api-client';
 
 const network: Network = {
-  entries: [{
-    inbound_tags: ['in'], node_id: 'hk', routes: ['de', 'us', 'jp'].map(exit => ({ kind: 'node', node_id: exit, set_id: exit })),
-  }],
   inbounds: [],
+  links: ['de', 'us', 'jp'].map(exit => ({ from: 'hk', to: exit })),
   restart_required: [],
 };
 
@@ -27,7 +25,8 @@ function model(at: string, links: [string, number, number][]) {
   const fleet: NodeStatus[] = ['hk', 'de', 'us', 'jp'].map(id => ({
     metrics: id === 'hk' ? { ...testMetrics, live_sample: live } : testMetrics, node: { ...testNode, id, name: id, state: 'online' },
   }));
-  return buildModel({ fleet, network, places: undefined, pool: [], probes: undefined, sets: [], tokens: [] });
+  const empty = { places: undefined, pool: [], probes: undefined, routing: undefined, sets: [], tokens: [] };
+  return buildModel({ fleet, network, ...empty });
 }
 
 describe('link lights', () => {

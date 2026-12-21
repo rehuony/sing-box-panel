@@ -6,13 +6,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/t
 
 /**
  * A side list on its own card: an optional top row, then items that scroll
- * inside it, so the rail keeps its size whatever it holds.
+ * inside it, so the rail keeps its size whatever it holds, then an optional
+ * bar of actions pinned below them.
  */
-export function Rail({ children, className, label, top }: {
+export function Rail({ bottom, children, className, label, top }: {
   children: ReactNode;
   label: string;
   /** A control above the items, such as a picker the list depends on. */
   top?: ReactNode;
+  /** Actions on the items as a whole, such as adding one. */
+  bottom?: ReactNode;
   className?: string;
 }) {
   return (
@@ -24,6 +27,7 @@ export function Rail({ children, className, label, top }: {
       <ScrollArea className='min-h-0 flex-1' contentClassName='p-1.5'>
         <ul className='flex flex-col gap-0.5'>{children}</ul>
       </ScrollArea>
+      {bottom ? <div className='flex h-12 flex-none items-center gap-0.5 border-t px-1.5'>{bottom}</div> : null}
     </nav>
   );
 }

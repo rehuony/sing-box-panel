@@ -32,8 +32,8 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	}
 	// Seed durable daily totals of two nodes without live samples. Node b
 	// resets on the 15th and has a quota, but node a has none, so the
-	// subscription's total stays unlimited. A third node is no entry, so
-	// its traffic is not counted.
+	// subscription's total stays unlimited. The client reaches no third
+	// node, so its traffic is not counted.
 	nodes := []string{
 		testutil.PublishNode(t, db, "edge-a", testutil.InboundDocument, "", "203.0.113.1"),
 		testutil.PublishNode(t, db, "edge-b", testutil.InboundDocument, "", "203.0.113.2"),
@@ -46,18 +46,14 @@ func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	if err != nil || len(pool) != 4 {
 		t.Fatalf("pool = %+v, %v", pool, err)
 	}
-	entries := []string{}
-	for _, node := range pool {
-		if node.NodeID != "" && node.NodeID != unpublished {
-			entries = append(entries, node.ID)
-		}
-	}
-	profile, err := app.SubscriptionProfile(ctx)
+	routing, err := app.Routing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.SaveSubscriptionProfile(ctx, SaveSubscriptionProfileRequest{Name: profile.Name, Entries: entries, EntrySelection: "manual",
-		UpdateHours: 24, DirectDNS: "alidns", ExpectedUpdatedAt: profile.UpdatedAt}); err != nil {
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{
+		Groups: []RoutingGroup{{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupSelect, Members: nodes}},
+		Tables: []RoutingTable{{Unit: UnitClient, Lines: []RoutingLine{}, Rest: "group_entry"}}, ExpectedUpdatedAt: routing.UpdatedAt,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "traffic"})
@@ -190,9 +186,20 @@ func TestPublicSubscriptionFollowsTheClientAndServesRuleSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{{Name: "AI", Icon: "sparkles",
-		Lines: []RuleLine{{LineDomain, "chat.example"}, {LineList, "geosite:openai"}}, Target: RuleTarget{Kind: TargetDirect}}},
-		Final: RuleTarget{Kind: TargetAuto}, ExpectedUpdatedAt: current.UpdatedAt})
+		Lines: []RuleLine{{LineDomain, "chat.example"}, {LineList, "geosite:openai"}}}}, ExpectedUpdatedAt: current.UpdatedAt})
 	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.SubscriptionPool(ctx)
+	if err != nil || len(pool) != 1 {
+		t.Fatalf("pool = %+v, %v", pool, err)
+	}
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{{Unit: UnitClient,
+		Lines: []RoutingLine{{TargetDirect, []string{rules.Sets[0].ID}}}, Rest: pool[0].ID}}, ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.SaveRuleListContent(ctx, "geosite:openai", encodeRuleList([]RuleLine{{LineDomainSuffix, "openai.com"}}), 1, time.Now(), time.Now().Add(time.Hour)); err != nil {

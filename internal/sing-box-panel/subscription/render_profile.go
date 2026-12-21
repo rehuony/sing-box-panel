@@ -28,23 +28,22 @@ type RenderNode struct {
 }
 
 // ProfileInput is what a subscription routes by: the configuration's
-// choices, the rule list, where clients download rule sets, and the names
-// the clients show for the groups the panel makes.
+// choices, the rule sets, the client's table with the groups it may name,
+// and where clients download rule sets.
 type ProfileInput struct {
-	EntrySelection string `json:"entry_selection"`
-	DirectDNS      string `json:"direct_dns"`
-	LANDirect      bool   `json:"lan_direct"`
-	BlockSTUN      bool   `json:"block_stun"`
-	// Entries are the pool nodes clients enter at; none means every fleet
-	// node, or every node without fleet nodes.
-	Entries []string   `json:"entries"`
-	Sets    []RuleSet  `json:"sets"`
-	Final   RuleTarget `json:"final"`
+	DirectDNS string    `json:"direct_dns"`
+	LANDirect bool      `json:"lan_direct"`
+	BlockSTUN bool      `json:"block_stun"`
+	Sets      []RuleSet `json:"sets"`
+	// Table is the client's table, and Groups the groups it may name.
+	Table  RoutingTable   `json:"table"`
+	Groups []RoutingGroup `json:"groups"`
+	// NodeNames names the fleet nodes: a client reaches one through a group
+	// of its inbounds when it publishes several.
+	NodeNames map[string]string `json:"node_names"`
 	// RuleBase is the URL a rule set's ID and its extension follow to name
 	// where clients download its matches.
 	RuleBase string `json:"rule_base"`
-	// EntryName names the entry group.
-	EntryName string `json:"entry_name"`
 }
 
 // ruleFileExtension is the extension of a rule set file a client reads.
@@ -62,9 +61,9 @@ var defaultHealthCheck = struct {
 }{"https://www.gstatic.com/generate_204", 300, 50}
 
 // RenderProfile renders a subscription for a client from the pool, in pool
-// order. It publishes only the entries: a client decides only what goes
-// direct and what it blocks, and hands everything else to its entry, which
-// sends it on to the node the rules name. It performs no I/O.
+// order. It publishes only the places the client's table sends traffic to:
+// a fleet node's inbounds, which hand the traffic on by the node's own table,
+// an imported node, or a group of either. It performs no I/O.
 func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) (RenderResult, error) {
 	if format != RenderFormatSingBox && format != RenderFormatMihomo && format != RenderFormatLoon {
 		return RenderResult{}, policyError("client", "unsupported_client")
@@ -78,14 +77,14 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 	}
 	b := profileBuilder{format: format, used: map[string]bool{"direct": true, "DIRECT": true, "REJECT": true, "GLOBAL": true, "PROXY": true},
 		tags: map[string]bool{}, seen: map[RuleLine]bool{}, providers: map[string]any{}, sets: []any{}, rules: []any{}}
-	entries := entryNodes(nodes, input.Entries)
-	published := map[string]bool{}
-	for _, id := range entries {
-		published[id] = true
+	places := clientPlaces(nodes, input)
+	// The group names come first, so a node never takes one.
+	for index, place := range places {
+		if place.group {
+			places[index].name = b.claim(place.name, "Group")
+		}
 	}
-	// The group name comes first, so a node never takes it.
-	entryName := b.claim(input.EntryName, "Entry")
-	values, ids, skipped, err := prepareNodes(nodes, format, published, b.used)
+	values, ids, skipped, err := prepareNodes(nodes, format, clientPublished(nodes, places), b.used)
 	if err != nil {
 		return RenderResult{}, err
 	}
@@ -111,29 +110,46 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 		}
 	}
 
-	entryType := "url-test"
-	if input.EntrySelection == "manual" {
-		entryType = "select"
+	exits := map[string]string{TargetDirect: "direct", TargetReject: "REJECT"}
+	if format != RenderFormatSingBox {
+		exits[TargetDirect] = "DIRECT"
 	}
-	entryMembers := []string{}
-	for _, id := range entries {
-		if name := b.names[id]; name != "" {
-			entryMembers = append(entryMembers, name)
+	for _, place := range places {
+		members := []string{}
+		for _, id := range place.members {
+			if name := b.names[id]; name != "" {
+				members = append(members, name)
+			}
+		}
+		switch {
+		case place.group:
+			exits[place.target] = b.group(place.name, place.mode, members)
+		case len(members) == 1:
+			exits[place.target] = members[0]
+		default:
+			exits[place.target] = "REJECT"
 		}
 	}
-	b.entry = b.group(entryName, entryType, entryMembers)
 	b.rules = append(b.rules, leadingRules(format, input)...)
-	final := b.exit(input.Final)
-	// The sets after the last one that sends traffic elsewhere than the rest
-	// goes add nothing a client would act on.
+	final := exits[input.Table.Rest]
+	sets := make(map[string]RuleSet, len(input.Sets))
+	for _, set := range input.Sets {
+		sets[set.ID] = set
+	}
+	// The lines after the last one that sends traffic elsewhere than the
+	// rest goes add nothing a client would act on.
 	last := -1
-	for index, set := range input.Sets {
-		if b.exit(set.Target) != final {
+	for index, line := range input.Table.Lines {
+		if exits[line.Target] != final {
 			last = index
 		}
 	}
-	for _, set := range input.Sets[:last+1] {
-		b.addSet(set, b.exit(set.Target), input.RuleBase)
+	for _, line := range input.Table.Lines[:last+1] {
+		for _, id := range line.Sets {
+			if set, found := sets[id]; found {
+				b.addSet(set, exits[line.Target], input.RuleBase)
+			}
+		}
 	}
 
 	generated := map[string]any{}
@@ -178,32 +194,94 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 		Diagnostics: diagnostics, PreviewDiagnostics: previewDiagnostics(diagnostics, append(append([]outbound{}, values...), skipped...)), carried: carried}, nil
 }
 
-// entryNodes returns the pool nodes clients enter at: the chosen ones the
-// pool holds, or every fleet node when none is chosen, or every node when
-// the pool holds no fleet node.
-func entryNodes(nodes []RenderNode, chosen []string) []string {
-	held := map[string]bool{}
-	fleet, all := []string{}, []string{}
+// clientPlace is a place the client's table sends traffic to that the client
+// reaches through nodes: the pool nodes it publishes for it, and, when it is
+// a group, the name and kind of the group they form.
+type clientPlace struct {
+	target  string
+	members []string
+	group   bool
+	name    string
+	mode    string
+}
+
+// clientPlaces returns the places the client's table names, in the order it
+// names them. A fleet node is the inbounds it publishes: a fastest-first
+// group named after the node when it publishes several. A group holds its
+// members' nodes in its own mode.
+func clientPlaces(nodes []RenderNode, input ProfileInput) []clientPlace {
+	inbounds := map[string][]string{}
+	imported := map[string]bool{}
 	for _, node := range nodes {
-		held[node.ID] = true
-		all = append(all, node.ID)
-		if node.FleetNodeID != "" {
-			fleet = append(fleet, node.ID)
+		switch {
+		case node.FleetNodeID != "" && publishableOutbound(node.Protocol):
+			inbounds[node.FleetNodeID] = append(inbounds[node.FleetNodeID], node.ID)
+		case node.SourceID != "":
+			imported[node.ID] = true
 		}
 	}
-	entries := []string{}
-	for _, id := range chosen {
-		if held[id] {
-			entries = append(entries, id)
+	reach := func(id string) []string {
+		if imported[id] {
+			return []string{id}
+		}
+		return inbounds[id]
+	}
+	groups := make(map[string]RoutingGroup, len(input.Groups))
+	for _, group := range input.Groups {
+		groups[group.ID] = group
+	}
+	places := []clientPlace{}
+	for _, target := range input.Table.targets() {
+		if target == TargetDirect || target == TargetReject {
+			continue
+		}
+		place := clientPlace{target: target}
+		if group, found := groups[target]; found {
+			place.group, place.name, place.mode = true, group.Name, "url-test"
+			if group.Mode == GroupSelect {
+				place.mode = "select"
+			}
+			for _, member := range group.Members {
+				place.members = append(place.members, reach(member)...)
+			}
+		} else {
+			place.members = reach(target)
+			if len(place.members) > 1 {
+				place.group, place.name, place.mode = true, input.NodeNames[target], "url-test"
+			}
+		}
+		places = append(places, place)
+	}
+	return places
+}
+
+// clientPublished is the pool nodes a client takes: those of each place, and
+// the nodes of its source an imported node dials through.
+func clientPublished(nodes []RenderNode, places []clientPlace) map[string]bool {
+	published := map[string]bool{}
+	byOrigin := map[string]string{}
+	byID := map[string]RenderNode{}
+	for _, node := range nodes {
+		byID[node.ID] = node
+		if node.SourceID != "" {
+			byOrigin[node.SourceID+"\x00"+node.OriginName] = node.ID
 		}
 	}
-	switch {
-	case len(chosen) > 0:
-		return entries
-	case len(fleet) > 0:
-		return fleet
+	for _, place := range places {
+		for _, id := range place.members {
+			for id != "" && !published[id] {
+				published[id] = true
+				node := byID[id]
+				id = ""
+				if value, err := DecodeDocumentObject(node.Outbound); err == nil && node.SourceID != "" {
+					if detour, _ := value["detour"].(string); detour != "" {
+						id = byOrigin[node.SourceID+"\x00"+detour]
+					}
+				}
+			}
+		}
 	}
-	return all
+	return published
 }
 
 // prepareNodes returns the outbounds of the published nodes, the names they
@@ -326,7 +404,6 @@ type profileBuilder struct {
 	used, tags map[string]bool
 	// names holds the name of each node the output carries.
 	names  map[string]string
-	entry  string
 	groups []map[string]any
 	rules  []any
 	// providers and sets are mihomo's and sing-box's rule sets, loonRemote
@@ -419,21 +496,6 @@ func (b *profileBuilder) group(name, kind string, members []string) string {
 	}
 	b.groups = append(b.groups, result)
 	return name
-}
-
-// exit is the name traffic to target takes: the entry group for traffic an
-// entry sends on.
-func (b *profileBuilder) exit(target RuleTarget) string {
-	switch target.Kind {
-	case TargetAuto, TargetNode:
-		return b.entry
-	case TargetDirect:
-		if b.format == RenderFormatSingBox {
-			return "direct"
-		}
-		return "DIRECT"
-	}
-	return "REJECT"
 }
 
 // addSet emits a rule set's matches with exit. A set that names a remote

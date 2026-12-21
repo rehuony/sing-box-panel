@@ -37,30 +37,48 @@ func createSourceNodes(t *testing.T, services app.Services, name, content string
 	return ids
 }
 
-// saveRules replaces the rule list.
-func saveRules(t *testing.T, services app.Services, sets []subscription.RuleSet, final subscription.RuleTarget) subscription.Rules {
+// saveRules replaces the rule sets.
+func saveRules(t *testing.T, services app.Services, sets []subscription.RuleSet) subscription.Rules {
 	t.Helper()
 	current, err := services.Subscriptions.Rules(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := services.Subscriptions.SaveRules(t.Context(), subscription.SaveRulesRequest{Sets: sets, Final: final, ExpectedUpdatedAt: current.UpdatedAt})
+	saved, err := services.Subscriptions.SaveRules(t.Context(), subscription.SaveRulesRequest{Sets: sets, ExpectedUpdatedAt: current.UpdatedAt})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return saved
 }
 
-func TestRulesAndProfileHTTPStrictnessAndCAS(t *testing.T) {
+// routeClient replaces the routing with the client's table alone: lines,
+// then the rest to rest.
+func routeClient(t *testing.T, services app.Services, lines []subscription.RoutingLine, rest string) {
+	t.Helper()
+	current, err := services.Subscriptions.Routing(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines == nil {
+		lines = []subscription.RoutingLine{}
+	}
+	if _, err := services.Subscriptions.SaveRouting(t.Context(), subscription.SaveRoutingRequest{Groups: []subscription.RoutingGroup{},
+		Tables: []subscription.RoutingTable{{Unit: subscription.UnitClient, Lines: lines, Rest: rest}}, ExpectedUpdatedAt: current.UpdatedAt}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRulesRoutingAndProfileHTTPStrictnessAndCAS(t *testing.T) {
 	_, services, handler := newSubscriptionHTTPServices(t, "")
 	node := createSourceNodes(t, services, "nodes", "socks5://a.example:1080#A\n")[0]
 	for _, resource := range []struct {
 		path, body, unknown string
 	}{
-		{"/api/v1/rules", `{"sets":[{"name":"AI","icon":"sparkles","lines":[{"kind":"domain_suffix","value":".OpenAI.com"},{"kind":"list","value":"geosite:openai"}],
-			"target":{"kind":"node","node_id":"` + node + `"}}],"final":{"kind":"auto"}}`, `{"sets":[],"final":{"kind":"auto"},"future":true}`},
-		{"/api/v1/subscription/profile", `{"name":"Home","entries":[],"entry_selection":"manual","update_hours":12,"direct_dns":"dnspod","lan_direct":true,"block_stun":false}`,
-			`{"name":"Home","entries":[],"entry_selection":"manual","update_hours":12,"direct_dns":"dnspod","lan_direct":true,"block_stun":false,"future":1}`},
+		{"/api/v1/rules", `{"sets":[{"name":"AI","icon":"sparkles","lines":[{"kind":"domain_suffix","value":".OpenAI.com"},{"kind":"list","value":"geosite:openai"}]}]}`,
+			`{"sets":[],"future":true}`},
+		{"/api/v1/routing", `{"groups":[],"tables":[{"unit":"client","lines":[],"rest":"` + node + `"}]}`, `{"groups":[],"tables":[],"future":true}`},
+		{"/api/v1/subscription/profile", `{"name":"Home","update_hours":12,"direct_dns":"dnspod","lan_direct":true,"block_stun":false}`,
+			`{"name":"Home","update_hours":12,"direct_dns":"dnspod","lan_direct":true,"block_stun":false,"future":1}`},
 	} {
 		t.Run(resource.path, func(t *testing.T) {
 			read := authenticatedRequest(t, handler, http.MethodGet, resource.path, "", "")
@@ -88,14 +106,18 @@ func TestRulesAndProfileHTTPStrictnessAndCAS(t *testing.T) {
 		t.Fatalf("saved rules = %+v, %v", rules, err)
 	}
 	invalid := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/rules",
-		`{"sets":[{"name":"Bad","icon":"layers","lines":[{"kind":"domain","value":"a,b"}],"target":{"kind":"auto"}}],"final":{"kind":"auto"}}`,
+		`{"sets":[{"name":"Bad","icon":"layers","lines":[{"kind":"domain","value":"a,b"}]}]}`,
 		subscriptionETag(rules.UpdatedAt))
 	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), `"sets[0].lines[0].value":"invalid_domain"`) {
 		t.Fatalf("invalid line status=%d body=%s", invalid.Code, invalid.Body.String())
 	}
-	missingNode := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/rules",
-		`{"sets":[],"final":{"kind":"node","node_id":"sn_missing"}}`, subscriptionETag(rules.UpdatedAt))
-	if missingNode.Code != http.StatusUnprocessableEntity || !strings.Contains(missingNode.Body.String(), "subscription_reference_invalid") {
+	routing, err := services.Subscriptions.Routing(t.Context())
+	if err != nil || routing.Tables[0].Rest != node {
+		t.Fatalf("saved routing = %+v, %v", routing, err)
+	}
+	missingNode := authenticatedRequest(t, handler, http.MethodPut, "/api/v1/routing",
+		`{"groups":[],"tables":[{"unit":"client","lines":[],"rest":"sn_missing"}]}`, subscriptionETag(routing.UpdatedAt))
+	if missingNode.Code != http.StatusUnprocessableEntity || !strings.Contains(missingNode.Body.String(), `"tables[0].rest":"unknown_target"`) {
 		t.Fatalf("missing node status=%d body=%s", missingNode.Code, missingNode.Body.String())
 	}
 	match := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/rules/match?target=chat.openai.com", "", "")
@@ -116,12 +138,14 @@ func TestPreviewMatchesDeliveryForLoon(t *testing.T) {
 	ids := createSourceNodes(t, services, "nodes", `{"outbounds":[{"type":"anytls","tag":"AnyTLS good","server":"good.example","server_port":443,"password":"good-secret","tls":{"enabled":true,"alpn":["h2","http/1.1"]}},
 		{"type":"anytls","tag":"AnyTLS unsupported","server":"private.example","server_port":443,"password":"private-secret","tls":{"enabled":true,"fragment":true}}]}`)
 	bad := ids[1]
-	profile, err := services.Subscriptions.SubscriptionProfile(ctx)
+	current, err := services.Subscriptions.Routing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := services.Subscriptions.SaveSubscriptionProfile(ctx, subscription.SaveSubscriptionProfileRequest{Name: profile.Name, Entries: []string{},
-		EntrySelection: "manual", UpdateHours: 24, DirectDNS: "alidns", LANDirect: true, BlockSTUN: true, ExpectedUpdatedAt: profile.UpdatedAt}); err != nil {
+	if _, err := services.Subscriptions.SaveRouting(ctx, subscription.SaveRoutingRequest{
+		Groups: []subscription.RoutingGroup{{ID: "group_entry", Name: "入口", Kind: subscription.GroupImported, Mode: subscription.GroupSelect, Members: ids}},
+		Tables: []subscription.RoutingTable{{Unit: subscription.UnitClient, Lines: []subscription.RoutingLine{}, Rest: "group_entry"}}, ExpectedUpdatedAt: current.UpdatedAt,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	response := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/subscription/preview?client=loon", "", "")

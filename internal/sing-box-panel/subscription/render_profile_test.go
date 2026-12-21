@@ -47,27 +47,35 @@ func testProfilePool(t *testing.T) []RenderNode {
 		{"type":"socks","tag":"UK","server":"uk.example","server_port":1080}]}`)...)
 }
 
+// testProfileInput rejects ads, sends AI to a group of the imported nodes,
+// keeps home addresses direct, and sends the rest to a group of the fleet
+// nodes, which also takes a line the client need not write.
 func testProfileInput(nodes []RenderNode) ProfileInput {
 	return ProfileInput{
-		EntrySelection: "auto", DirectDNS: "alidns", LANDirect: true, BlockSTUN: true,
+		DirectDNS: "alidns", LANDirect: true, BlockSTUN: true,
 		Sets: []RuleSet{
-			{ID: "ads", Name: "Ads", Icon: "shield", Lines: []RuleLine{{LineDomainSuffix, "ads.example"}, {LineDomainSuffix, "track.example"}}, Target: RuleTarget{Kind: TargetBlock}},
-			{ID: "ai", Name: "AI, chat", Icon: "sparkles", Lines: []RuleLine{{LineList, "geosite:openai"}, {LineDomainKeyword, "openai"}},
-				Target: RuleTarget{Kind: TargetNode, NodeID: nodes[2].ID, BackupNodeID: nodes[3].ID}},
-			{ID: "home", Name: "Home", Icon: "house", Lines: []RuleLine{{LineIPCIDR, "10.1.0.0/16"}}, Target: RuleTarget{Kind: TargetDirect}},
-			{ID: "gone", Name: "Gone", Icon: "layers", Lines: []RuleLine{{LineDomain, "gone.example"}}, Target: RuleTarget{Kind: TargetNode, NodeID: "sn_missing"}},
+			{ID: "ads", Name: "Ads", Icon: "shield", Lines: []RuleLine{{LineDomainSuffix, "ads.example"}, {LineDomainSuffix, "track.example"}}},
+			{ID: "ai", Name: "AI, chat", Icon: "sparkles", Lines: []RuleLine{{LineList, "geosite:openai"}, {LineDomainKeyword, "openai"}}},
+			{ID: "home", Name: "Home", Icon: "house", Lines: []RuleLine{{LineIPCIDR, "10.1.0.0/16"}}},
+			{ID: "late", Name: "Late", Icon: "layers", Lines: []RuleLine{{LineDomain, "late.example"}}},
 		},
-		Final:    RuleTarget{Kind: TargetAuto},
-		RuleBase: "https://panel.example/sub/KEY/rules/", EntryName: "Entry",
+		Groups: []RoutingGroup{
+			{ID: "group_exits", Name: "Exits", Kind: GroupImported, Mode: GroupURLTest, Members: []string{nodes[2].ID, nodes[3].ID}},
+			{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupURLTest, Members: []string{"node-Tokyo", "node-Osaka"}},
+		},
+		Table: RoutingTable{Unit: UnitClient, Lines: []RoutingLine{
+			{TargetReject, []string{"ads"}}, {"group_exits", []string{"ai"}}, {TargetDirect, []string{"home"}}, {"group_entry", []string{"late"}},
+		}, Rest: "group_entry"},
+		NodeNames: map[string]string{"node-Tokyo": "Tokyo", "node-Osaka": "Osaka"},
+		RuleBase:  "https://panel.example/sub/KEY/rules/",
 	}
 }
 
-// TestProfileRoutesEveryClientByOneRuleList renders one rule list for each
-// client: the entries in a group, which takes every set an entry sends on,
-// a set with a list as a rule set the client downloads from the panel, other
-// sets as rules, and no set after the last one that sends traffic elsewhere
-// than the rest.
-func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
+// TestProfileRoutesEveryClientByItsTable renders the client's table for each
+// client: each group it names, a set with a list as a rule set the client
+// downloads from the panel, other sets as rules, and no line after the last
+// one that sends traffic elsewhere than the rest.
+func TestProfileRoutesEveryClientByItsTable(t *testing.T) {
 	nodes := testProfilePool(t)
 	input := testProfileInput(nodes)
 
@@ -92,7 +100,7 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 			groups[outbound["tag"].(string)] = outbound["outbounds"].([]any)
 		}
 	}
-	if len(groups) != 1 || len(groups["Entry"]) != 2 || singBox.Route.Final != "Entry" {
+	if len(groups) != 2 || len(groups["Entry"]) != 2 || len(groups["Exits"]) != 2 || singBox.Route.Final != "Entry" {
 		t.Fatalf("sing-box groups = %v, final %q", groups, singBox.Route.Final)
 	}
 	if len(singBox.Route.RuleSet) != 1 || singBox.Route.RuleSet[0]["url"] != "https://panel.example/sub/KEY/rules/ai.json" || singBox.Route.RuleSet[0]["format"] != "source" {
@@ -101,7 +109,7 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 	rules, _ := json.Marshal(singBox.Route.Rules)
 	for _, want := range []string{
 		`{"action":"reject","domain_suffix":["ads.example","track.example"]}`,
-		`{"action":"route","outbound":"Entry","rule_set":["AI  chat"]}`,
+		`{"action":"route","outbound":"Exits","rule_set":["AI  chat"]}`,
 		`{"action":"route","ip_cidr":["10.1.0.0/16"],"outbound":"direct"}`,
 		`{"action":"reject","protocol":["stun"]}`,
 	} {
@@ -109,10 +117,10 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 			t.Errorf("sing-box rules lack %s: %s", want, rules)
 		}
 	}
-	if strings.Contains(string(rules), "gone.example") {
+	if strings.Contains(string(rules), "late.example") {
 		t.Errorf("sing-box wrote a set the rest of the traffic takes anyway: %s", rules)
 	}
-	if result.NodeCount != 2 || !result.Carries(nodes[1].ID) || result.Carries(nodes[2].ID) {
+	if result.NodeCount != 4 || !result.Carries(nodes[1].ID) || !result.Carries(nodes[3].ID) {
 		t.Fatalf("sing-box carries %d nodes", result.NodeCount)
 	}
 
@@ -128,13 +136,13 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 	if err := yaml.Unmarshal(result.Content, &mihomo); err != nil {
 		t.Fatal(err)
 	}
-	if len(mihomo.Groups) != 1 || mihomo.Groups[0]["type"] != "url-test" {
+	if len(mihomo.Groups) != 2 || mihomo.Groups[0]["name"] != "Exits" || mihomo.Groups[1]["type"] != "url-test" {
 		t.Fatalf("mihomo groups = %v", mihomo.Groups)
 	}
 	if provider := mihomo.Providers["AI  chat"]; provider["behavior"] != "classical" || provider["url"] != "https://panel.example/sub/KEY/rules/ai.list" {
 		t.Fatalf("mihomo providers = %v", mihomo.Providers)
 	}
-	for _, want := range []string{"DOMAIN-SUFFIX,ads.example,REJECT", "RULE-SET,AI  chat,Entry,no-resolve", "IP-CIDR,10.1.0.0/16,DIRECT,no-resolve",
+	for _, want := range []string{"DOMAIN-SUFFIX,ads.example,REJECT", "RULE-SET,AI  chat,Exits,no-resolve", "IP-CIDR,10.1.0.0/16,DIRECT,no-resolve",
 		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve", "MATCH,Entry"} {
 		if !slices.Contains(mihomo.Rules, want) {
 			t.Errorf("mihomo rules lack %s: %v", want, mihomo.Rules)
@@ -146,7 +154,7 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 		t.Fatal(err)
 	}
 	loon := string(result.Content)
-	for _, want := range []string{"Entry = url-test,", "https://panel.example/sub/KEY/rules/ai.list,policy=Entry,tag=AI  chat,enabled=true",
+	for _, want := range []string{"Entry = url-test,", "https://panel.example/sub/KEY/rules/ai.list,policy=Exits,tag=AI  chat,enabled=true",
 		"DOMAIN-KEYWORD", "FINAL,Entry", "disable-stun = true", "bypass-tun = "} {
 		if want == "DOMAIN-KEYWORD" {
 			if strings.Contains(loon, want) {
@@ -160,13 +168,15 @@ func TestProfileRoutesEveryClientByOneRuleList(t *testing.T) {
 	}
 }
 
-// TestProfileChoicesShapeEachClient follows the configuration's entry,
-// DNS, local address and STUN choices.
+// TestProfileChoicesShapeEachClient follows a group's mode, a fleet node
+// with one inbound, and the configuration's DNS, local address and STUN
+// choices.
 func TestProfileChoicesShapeEachClient(t *testing.T) {
 	nodes := testProfilePool(t)
 	input := testProfileInput(nodes)
-	input.EntrySelection, input.DirectDNS, input.LANDirect, input.BlockSTUN = "manual", "system", false, false
-	input.Entries = []string{nodes[1].ID}
+	input.DirectDNS, input.LANDirect, input.BlockSTUN = "system", false, false
+	input.Groups = []RoutingGroup{{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupSelect, Members: []string{"node-Osaka"}}}
+	input.Table = RoutingTable{Unit: UnitClient, Lines: []RoutingLine{{"node-Tokyo", []string{"ai"}}}, Rest: "group_entry"}
 
 	result, err := RenderProfile(nodes, RenderFormatSingBox, input)
 	if err != nil {
@@ -174,7 +184,7 @@ func TestProfileChoicesShapeEachClient(t *testing.T) {
 	}
 	content := string(result.Content)
 	if !strings.Contains(content, `"type": "local"`) || strings.Contains(content, "stun") || strings.Contains(content, "ip_is_private") ||
-		!strings.Contains(content, `"type": "selector"`) {
+		!strings.Contains(content, `"type": "selector"`) || !strings.Contains(content, `"outbound": "Tokyo"`) {
 		t.Fatalf("sing-box ignored the choices:\n%s", content)
 	}
 	result, err = RenderProfile(nodes, RenderFormatMihomo, input)
@@ -212,7 +222,8 @@ func TestPreviewDiagnosticsFollowSelectedNodeIdentity(t *testing.T) {
 	good[0].Name = "Shared 2"
 	badID, goodID := bad[0].ID, good[0].ID
 	for _, nodes := range [][]RenderNode{{excluded[0], good[0], bad[0]}, {excluded[0], bad[0], good[0]}} {
-		input := ProfileInput{EntrySelection: "manual", DirectDNS: "alidns", Entries: []string{goodID, badID}, Final: RuleTarget{Kind: TargetAuto}}
+		input := ProfileInput{DirectDNS: "alidns", Table: RoutingTable{Unit: UnitClient, Rest: "group_shared"},
+			Groups: []RoutingGroup{{ID: "group_shared", Name: "Shared group", Kind: GroupImported, Mode: GroupSelect, Members: []string{goodID, badID}}}}
 		result, err := RenderProfile(nodes, RenderFormatLoon, input)
 		if err != nil || result.NodeCount != 1 || len(result.PreviewDiagnostics) != 1 {
 			t.Fatalf("render: %v, %+v", err, result.PreviewDiagnostics)

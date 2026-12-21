@@ -199,8 +199,8 @@ describe('panel settings', () => {
     vi.mocked(client.planPanelRestore).mockImplementation(async (_id, input) => ({
       signs_out: input.categories.includes('settings'),
       effects: {
-        pool_nodes: 0, direct_final: 0, history_nodes: 0,
-        blocked_rule_sets: input.categories.includes('rule_sets') && !input.categories.includes('subscriptions') ? 2 : 0,
+        pool_nodes: 0, direct_rests: 0, history_nodes: 0,
+        rejected_lines: input.categories.includes('rule_sets') && !input.categories.includes('subscriptions') ? 2 : 0,
       },
     }));
     vi.mocked(client.applyPanelRestore).mockResolvedValue({ started_at: '2026-11-27T09:00:00Z', before: { ...backup, kind: 'pre_restore' }, restarting: false });
@@ -218,7 +218,7 @@ describe('panel settings', () => {
     for (const name of keptHere) {
       await user.click(within(dialog).getByRole('checkbox', { name }));
     }
-    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent(/^2 rule sets now block$/));
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent(/^2 routing lines now reject$/));
     expect(client.applyPanelRestore).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Restore and restart' }));
     await waitFor(() => expect(client.applyPanelRestore).toHaveBeenCalledWith('42', { take_service: false, categories: ['rule_sets'] }));

@@ -25,26 +25,26 @@ const (
 	networkPortCount = 40000
 )
 
-// Network is the network the rules and the subscription configuration make:
-// the entries and where each sends each kind of traffic, and the network
-// inbounds of the fleet nodes entries send traffic to.
+// Network is what the routing makes of the fleet: each link from a fleet
+// node to a node its table sends traffic to, and the network inbounds of the
+// fleet nodes links reach.
 type Network struct {
-	Entries  []NetworkEntry       `json:"entries"`
+	Links    []NetworkLink        `json:"links"`
 	Inbounds []NetworkInboundView `json:"inbounds"`
 }
 
-// NetworkEntry is one entry: the fleet node, the inbounds clients enter at,
-// and where it sends the traffic of each rule set, in order, then the rest.
-type NetworkEntry struct {
-	NodeID      string         `json:"node_id"`
-	InboundTags []string       `json:"inbound_tags"`
-	Routes      []NetworkRoute `json:"routes"`
+// NetworkLink is a fleet node's way to a fleet or imported node. Problem
+// names why the node has none: its traffic for that node leaves at the node.
+type NetworkLink struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Problem string `json:"problem,omitempty"`
 }
 
-// NetworkInboundView is a fleet node's network inbound: where entries reach
-// it and the site whose handshake it borrows. Host is empty while the node
-// has no public host and reports no public IP. InUse tells whether an entry
-// sends traffic to it now.
+// NetworkInboundView is a fleet node's network inbound: where other nodes
+// reach it and the site whose handshake it borrows. Host is empty while the
+// node has no public host and reports no public IP. InUse tells whether a
+// node sends traffic to it now.
 type NetworkInboundView struct {
 	NodeID     string `json:"node_id"`
 	Host       string `json:"host"`
@@ -60,8 +60,8 @@ type UpdateNetworkInboundRequest struct {
 	ServerName string `json:"server_name"`
 }
 
-// Network reads the network, adding the network inbound each node entries
-// send traffic to needs.
+// Network reads the network, adding the network inbound each node other
+// nodes send traffic to needs.
 func (application *Service) Network(ctx context.Context) (Network, error) {
 	input, err := application.networkInput(ctx)
 	if err != nil {
@@ -71,9 +71,9 @@ func (application *Service) Network(ctx context.Context) (Network, error) {
 	if err != nil {
 		return Network{}, err
 	}
-	network := Network{Entries: []NetworkEntry{}, Inbounds: []NetworkInboundView{}}
-	for _, entry := range input.entryOrder {
-		network.Entries = append(network.Entries, NetworkEntry{NodeID: entry, InboundTags: input.entries[entry], Routes: input.routes(entry)})
+	network := Network{Links: []NetworkLink{}, Inbounds: []NetworkInboundView{}}
+	for _, link := range input.links() {
+		network.Links = append(network.Links, NetworkLink(link))
 	}
 	targets := input.linkTargets()
 	for _, inbound := range inbounds {
@@ -142,15 +142,11 @@ func (application *Service) networkInput(ctx context.Context) (networkInput, err
 	if err != nil {
 		return networkInput{}, err
 	}
-	nodes, err := application.database.NetworkNodes(ctx)
-	if err != nil {
-		return networkInput{}, err
-	}
-	return newNetworkInput(state, nodes)
+	return newNetworkInput(state)
 }
 
 // networkInbounds reads every network inbound after adding one to each
-// node entries send traffic to that has none.
+// node other nodes send traffic to that has none.
 func (application *Service) networkInbounds(ctx context.Context, input networkInput) ([]store.NetworkInbound, error) {
 	inbounds, err := application.database.NetworkInbounds(ctx)
 	if err != nil {

@@ -127,6 +127,10 @@ var routes = []route{
 	{http.MethodGet, "/rules", "getRules", accessSession, (*Handler).getRules},
 	{http.MethodPut, "/rules", "saveRules", accessSession, (*Handler).saveRules},
 	{http.MethodGet, "/rules/match", "matchRule", accessSession, (*Handler).matchRule},
+	{http.MethodGet, "/rules/lists/entries", "getRuleListEntries", accessSession, (*Handler).getRuleListEntries},
+	{http.MethodPost, "/rules/lists/refresh", "refreshRuleLists", accessSession, (*Handler).refreshRuleLists},
+	{http.MethodGet, "/routing", "getRouting", accessSession, (*Handler).getRouting},
+	{http.MethodPut, "/routing", "saveRouting", accessSession, (*Handler).saveRouting},
 
 	{http.MethodGet, "/network", "getNetwork", accessSession, (*Handler).getNetwork},
 	{http.MethodPut, "/network/inbounds/{nodeId}", "updateNetworkInbound", accessSession, withPathValue("nodeId", (*Handler).updateNetworkInbound)},

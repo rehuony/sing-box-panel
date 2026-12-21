@@ -66,7 +66,7 @@ describe('createHttpApiClient subscription domain', () => {
     const client = createHttpApiClient({ fetcher });
 
     await client.login({ email: 'admin@example.com', password: 'test-password-123' });
-    await client.saveRules({ sets: [], final: { kind: 'direct' } }, '2026-08-26T07:05:00.000000001Z');
+    await client.saveRules({ sets: [] }, '2026-08-26T07:05:00.000000001Z');
     await client.createSubscriptionToken({ label: 'phone' });
 
     expect(fetcher).toHaveBeenNthCalledWith(
