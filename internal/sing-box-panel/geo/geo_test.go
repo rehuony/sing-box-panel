@@ -80,10 +80,10 @@ func TestRefreshLocatesAndKeepsWhatItHolds(t *testing.T) {
 	if _, ok := service.Locate(netip.MustParseAddr("1.1.1.1")); !ok {
 		t.Fatal("the held database was dropped")
 	}
-	// Within six hours of a failure nothing is downloaded again.
+	// Within six hours of a failure nothing is downloaded again, and why it failed stands.
 	before := len(requests)
-	if err := service.Refresh(t.Context()); err != nil || len(requests) != before {
-		t.Fatalf("retried at once: %v, %v", err, requests[before:])
+	if err := service.Refresh(t.Context()); err != nil || len(requests) != before || service.Status().LastError == "" {
+		t.Fatalf("retried at once: %v, %v, %+v", err, requests[before:], service.Status())
 	}
 
 	again := New(dir, options)

@@ -110,7 +110,8 @@ type Service struct {
 	mu        sync.RWMutex
 	readers   map[string]held
 	attempted map[string]time.Time
-	lastError string
+	// failed is why each database's last download failed, until its next attempt.
+	failed map[string]error
 
 	hostsMu sync.Mutex
 	hosts   map[string]resolvedHost
@@ -133,7 +134,7 @@ type resolvedHost struct {
 func New(dir string, options Options) *Service {
 	service := &Service{
 		dir: dir, baseURL: options.BaseURL, client: options.Client, now: options.Now, resolve: options.Resolve,
-		readers: map[string]held{}, attempted: map[string]time.Time{}, hosts: map[string]resolvedHost{},
+		readers: map[string]held{}, attempted: map[string]time.Time{}, failed: map[string]error{}, hosts: map[string]resolvedHost{},
 	}
 	if service.baseURL == "" {
 		service.baseURL = "https://download.db-ip.com/free"
@@ -199,7 +200,11 @@ func open(path string, each database) (*maxminddb.Reader, error) {
 func (service *Service) Status() Status {
 	service.mu.RLock()
 	defer service.mu.RUnlock()
-	return Status{CityRelease: service.readers[city.name].month, ASNRelease: service.readers[asn.name].month, LastError: service.lastError}
+	status := Status{CityRelease: service.readers[city.name].month, ASNRelease: service.readers[asn.name].month}
+	if err := errors.Join(service.failed[city.name], service.failed[asn.name]); err != nil {
+		status.LastError = err.Error()
+	}
+	return status
 }
 
 // Locate answers where a public address is; an address the databases do not
@@ -321,14 +326,11 @@ func (service *Service) Refresh(ctx context.Context) error {
 		} else if errors.As(err, &status) && status.code == http.StatusNotFound {
 			err = nil
 		}
+		service.mu.Lock()
+		service.failed[each.name] = err
+		service.mu.Unlock()
 		failures = errors.Join(failures, err)
 	}
-	service.mu.Lock()
-	service.lastError = ""
-	if failures != nil {
-		service.lastError = failures.Error()
-	}
-	service.mu.Unlock()
 	return failures
 }
 
