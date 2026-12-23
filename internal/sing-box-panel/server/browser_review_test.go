@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,45 +45,54 @@ import (
 // TestBrowserReview serves the real HTTP boundary and built web assets against
 // an isolated database for manual browser verification on development hosts.
 // It deliberately has no runtime executor: it cannot validate process lifecycle.
-// Without a seeded fleet, nodes can enroll and connect on the same port, as
-// with the real server; a seeded fleet's sessions are recorded directly, and
-// the node service would clear them when it starts.
+// Nodes can enroll and connect on the same port, as with the real server; a
+// seeded fleet's sessions are recorded directly.
 // Run with SBP_BROWSER_REVIEW=1 go test ./internal/sing-box-panel/server -run '^TestBrowserReview$' -v -timeout 30m.
 // SBP_BROWSER_NODES sets the number of share links in the uploaded source;
 // SBP_BROWSER_FLEET seeds that many fleet nodes, none with 0, in place of the
 // two default ones. Some fleet nodes run a configuration whose inbounds join
 // the subscription node pool.
+// SBP_BROWSER_SETTINGS names a panel settings file to serve with, its
+// address, administrator and data directory, in place of a temporary one on
+// 127.0.0.1:3337. The review seeds its data directory once; a later run keeps
+// what changed there and brings the seeded nodes that were online back.
 func TestBrowserReview(t *testing.T) {
 	if os.Getenv("SBP_BROWSER_REVIEW") != "1" {
 		t.Skip("opt-in browser review")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	reviewRoot := t.TempDir()
-	db, err := store.Open(ctx, filepath.Join(reviewRoot, "panel.db"))
+	configPath := os.Getenv("SBP_BROWSER_SETTINGS")
+	if configPath == "" {
+		reviewRoot := t.TempDir()
+		configuration := settings.Defaults()
+		configuration.Auth.Email = testutil.AdminEmail
+		configuration.Auth.PasswordHash = testutil.PasswordHash
+		configuration.Server.Host = "127.0.0.1"
+		configuration.Server.Port = 3337
+		configuration.Server.ExternalOrigin = "http://127.0.0.1:3337"
+		configuration.DataDir = reviewRoot
+		raw, err := json.Marshal(configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		configPath = filepath.Join(reviewRoot, "setting.json")
+		if err := settings.WriteAtomic(configPath, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configuration, err := settings.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(configuration.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, filepath.Join(configuration.DataDir, store.PanelFile))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	configuration := settings.Defaults()
-	configuration.Auth.Email = testutil.AdminEmail
-	configuration.Auth.PasswordHash = testutil.PasswordHash
-	configuration.Server.Host = "127.0.0.1"
-	configuration.Server.Port = 3337
-	configuration.Server.ExternalOrigin = "http://127.0.0.1:3337"
-	configuration.DataDir = reviewRoot
-	raw, err := json.Marshal(configuration)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configPath := filepath.Join(reviewRoot, "setting.json")
-	if err := settings.WriteAtomic(configPath, raw); err != nil {
-		t.Fatal(err)
-	}
-	configuration, err = settings.Load(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	fleetCount := -1
 	if raw := os.Getenv("SBP_BROWSER_FLEET"); raw != "" {
 		count, err := strconv.Atoi(raw)
@@ -107,19 +117,39 @@ func TestBrowserReview(t *testing.T) {
 		}
 		nodeCount = count
 	}
+	// No session outlives the run that recorded it.
+	if err := commands.Fleet.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Each run's simulated cores start anew, so their counters do too.
+	token := fmt.Sprintf("token_%d", time.Now().Unix())
+	seeded := filepath.Join(configuration.DataDir, reviewSeededFile)
+	_, err = os.Stat(seeded)
+	fresh := os.IsNotExist(err)
 	var reviewFleet []*reviewNode
-	if fleetCount >= 0 {
-		reviewFleet = seedReviewFleet(t, db, fleetCount)
-	} else {
+	switch {
+	case !fresh:
+		reviewFleet = reviveReviewFleet(t, db, token)
+	case fleetCount >= 0:
+		reviewFleet = seedReviewFleet(t, db, fleetCount, token)
+	default:
 		// edge-tokyo publishes its inbounds from a configuration it ran
 		// before the review server started; edge-frankfurt never connected,
 		// so node-scoped pages show its offline state.
 		testutil.PublishNode(t, db, "edge-tokyo", reviewInbounds, "tokyo.review.example.net", "")
 		testutil.CreateNode(t, db, "edge-frankfurt")
 	}
-	seedReviewSubscriptions(t, commands, db, nodeCount)
-	if fleetCount >= 0 {
-		// Nodes count traffic to the nodes the review routing links them to.
+	if fresh {
+		seedReviewSubscriptions(t, commands, db, nodeCount)
+		if err := os.WriteFile(seeded, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work, stopWork := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	defer func() { stopWork(); background.Wait() }()
+	if len(reviewFleet) > 0 {
+		// Nodes count traffic to the nodes the routing links them to.
 		network, err := commands.Subscriptions.Network(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -132,30 +162,31 @@ func TestBrowserReview(t *testing.T) {
 				}
 			}
 		}
-		go feedReviewFleet(ctx, commands.Telemetry, reviewFleet)
+		background.Go(func() { feedReviewFleet(work, commands.Telemetry, reviewFleet, fresh) })
 	}
+	// Rule lists download and the pool follows its sources as in the panel.
+	refreshed := startSubscriptionRefresh(work, commands.Subscriptions, commands.Telemetry)
+	background.Go(func() { <-refreshed })
 	handler := httpapi.NewHandler(httpapi.HandlerOptions{
 		Settings: configuration, Build: build, Services: commands,
 		Assets: os.DirFS("../../../web/apps/panel/dist"),
 	})
-	listener, err := net.Listen("tcp", "127.0.0.1:3337")
+	address := net.JoinHostPort(configuration.Server.Host, strconv.Itoa(configuration.Server.Port))
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Without a seeded fleet, real nodes may connect to the review panel.
-	if fleetCount <= 0 {
-		if err := commands.Fleet.Open(ctx); err != nil {
-			t.Fatal(err)
-		}
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	defer server.Close()
 	go func() { <-ctx.Done(); _ = server.Close() }()
-	t.Log("Browser review: http://127.0.0.1:3337 (isolated database; no runtime executor)")
+	t.Logf("Browser review: http://%s%s/ (data in %s; no runtime executor)", address, configuration.Server.BasePath, configuration.DataDir)
 	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		t.Fatal(err)
 	}
 }
+
+// reviewSeededFile marks a data directory the review has seeded.
+const reviewSeededFile = "browser-review-seeded"
 
 // reviewRelease is the panel release a seeded review fleet runs against.
 const reviewRelease = "v0.9.1"
@@ -163,9 +194,9 @@ const reviewRelease = "v0.9.1"
 // reviewNode is a seeded node the review server shows online, with the
 // totals its simulated core has counted.
 type reviewNode struct {
-	id, instance     string
-	index            int
-	upload, download int64
+	id, instance, token string
+	index               int
+	upload, download    int64
 	// links is what its core moved to each exit it sends traffic out of.
 	links map[string]telemetry.LinkBytes
 }
@@ -177,7 +208,7 @@ type reviewNode struct {
 // three tags, every eighth runs an older release, and online nodes cycle
 // through no quota, a reached quota, a nearly reached one and a comfortable
 // one.
-func seedReviewFleet(t *testing.T, database *store.Store, count int) []*reviewNode {
+func seedReviewFleet(t *testing.T, database *store.Store, count int, token string) []*reviewNode {
 	t.Helper()
 	ctx, now := t.Context(), time.Now().UTC()
 	regions := []string{"hk", "jp", "sg", "us", "de", "uk"}
@@ -234,7 +265,7 @@ func seedReviewFleet(t *testing.T, database *store.Store, count int) []*reviewNo
 		}); err != nil {
 			t.Fatal(err)
 		}
-		report, summary := reviewReport(index, now)
+		report, summary := reviewReport(index, now, token)
 		if index%3 == 0 {
 			publishReviewConfiguration(t, database, id, report, &summary)
 		}
@@ -254,20 +285,62 @@ func seedReviewFleet(t *testing.T, database *store.Store, count int) []*reviewNo
 				t.Fatal(err)
 			}
 		}
-		online = append(online, &reviewNode{id: id, instance: "instance_" + session, index: index})
+		online = append(online, &reviewNode{id: id, instance: "instance_" + session, token: token, index: index})
+	}
+	return online
+}
+
+// reviveReviewFleet brings the seeded nodes that were online back for a new
+// run: each gets a new session and reports its last state with the core
+// started now under token. A seeded node keeps its seeded instance, which
+// gives its index; a real node that enrolled since has its own.
+func reviveReviewFleet(t *testing.T, database *store.Store, token string) []*reviewNode {
+	t.Helper()
+	ctx, now := t.Context(), time.Now().UTC()
+	nodes, err := database.Nodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var online []*reviewNode
+	for _, node := range nodes {
+		var number int
+		if _, err := fmt.Sscanf(node.InstanceID, "instance_session_review_%d", &number); err != nil || node.StateReport == nil {
+			continue
+		}
+		report := &nodeapi.StateReport{}
+		if err := proto.Unmarshal(node.StateReport, report); err != nil {
+			t.Fatal(err)
+		}
+		if running := report.GetRuntime().GetRunning(); running != nil {
+			running.ProcessStartToken, running.StartedAt = token, timestamppb.New(now)
+		}
+		encoded, err := proto.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := strings.TrimPrefix(node.InstanceID, "instance_")
+		if err := database.RecordNodeSession(ctx, node.ID, node.PublicKey, store.NodeSession{
+			ID: session, InstanceID: node.InstanceID, OS: node.OS, Arch: node.Arch, BuildVersion: node.BuildVersion, SeenAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.RecordNodeStateReport(ctx, node.ID, session, encoded, node.Report, now); err != nil {
+			t.Fatal(err)
+		}
+		online = append(online, &reviewNode{id: node.ID, instance: node.InstanceID, token: token, index: number - 1})
 	}
 	return online
 }
 
 // reviewReport is what an online review node reports: a running core, or
 // every tenth a stopped one, under one of two core versions.
-func reviewReport(index int, now time.Time) (*nodeapi.StateReport, store.NodeReport) {
+func reviewReport(index int, now time.Time, token string) (*nodeapi.StateReport, store.NodeReport) {
 	core, bundle := "1.13.19", fmt.Sprintf("bundle_review_%03d", index+1)
 	if index%3 == 1 {
 		core = "1.12.8"
 	}
 	runtime := &nodeapi.RuntimeStatus{ObservationState: "running", AppliedBundleId: bundle, DesiredRunning: true, Running: &nodeapi.RunningCore{
-		Pid: int64(1000 + index), ProcessStartToken: "token", ExactCoreVersion: core, CoreArtifactId: "artifact",
+		Pid: int64(1000 + index), ProcessStartToken: token, ExactCoreVersion: core, CoreArtifactId: "artifact",
 		ActivationBundleId: bundle, StartedAt: timestamppb.New(now.Add(-time.Duration(index*97) * time.Minute)),
 	}}
 	if index%10 == 6 {
@@ -284,10 +357,11 @@ func reviewReport(index int, now time.Time) (*nodeapi.StateReport, store.NodeRep
 
 // feedReviewFleet sends every online review node a sample every five
 // seconds: host load that reaches the warning and danger thresholds on some
-// nodes, and, while the core runs, traffic at the node's own rate. The first
-// two samples count each quota's share, so quotas read reached, nearly
-// reached or comfortable.
-func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*reviewNode) {
+// nodes, and, while the core runs, traffic at the node's own rate. On a fresh
+// seed the first two samples count each quota's share, so quotas read
+// reached, nearly reached or comfortable; a revived fleet's counters start
+// from nothing, so what earlier runs counted stays as it was.
+func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*reviewNode, fresh bool) {
 	sample := func(node *reviewNode, at time.Time) {
 		cpu, load, memory, disk := float64(node.index*37%100), float64(node.index%9)/2, uint64(8<<30), uint64(64<<30)
 		memoryUsed, diskUsed := memory*uint64(node.index*53%100)/100, disk*uint64(node.index*71%100)/100
@@ -297,16 +371,19 @@ func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*r
 		}}
 		if node.index%10 != 6 {
 			value.Traffic = &telemetry.NodeTraffic{
-				ActivationBundleID: fmt.Sprintf("bundle_review_%03d", node.index+1), PID: 1000 + node.index, ProcessStartToken: "token",
+				ActivationBundleID: fmt.Sprintf("bundle_review_%03d", node.index+1), PID: 1000 + node.index, ProcessStartToken: node.token,
 				UploadTotal: node.upload, DownloadTotal: node.download, Connections: int64(node.index * 3 % 200), MemoryBytes: 64 << 20,
 				Links: maps.Clone(node.links),
 			}
 		}
 		_ = records.RecordNodeSample(ctx, node.id, node.instance, value)
 	}
-	start := time.Now().Add(-3 * time.Minute)
 	for _, node := range nodes {
-		sample(node, start)
+		if !fresh {
+			sample(node, time.Now())
+			continue
+		}
+		sample(node, time.Now().Add(-3*time.Minute))
 		switch node.index % 10 {
 		case 0:
 			node.download = 1288 << 20

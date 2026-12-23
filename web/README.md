@@ -39,8 +39,9 @@ corepack enable pnpm
 pnpm install --frozen-lockfile --ignore-scripts --verify-store-integrity
 ```
 
-The panel application expects a panel listening on `127.0.0.1:3000`. From the
-repository root, build it, [initialize its settings](../docs/getting-started.md#initialize-settings-and-storage)
+The panel application expects a panel listening on `127.0.0.1:3000`, or at
+`SBP_API_URL` when that is set. From the repository root, build it,
+[initialize its settings](../docs/getting-started.md#initialize-settings-and-storage)
 and start it:
 
 ```sh
@@ -64,18 +65,23 @@ one with `sing-box-panel node add` and run `sing-box-node` as described in
 [Nodes](../docs/cli.md#nodes).
 
 The node console application expects a node whose console listens on
-`127.0.0.1:8000`; its first start prints the console password. Start the
-application with `pnpm --filter @sing-box-panel/node run dev`. The node runtime
-requires Linux, so on another system run the node in a Linux container that
-shares the host's network.
+`127.0.0.1:8000`, or at `SBP_API_URL`; its first start prints the console
+password. Start the application with
+`pnpm --filter @sing-box-panel/node run dev`. The node runtime requires Linux,
+so on another system run the node in a Linux container that shares the host's
+network.
 
-`.claude/launch.json` starts all four: `.claude/dev/panel.sh` runs the panel,
-`.claude/dev/node.sh` runs a node enrolled with it in a Debian container on the
-host network, and each application's development server runs on `5173` (panel)
-or `5174` (node console). Their binaries, settings and data stay in the ignored
-`.claude/dev/state/` (`bin/`, `panel/` and `node/`); the first start saves the
-panel's administrator credentials there and prints the node console's password
-once. Removing `panel/` or `node/` starts that service over.
+`.claude/launch.json` starts all four on ports away from the defaults, so they
+run beside other projects: `.claude/dev/panel.sh` runs the browser review
+harness below as a panel with demo data on `4001`, `.claude/dev/node.sh` runs a
+node enrolled with it in a Debian container on the host network, its console on
+`8001`, and each application's development server runs on `4002` (panel) or
+`8002` (node console) and reaches its service through `SBP_API_URL`. Their
+binaries, settings and data stay in the ignored `.claude/dev/state/` (`bin/`,
+`panel/` and `node/`); the first start saves the panel's administrator
+credentials there, seeds the demo data and prints the node console's password
+once. Later starts keep every change and bring the online demo nodes back.
+Removing `panel/` or `node/` starts that service over.
 
 Use `make check-frontend` from the repository root for a production build, types,
 lint, all tests and the notices check. From this directory,
@@ -360,8 +366,10 @@ while the stream is down, and discards an unused code when it closes or the
 page goes away. The browser review harness
 (`SBP_BROWSER_REVIEW=1 go test ./internal/sing-box-panel/server -run '^TestBrowserReview$' -v -timeout 60m`,
 on `127.0.0.1:3337`) seeds a fleet with `SBP_BROWSER_FLEET=<n>`, half of the
-nodes online with live readings; with `SBP_BROWSER_FLEET=0` nodes can enroll
-with `sing-box-node enroll` on the same port.
+nodes online with live readings; nodes can also enroll with
+`sing-box-node enroll` on the same port. `SBP_BROWSER_SETTINGS=<setting.json>`
+serves that panel's address, administrator and data directory instead of a
+temporary one, seeding the directory only on its first run.
 
 ## Login
 
