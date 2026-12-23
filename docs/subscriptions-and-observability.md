@@ -478,8 +478,8 @@ directory: it looks every hour, takes a month's release once it is out, falls
 back to the previous month's while nothing is held, keeps what it holds when a
 download fails, and tries again after six hours. A failed download is recorded
 as an operation. Private addresses are not placed, and host names are resolved
-by the panel and kept for an hour. The map credits the data as "IP Geolocation
-by DB-IP". `GET /network/places` answers the places and the databases' state.
+by the panel and kept for an hour. The map's legend credits DB-IP with a link.
+`GET /network/places` answers the places and the databases' state.
 
 `GET /network/trace?target=` takes a domain or an address and answers the sets
 that match it, the destination as the panel resolves it, and each step from the

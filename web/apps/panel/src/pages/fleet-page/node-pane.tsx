@@ -1,5 +1,5 @@
+import type { MeterLimits } from '@shared/lib/telemetry-format';
 import type { MouseEvent, PointerEvent, ReactNode } from 'react';
-import type { MeterLimits, TrafficDirection } from '@shared/lib/telemetry-format';
 
 import { cn } from '@shared/lib/utils';
 import { Link } from 'react-router-dom';
@@ -9,12 +9,13 @@ import { ReadoutParts, ReadoutRow } from '@shared/components/terminal';
 import { createContext, memo, use, useEffect, useRef, useState } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
 import { dateTimeFormat, formatRelativeTime, formatShortDateTime } from '@shared/lib/format-time';
-import { EM_DASH, formatBytes, formatDuration, formatRate, numberFormat, shareTone, trafficDirectionText, trafficValueText } from '@shared/lib/telemetry-format';
+import { EM_DASH, formatBytes, formatDuration, numberFormat, shareTone, trafficDirectionText, trafficValueText } from '@shared/lib/telemetry-format';
 
 import type { NodeStatus } from '@/utils/fleet-summary';
 
 import { useClock } from '@/hooks/use-clock';
 import { nodePath } from '@/utils/node-path';
+import { LiveRate } from '@/components/live-rate';
 import { compactVersion } from '@/utils/compact-version';
 import { attentionItems, coreState, coreVersionLabel, hostLoad, nodeRates, percentOf } from '@/utils/fleet-summary';
 
@@ -148,32 +149,6 @@ function TitleEnd({ item, release }: { item: NodeStatus; release: string | null 
   return null;
 }
 
-/** A rate's number and its unit apart, so the number can lead. */
-function rateParts(value: number | null, locale: string): [string, string] {
-  const text = formatRate(value, locale);
-  const at = text.lastIndexOf(' ');
-  return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
-}
-
-/**
- * One live rate after its arrow in its direction's colour: the number large,
- * in that colour unless it is zero, reading 0 when not known; the unit small.
- */
-function Rate({ direction, label, value }: { direction: TrafficDirection; label: string; value: number | null }) {
-  const locale = useLocale();
-  const [amount, unit] = rateParts(value, locale);
-  return (
-    <span className='min-w-0'>
-      <span aria-hidden='true' className={cn('mr-1', trafficDirectionText[direction])}>{direction === 'download' ? '↓' : '↑'}</span>
-      <span className='sr-only'>{label}</span>
-      <span className={cn('text-xl font-semibold tabular-nums', trafficValueText(direction, value))}>
-        {amount}
-      </span>
-      {unit ? <span className='ml-1 text-xs text-muted-foreground'>{unit}</span> : null}
-    </span>
-  );
-}
-
 /** An offline node's headline: how long it has been away in danger, with when it was last seen at the end. */
 function OfflineHeadline({ lastSeen, now }: { lastSeen: string | null; now: number }) {
   const { t } = useTranslation();
@@ -215,8 +190,8 @@ function Headline({ item }: { item: NodeStatus }) {
   return (
     <div className='flex h-7 min-w-0 items-baseline justify-between gap-3 whitespace-nowrap'>
       <span className='flex min-w-0 items-baseline gap-4 overflow-hidden'>
-        <Rate direction='download' label={t('telemetry.metric.download')} value={rates.download} />
-        <Rate direction='upload' label={t('telemetry.metric.upload')} value={rates.upload} />
+        <LiveRate direction='download' value={rates.download} />
+        <LiveRate direction='upload' value={rates.upload} />
       </span>
       {connections === null ? null : <span className='flex-none text-xs text-[var(--color-text-secondary)]'>{t('fleet.pane.connections', { count: connections })}</span>}
     </div>

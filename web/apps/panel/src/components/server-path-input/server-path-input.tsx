@@ -39,7 +39,7 @@ export function ServerPathInput({ value, mode, onValueChange, disabled, readOnly
           </DialogTrigger>
         </InputGroupAddon>
       </InputGroup>
-      <DialogContent className='min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden max-sm:p-5' size='workspace'>
+      <DialogContent className='min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden max-sm:[--dialog-inset:1.25rem]' size='workspace'>
         {initial !== null && (
           <ServerPathPicker initialValue={initial} mode={mode} open={open && !disabled && !readOnly}
             onSelect={path => {

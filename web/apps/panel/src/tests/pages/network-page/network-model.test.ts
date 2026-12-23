@@ -38,13 +38,12 @@ function build(extra: Partial<Parameters<typeof buildModel>[0]> = {}) {
 }
 
 describe('network model', () => {
-  it('links nodes as the network reports, breaking those offline or without a way, and marks what the routing uses', () => {
+  it('links nodes as the network reports, breaking those offline or without a way', () => {
     const model = build();
     expect(model.links).toEqual([
       { broken: true, from: 'hk', key: 'hk>de', offline: true, problem: undefined, reading: { received: 1, roundTripMs: 42.5, sent: 4, stale: false }, to: 'de' },
       { broken: true, from: 'hk', key: 'hk>jp', offline: false, problem: 'address_unavailable', to: 'jp' },
     ]);
-    expect([...model.nodes.values()].filter(node => node.used).map(node => node.id)).toEqual(['hk', 'de', 'jp']);
   });
 
   it('breaks a link whose latest reading opened nothing, unless the reading is old', () => {

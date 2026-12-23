@@ -1,12 +1,12 @@
+import { Check } from 'lucide-react';
 import { cn } from '@shared/lib/utils';
 import { useMemo, useState } from 'react';
-import { Check, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
+import { SearchField } from '@/components/search-field';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 
 import type { LibrarySet } from './rule-library';
@@ -45,10 +45,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
         <DialogHeader>
           <DialogTitle>{t('rules.libraryTitle')}</DialogTitle>
         </DialogHeader>
-        <InputGroup>
-          <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
-          <InputGroupInput aria-label={t('rules.librarySearch')} autoComplete='off' onChange={event => setSearch(event.target.value)} spellCheck={false} value={search} />
-        </InputGroup>
+        <SearchField className='flex-none' label={t('rules.librarySearch')} onValueChange={setSearch} value={search} />
         <ScrollArea className='h-80 max-sm:h-[50dvh]'>
           {shown.length === 0
             ? <p className='flex h-80 items-center justify-center text-sm text-muted-foreground max-sm:h-[50dvh]'>{t('rules.noMatch')}</p>

@@ -13,7 +13,8 @@ const ms = (value: number) => `${value < 10 ? value.toFixed(1) : Math.round(valu
  * A link's last day of latency, one point per bucket at its middle, the line
  * broken where nothing was measured or nothing opened; a bucket that lost
  * connections marks the floor in warning. Time runs from a day before now to
- * now, so the line ends where the measurements do.
+ * now, so the line ends where the measurements do; its range stands at the
+ * end and its name under it.
  */
 export function LatencyChart({ history, label, now }: { history: NetworkProbeHistory; label: string; now: number }) {
   const span = history.bucket_seconds * 1000;
@@ -44,16 +45,19 @@ export function LatencyChart({ history, label, now }: { history: NetworkProbeHis
     previous = start;
   }
   return (
-    <div aria-label={`${label}: ${ms(Math.min(...measured))} – ${ms(Math.max(...measured))}`} className='grid grid-cols-[44px_minmax(0,1fr)] gap-2 px-4 py-1' role='img'>
-      <div aria-hidden='true' className='flex flex-col justify-between text-right font-[family-name:var(--font-data)] text-2xs text-muted-foreground tabular-nums'>
-        <span>{ms(high)}</span>
-        <span>{ms(low)}</span>
+    <figure aria-label={`${label}: ${ms(Math.min(...measured))} – ${ms(Math.max(...measured))}`} className='h-21 px-4 pt-2 text-2xs text-muted-foreground' role='img'>
+      <div aria-hidden='true' className='grid grid-cols-[minmax(0,1fr)_auto] gap-3'>
+        <svg className='block h-14 w-full overflow-visible' preserveAspectRatio='none' viewBox={`0 0 ${WIDTH} 64`}>
+          <path className='stroke-border' d={`M0 ${TOP}H${WIDTH}M0 ${FLOOR}H${WIDTH}`} vectorEffect='non-scaling-stroke' />
+          <path d={line} fill='none' stroke='var(--color-text-secondary)' strokeLinecap='round' strokeLinejoin='round' strokeWidth={1.5} vectorEffect='non-scaling-stroke' />
+          {loss ? <path d={loss} stroke='var(--color-warning)' strokeWidth={2} vectorEffect='non-scaling-stroke' /> : null}
+        </svg>
+        <div className='flex flex-col justify-between text-end tabular-nums'>
+          <span>{ms(high)}</span>
+          <span>{ms(low)}</span>
+        </div>
       </div>
-      <svg aria-hidden='true' className='block h-[68px] w-full' preserveAspectRatio='none' viewBox={`0 0 ${WIDTH} 64`}>
-        <path className='stroke-border' d={`M0 ${TOP}H${WIDTH}M0 ${FLOOR}H${WIDTH}`} vectorEffect='non-scaling-stroke' />
-        <path d={line} fill='none' stroke='var(--color-text-secondary)' strokeLinecap='round' strokeLinejoin='round' strokeWidth={1.5} vectorEffect='non-scaling-stroke' />
-        {loss ? <path d={loss} stroke='var(--color-warning)' strokeWidth={2} vectorEffect='non-scaling-stroke' /> : null}
-      </svg>
-    </div>
+      <figcaption aria-hidden='true' className='pt-0.5'>{label}</figcaption>
+    </figure>
   );
 }

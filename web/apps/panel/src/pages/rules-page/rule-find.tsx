@@ -8,7 +8,7 @@ import { Popover, PopoverContent } from '@shared/components/ui/popover';
 
 import type { Entry, SetMatches } from '@/utils/rule-overlaps';
 
-import { StripSearch } from '@/components/title-strip';
+import { SearchField } from '@/components/search-field';
 import { OWN, readTarget } from '@/utils/rule-overlaps';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 
@@ -103,7 +103,7 @@ export function RuleFind({ loading, matches, onPick, sets }: {
 
   return (
     <div className='flex min-w-0 flex-1' onKeyDown={move} ref={anchorRef}>
-      <StripSearch
+      <SearchField
         label={t('rules.search')}
         onValueChange={(next) => {
           setValue(next);

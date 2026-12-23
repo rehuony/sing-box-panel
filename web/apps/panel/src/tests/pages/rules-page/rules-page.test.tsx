@@ -1,6 +1,7 @@
+import { EditorView } from '@codemirror/view';
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import '@/i18n';
 import type { ApiClient } from '@/api/api-client';
@@ -21,17 +22,19 @@ describe('rules page', () => {
     const user = userEvent.setup();
     const client = mount();
     await screen.findByRole('button', { name: /^Streaming/ });
-    await user.click(screen.getByRole('button', { name: 'New' }));
+    await user.click(screen.getByRole('button', { name: 'New rule set' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Add from the library' }));
     const library = await screen.findByRole('dialog', { name: 'Add from the library' });
     await user.click(within(library).getByRole('checkbox', { name: 'Telegram' }));
     await user.click(within(library).getByRole('checkbox', { name: 'GitHub' }));
     await user.click(within(library).getByRole('button', { name: 'Add 2' }));
-    // The last set added opens; entries typed into it join its own lines.
+    // The last set added opens; entries typed into it join its own lines, and a list it has is skipped.
     const pane = await screen.findByRole('region', { name: 'GitHub' });
     await user.click(within(pane).getByRole('button', { name: 'Add entries' }));
-    await user.type(await screen.findByRole('textbox', { name: 'Add entries' }), 'gist.example.com');
-    await user.click(screen.getByRole('button', { name: 'Add' }));
+    const adding = await screen.findByRole('dialog', { name: 'Add entries' });
+    const field = EditorView.findFromDOM(within(adding).getByRole('textbox', { name: 'What to add, one a line' }))!;
+    act(() => field.dispatch({ changes: { from: 0, insert: 'gist.example.com\ngeosite:github' } }));
+    await user.click(within(adding).getByRole('button', { name: 'Add 1 item' }));
     expect(screen.getByText('2 changes')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -43,6 +46,31 @@ describe('rules page', () => {
     expect(input.sets[2].id).toBeUndefined();
     expect(input.sets[3].lines).toEqual([{ kind: 'list', value: 'geosite:github' }, { kind: 'domain_suffix', value: 'gist.example.com' }]);
     await waitFor(() => expect(screen.queryByText(/\d changes?$/)).not.toBeInTheDocument());
+  });
+
+  it('names a set only through its rename line: a taken name stays open, Escape restores and Enter keeps', async () => {
+    const user = userEvent.setup();
+    const client = mount();
+    await screen.findByRole('button', { name: /^Streaming/ });
+    await user.click(screen.getByRole('button', { name: 'New rule set' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Blank rule set' }));
+    // A blank set opens with its name ready to type.
+    const line = await screen.findByRole('textbox', { name: 'Rule set name' });
+    expect(line).toHaveFocus();
+    await user.clear(line);
+    await user.type(line, 'direct{Enter}');
+    expect(line).toHaveAttribute('aria-invalid', 'true');
+    await user.clear(line);
+    await user.type(line, 'Ads{Enter}');
+    const pane = await screen.findByRole('region', { name: 'Ads' });
+    expect(within(pane).queryByRole('textbox', { name: 'Rule set name' })).not.toBeInTheDocument();
+
+    await user.click(within(pane).getByRole('button', { name: 'Rename' }));
+    await user.type(within(pane).getByRole('textbox', { name: 'Rule set name' }), ' and trackers{Escape}');
+    expect(within(pane).getByRole('button', { name: 'Rename' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.saveRules).toHaveBeenCalledOnce());
+    expect(vi.mocked(client.saveRules).mock.calls[0][0].sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'Ads']);
   });
 
   it('keeps the draft when the rules changed elsewhere, so saving again replaces them', async () => {

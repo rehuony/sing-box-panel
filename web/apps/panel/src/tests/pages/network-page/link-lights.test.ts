@@ -30,18 +30,19 @@ function model(at: string, links: [string, number, number][]) {
 }
 
 describe('link lights', () => {
-  it('lights the two busiest links once per reading, each way that moved, and the focused ones in a focus', () => {
+  it('lights the two busiest links with a line once per reading, each way that moved, and those in focus', () => {
     const seen = new Map<string, string>();
-    const first = model('2026-12-18T08:00:00Z', [['de', 100, 9000], ['us', 0, 0], ['jp', 4000, 0]]);
+    const all = new Set(['hk>de', 'hk>us', 'hk>jp']);
+    const first = model('2026-12-18T08:00:00Z', [['jp', 4000, 0], ['us', 10, 20], ['de', 100, 9000]]);
     expect(first.links.find(link => link.to === 'de')?.rate).toEqual({ at: '2026-12-18T08:00:00Z', download: 9000, upload: 100 });
-    // us moved nothing and stays dark.
-    expect(newLights(first, seen, null)).toEqual([
+    // us moved the least and stays dark.
+    expect(newLights(first, seen, all, false)).toEqual([
       { download: true, key: 'hk>de', upload: true },
       { download: false, key: 'hk>jp', upload: true },
     ]);
-    expect(newLights(first, seen, null)).toEqual([]);
+    expect(newLights(first, seen, all, false)).toEqual([]);
 
     const next = model('2026-12-18T08:00:10Z', [['de', 100, 9000], ['us', 0, 50], ['jp', 4000, 0]]);
-    expect(newLights(next, seen, new Set(['hk>us']))).toEqual([{ download: true, key: 'hk>us', upload: false }]);
+    expect(newLights(next, seen, new Set(['hk>us']), true)).toEqual([{ download: true, key: 'hk>us', upload: false }]);
   });
 });

@@ -33,11 +33,12 @@ import type { CoreArtifact } from '@/api/api-client';
 import { useHashTab } from '@/hooks/use-hash-tab';
 import { IconAction } from '@/components/icon-action';
 import { useApiClient } from '@/api/api-client-context';
+import { SearchField } from '@/components/search-field';
 import { LoadingState } from '@/components/loading-state';
 import { ListPagination } from '@/components/list-pagination';
 import { RegionError, RegionState } from '@/components/region-state';
+import { CardToolbar, StripAction, StripDivider } from '@/components/title-strip';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
-import { CardToolbar, StripAction, StripDivider, StripSearch } from '@/components/title-strip';
 
 import { CoreImportDialog } from './core-import-dialog';
 import { useVersionLibrary } from './use-version-library';
@@ -187,7 +188,7 @@ export function CoresPage() {
             </TabsTrigger>
           </TabsList>
           <StripDivider className='max-sm:hidden' />
-          <StripSearch className='max-sm:order-last max-sm:basis-full' label={t('cores.filter.search')} onValueChange={setSearch} value={search} />
+          <SearchField className='max-sm:order-last max-sm:basis-full' label={t('cores.filter.search')} onValueChange={setSearch} value={search} />
           <StripDivider className='max-sm:hidden' />
           <div className='flex items-center gap-0.5 max-sm:ms-auto'>
             <StripAction

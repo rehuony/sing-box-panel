@@ -19,8 +19,6 @@ import { CLIENT, DIRECT, REJECT } from './routing-graph';
 export interface NetNode {
   id: string;
   name: string;
-  /** Traffic from the clients reaches it, or it sends traffic on. */
-  used: boolean;
   online: boolean;
   address?: string;
   place?: GeoPlace;
@@ -126,7 +124,7 @@ export function buildModel({ fleet, network, places, pool, probes, routing, sets
     const where = placed.get(status.node.id);
     nodes.set(status.node.id, {
       address: where?.address, id: status.node.id, imported: false, name: status.node.name,
-      online: status.node.state === 'online', place: where?.place, status, used: used.has(status.node.id),
+      online: status.node.state === 'online', place: where?.place, status,
     });
   }
   // Imported nodes the routing uses stand on the map; the others only in the topology's tray.
@@ -135,7 +133,7 @@ export function buildModel({ fleet, network, places, pool, probes, routing, sets
     const where = placed.get(each.id);
     nodes.set(each.id, {
       address: where?.address, id: each.id, imported: true, name: each.display_name, online: true,
-      place: where?.place, pool: each, used: true,
+      place: where?.place, pool: each,
     });
   }
   const links = new Map<string, NetLink>();
@@ -176,7 +174,8 @@ export function buildModel({ fleet, network, places, pool, probes, routing, sets
 export type Focus
   = | { kind: 'node'; id: string }
     | { kind: 'user'; id: string }
-    | { kind: 'link'; key: string }
+    // A link opened from a list is shown whole, whatever the map was zoomed in on.
+    | { kind: 'link'; key: string; whole?: boolean }
     | { kind: 'trace'; trace: NetworkTrace };
 
 /** What is open on the topology: a place, or a line, whose panel shows. */
@@ -223,31 +222,34 @@ function traceScene(model: NetModel, routing: Routing | undefined, trace: Networ
   return scene;
 }
 
+function sceneWith(links: readonly NetLink[], places: Iterable<string> = []): Scene {
+  return {
+    links: new Set(links.map(link => link.key)),
+    places: new Set([...places, ...links.flatMap(link => [link.from, link.to])]),
+  };
+}
+
+/** Some nodes, the links that start or end at them, and what those lead to. */
+export function sceneAround(model: NetModel, ids: ReadonlySet<string>): Scene {
+  return sceneWith(model.links.filter(link => ids.has(link.from) || ids.has(link.to)), ids);
+}
+
+/** Some links and their ends. */
+export function sceneAlong(model: NetModel, keys: ReadonlySet<string>): Scene {
+  return sceneWith(model.links.filter(link => keys.has(link.key)));
+}
+
+/** What a focus lights up, or nothing for a user, who has no line on the map, and a node with no place and no links. */
 export function sceneOf(model: NetModel, routing: Routing | undefined, focus: Focus | null): Scene | null {
-  if (!focus) return null;
+  if (!focus || focus.kind === 'user') return null;
   if (focus.kind === 'trace') return traceScene(model, routing, focus.trace);
-  const scene: Scene = { links: new Set(), places: new Set() };
-  if (focus.kind === 'node') {
-    scene.places.add(focus.id);
-    for (const link of model.links) {
-      if (link.from !== focus.id && link.to !== focus.id) continue;
-      scene.links.add(link.key);
-      scene.places.add(link.from).add(link.to);
-    }
-  } else if (focus.kind === 'user') {
-    scene.places.add(focus.id);
-  } else {
-    const link = model.links.find(each => each.key === focus.key);
-    if (link) {
-      scene.links.add(link.key);
-      scene.places.add(link.from).add(link.to);
-    }
-  }
-  return scene;
+  if (focus.kind === 'link') return sceneAlong(model, new Set([focus.key]));
+  const scene = sceneAround(model, new Set([focus.id]));
+  return model.nodes.get(focus.id)?.place || scene.links.size > 0 ? scene : null;
 }
 
 /** A place's name in the interface language, falling back to English. */
-export function placeName(names: GeoNames | undefined, language: string): string {
+function placeName(names: GeoNames | undefined, language: string): string {
   if (!names) return '';
   return (language.startsWith('zh') ? names['zh-CN'] : undefined) ?? names.en ?? '';
 }
@@ -256,4 +258,9 @@ export function placeName(names: GeoNames | undefined, language: string): string
 export function cityOf(place: GeoPlace | undefined, language: string): string {
   if (!place) return '';
   return placeName(place.city, language) || placeName(place.country, language);
+}
+
+/** The city and its country, said once where they share a name, as in Singapore. */
+export function placeOf(place: GeoPlace, language: string): string {
+  return [...new Set([placeName(place.city, language), placeName(place.country, language)])].filter(Boolean).join(', ');
 }

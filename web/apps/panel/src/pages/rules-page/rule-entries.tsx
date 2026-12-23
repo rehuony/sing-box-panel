@@ -12,15 +12,14 @@ import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
 
 import { OWN } from '@/utils/rule-overlaps';
 import { IconAction } from '@/components/icon-action';
+import { SearchField } from '@/components/search-field';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
-import { StripDivider, StripSearch } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
 import type { DraftSet } from './use-rules-draft';
 import type { EntryFilter } from './rule-entry-filter';
 
 import { SourceIcon } from './rule-sources';
-import { RuleAddPopover } from './rule-add-popover';
 import { entryKey, filterRows } from './rule-entry-filter';
 
 const ROW = 36;
@@ -51,17 +50,16 @@ function FilterTrigger({ icon, label, value }: { icon: ReactNode; label: string;
 const menuCount = cn('ms-auto ps-3 text-xs text-[var(--color-text-faint)] tabular-nums', dataFace);
 
 /**
- * The entries' bar: a search over them, which source they come from, which
- * other sets share them, and adding entries or lists by text.
+ * The entries' filters: a search over them, which source they come from and
+ * which other sets share them.
  */
-export function EntryTools({ analysis, filter, onAdd, onFilter, set, sets, sourceName }: {
+export function EntryTools({ analysis, filter, onFilter, set, sets, sourceName }: {
   set: DraftSet;
   sets: ReadonlyMap<string, DraftSet>;
   analysis: SetAnalysis | null;
   filter: EntryFilter;
   sourceName: (source: string) => string;
   onFilter: (filter: EntryFilter) => void;
-  onAdd: (text: string) => boolean;
 }) {
   const { t } = useTranslation();
   const rows = analysis?.rows ?? [];
@@ -76,7 +74,7 @@ export function EntryTools({ analysis, filter, onAdd, onFilter, set, sets, sourc
     : filter.overlap === '*' ? t('rules.entries.overlapping') : t('rules.entries.with', { name: sets.get(filter.overlap)?.name ?? '' });
   return (
     <>
-      <StripSearch className='me-1' label={t('rules.entries.search')} onValueChange={query => onFilter({ ...filter, query })} value={filter.query} />
+      <SearchField className='me-1' label={t('rules.entries.search')} onValueChange={query => onFilter({ ...filter, query })} value={filter.query} />
       {analysis && shown !== rows.length
         ? <span className={cn('flex-none text-xs text-[var(--color-text-faint)] tabular-nums max-sm:hidden', dataFace)}>{t('rules.entries.shown', { shown: shown.toLocaleString(), total: rows.length.toLocaleString() })}</span>
         : null}
@@ -142,8 +140,6 @@ export function EntryTools({ analysis, filter, onAdd, onFilter, set, sets, sourc
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <StripDivider />
-      <RuleAddPopover label={t('rules.entries.addLabel')} onAdd={onAdd} placeholder={t('rules.entries.addPlaceholder')} />
     </>
   );
 }
@@ -178,9 +174,12 @@ function useRowWindow(count: number) {
  * sets that share it; an entry another source of the same set repeats is
  * marked. Only the rows near the view are drawn, so a list of any length
  * scrolls in place. The entry a search found is marked and brought into
- * view.
+ * view; entries just added mark their start edge, the first brought into
+ * view once.
  */
-export function EntryTable({ analysis, filter, highlight, loading, onRemove, sets, sourceName }: {
+export function EntryTable({ added, analysis, filter, highlight, loading, onRemove, sets, sourceName }: {
+  /** Keys of the entries just added. */
+  added: ReadonlySet<string>;
   analysis: SetAnalysis | null;
   filter: EntryFilter;
   sets: ReadonlyMap<string, DraftSet>;
@@ -197,6 +196,14 @@ export function EntryTable({ analysis, filter, highlight, loading, onRemove, set
     const view = ref.current;
     if (view && target >= 0) view.scrollTop = Math.max(0, target * ROW - view.clientHeight / 2);
   }, [ref, target]);
+  const firstAdded = added.size > 0 ? rows.findIndex(row => added.has(entryKey(row))) : -1;
+  const shownAddedRef = useRef<ReadonlySet<string> | null>(null);
+  useLayoutEffect(() => {
+    const view = ref.current;
+    if (!view || firstAdded < 0 || shownAddedRef.current === added) return;
+    shownAddedRef.current = added;
+    view.scrollTop = Math.max(0, firstAdded * ROW - view.clientHeight / 2);
+  }, [added, firstAdded, ref]);
   const total = analysis?.rows.length ?? 0;
   let state: ReactNode = null;
   if (!analysis || (loading && total === 0)) state = <SubscriptionContentState loading />;
@@ -225,7 +232,12 @@ export function EntryTable({ analysis, filter, highlight, loading, onRemove, set
               return (
                 <li
                   aria-current={marked || undefined}
-                  className={cn(columns, 'group/entry absolute inset-x-0 border-b text-compact whitespace-nowrap', marked && 'bg-accent')}
+                  className={cn(
+                    columns,
+                    'group/entry absolute inset-x-0 border-b text-compact whitespace-nowrap',
+                    marked && 'bg-accent',
+                    added.has(entryKey(row)) && 'before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-primary',
+                  )}
                   key={entryKey(row)}
                   style={{ top: index * ROW, height: ROW }}
                 >

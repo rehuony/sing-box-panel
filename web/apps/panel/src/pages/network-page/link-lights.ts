@@ -1,4 +1,9 @@
+import { getReducedMotionSnapshot } from '@/hooks/use-prefers-reduced-motion';
+
+import type { Point } from './map-lines';
 import type { NetModel } from './network-model';
+
+import { lengthsOf } from './map-lines';
 
 /** One reading's light on a link: toward the exit for upload, back for download. */
 export interface Light {
@@ -14,25 +19,28 @@ const BIG_TAIL = 44;
 const REST = 1300;
 
 /**
- * The links whose entries brought a new reading with traffic since seen was
- * last updated: in a focus the focused ones, else the two busiest. A link
- * reads once per reading, so nothing lights without data.
+ * The links that brought a new reading with traffic since seen was last
+ * updated, of those that have a line to light: up to four in a focus, else
+ * the two busiest. A link reads once per reading, so nothing lights without
+ * data.
  */
-export function newLights(model: NetModel, seen: Map<string, string>, focused: ReadonlySet<string> | null): Light[] {
+export function newLights(
+  model: NetModel, seen: Map<string, string>, lined: ReadonlySet<string>, focus: boolean,
+): Light[] {
   const fresh: { light: Light; load: number }[] = [];
   for (const link of model.links) {
     const rate = link.rate;
     if (!rate || seen.get(link.key) === rate.at) continue;
     seen.set(link.key, rate.at);
-    if (link.broken || (focused && !focused.has(link.key)) || rate.upload + rate.download <= 0) continue;
+    if (link.broken || !lined.has(link.key) || rate.upload + rate.download <= 0) continue;
     const light = { download: rate.download > 0, key: link.key, upload: rate.upload > 0 };
     fresh.push({ light, load: rate.upload + rate.download });
   }
   fresh.sort((a, b) => b.load - a.load);
-  return fresh.slice(0, focused ? 4 : 2).map(each => each.light);
+  return fresh.slice(0, focus ? 4 : 2).map(each => each.light);
 }
 
-/** The width a link's line takes for its traffic, added to its resting width. */
+/** The width a line of the topology takes for its traffic, added to its resting width. */
 export function loadWidth(rate: { upload: number; download: number } | undefined): number {
   if (!rate) return 0;
   const megabits = ((rate.upload + rate.download) * 8) / 1e6;
@@ -44,7 +52,7 @@ const flying = new WeakMap<HTMLElement, { at: number; lights: Set<Element> }>();
 
 /** Whether lights may start now: the page shows, motion is allowed and the last ones have rested. */
 export function mayLight(layer: HTMLElement | null): layer is HTMLElement {
-  if (!layer || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  if (!layer || document.hidden || getReducedMotionSnapshot()) return false;
   if (typeof layer.animate !== 'function') return false;
   return performance.now() - (flying.get(layer)?.at ?? -REST) >= REST;
 }
@@ -61,7 +69,7 @@ export function land(layer: HTMLElement | null) {
  * Sends one light along points, in the layer's coordinates: magenta toward
  * the exit, then cyan back, each once and moved by the compositor.
  */
-export function fly(layer: HTMLElement, points: [number, number][], light: Light, big: boolean) {
+export function fly(layer: HTMLElement, points: readonly Point[], light: Light, big: boolean) {
   const state = flying.get(layer) ?? { at: 0, lights: new Set<Element>() };
   flying.set(layer, state);
   state.at = performance.now();
@@ -69,13 +77,8 @@ export function fly(layer: HTMLElement, points: [number, number][], light: Light
   if (light.download) run(layer, state.lights, [...points].reverse(), 'download', light.upload ? RUN : 0, big);
 }
 
-function run(layer: HTMLElement, lights: Set<Element>, points: [number, number][], direction: 'download' | 'upload', delay: number, big: boolean) {
-  const along = [0];
-  for (let index = 1; index < points.length; index++) {
-    const [x, y] = points[index]!;
-    const [px, py] = points[index - 1]!;
-    along.push(along[index - 1]! + Math.hypot(x - px, y - py));
-  }
+function run(layer: HTMLElement, lights: Set<Element>, points: readonly Point[], direction: 'download' | 'upload', delay: number, big: boolean) {
+  const along = lengthsOf(points);
   const length = along.at(-1)!;
   if (length < 4) return;
   const tail = big ? BIG_TAIL : TAIL;

@@ -136,7 +136,7 @@ describe('server path input', () => {
     const dialog = await openPicker(user);
     expect(dialog.queryByText('File name')).not.toBeInTheDocument();
     expect(dialog.queryByText('Choose a directory and enter a file name without /. This selects a path without creating a file.')).not.toBeInTheDocument();
-    expect(dialog.getAllByRole('textbox')).toEqual([dialog.getByLabelText('Filter names in this directory')]);
+    expect(dialog.queryAllByRole('textbox')).toEqual([]);
     expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', '/var/lib/sing-box-panel/runtime/logs');
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await user.click(dialog.getByRole('button', { name: 'Close' }));

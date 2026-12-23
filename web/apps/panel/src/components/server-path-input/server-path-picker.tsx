@@ -1,17 +1,18 @@
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
 import { Spinner } from '@shared/components/ui/spinner';
+import { FieldError } from '@shared/components/ui/field';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
-import { Field, FieldError, FieldLabel } from '@shared/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
-import { ArrowRight, Check, ChevronRight, Eye, EyeOff, File, Folder, FolderOpen, FolderUp, Link, Plug, RefreshCw, Search, SquarePen, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Eye, EyeOff, File, Folder, FolderOpen, FolderUp, Link, Plug, RefreshCw, SquarePen, X } from 'lucide-react';
 
 import type { FilesystemEntry, FilesystemMode } from '@/api/api-client';
 
 import { ApiRequestError } from '@/api/api-client';
 import { RegionState } from '@/components/region-state';
+import { SearchField } from '@/components/search-field';
 import { ListPagination } from '@/components/list-pagination';
 
 import { useServerPathPicker } from './use-server-path-picker';
@@ -186,16 +187,11 @@ export function ServerPathPicker({ initialValue, mode, open, onSelect }: {
             </Button>
           </div>
           <div className='flex min-w-0 items-center gap-2 lg:gap-3'>
-            <Field className='min-w-0 flex-1 lg:w-48 lg:flex-none'>
-              <FieldLabel htmlFor={`${id}-search`} className='sr-only'>{t('filesystem.search')}</FieldLabel>
-              <InputGroup>
-                <InputGroupAddon><Search className='size-3.5' strokeWidth={1.75} aria-hidden='true' /></InputGroupAddon>
-                <InputGroupInput id={`${id}-search`} value={picker.search} placeholder={t('filesystem.search')} disabled={checking}
-                  onChange={event => picker.setSearch(event.target.value)} onKeyDown={event => {
-                    if (event.key === 'Enter') event.preventDefault();
-                  }} />
-              </InputGroup>
-            </Field>
+            <SearchField className='lg:w-48 lg:flex-none' disabled={checking} id={`${id}-search`} label={t('filesystem.search')}
+              onKeyDown={event => {
+                if (event.key === 'Enter') event.preventDefault();
+              }}
+              onValueChange={picker.setSearch} value={picker.search} />
             <Button type='button' size='sm' className='shrink-0' aria-busy={checking}
               title={picker.selectedPath || undefined}
               disabled={blocked || editingLocation || !data || !picker.selectedPath}

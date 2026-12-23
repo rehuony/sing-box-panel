@@ -11,12 +11,11 @@ import { queries } from '@/api/queries';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 
+import { Part } from './panel-parts';
+import { dataFace } from './panel-text';
 import { cityOf } from './network-model';
-import { Section } from './panel-section';
 
 type Direction = 'back' | 'out';
-
-const dataFace = 'font-[family-name:var(--font-data)]';
 
 /** The failures a trace names, each by the reason it gives. */
 const FAILURES: Record<string, string> = {
@@ -73,19 +72,19 @@ export function LinkRoute({ back, entry, exit }: { back: boolean; entry: string;
       <>
         {carrier
           ? (
-              <p className='truncate px-4 pt-0.5 pb-1 text-compact'>
+              <p className='truncate px-4 pb-1 text-compact'>
                 <b className='font-medium'>{carrier.organization}</b>
                 {' '}
                 <span className={cn(dataFace, 'text-muted-foreground')}>{`AS${carrier.asn}`}</span>
               </p>
             )
           : null}
-        <ol className='px-4 pt-0.5 pb-1.5'>
+        <ol className='grid auto-rows-[1.5rem] grid-cols-[auto_fit-content(116px)_auto_minmax(0,1fr)_auto] items-center gap-x-2 px-4 text-xs whitespace-nowrap'>
           {route.data.hops.map((hop) => {
             const city = cityOf(hop.place, i18n.language);
             return (
-              <li className='grid h-6 grid-cols-[14px_minmax(0,1.3fr)_60px_minmax(0,1fr)_44px] items-center gap-2 text-xs whitespace-nowrap' key={hop.ttl}>
-                <span className={cn(dataFace, 'text-right text-[var(--color-text-faint)] tabular-nums')}>{hop.ttl}</span>
+              <li className='contents' key={hop.ttl}>
+                <span className={cn(dataFace, 'text-[var(--color-text-faint)] tabular-nums')}>{hop.ttl}</span>
                 <span className={cn(dataFace, 'truncate')} title={hop.address}>{hop.address ?? '—'}</span>
                 <span className={cn(dataFace, hop.place?.asn && hop.place.asn === carrier?.asn ? 'font-medium' : 'text-muted-foreground')}>
                   {hop.place?.asn ? `AS${hop.place.asn}` : ''}
@@ -100,7 +99,7 @@ export function LinkRoute({ back, entry, exit }: { back: boolean; entry: string;
         </ol>
         {route.data.reached
           ? null
-          : <p className='truncate px-4 pb-1.5 text-xs text-muted-foreground'>{t('network.route.unreached', { address: route.data.address })}</p>}
+          : <p className='truncate px-4 pt-1 text-xs text-muted-foreground'>{t('network.route.unreached', { address: route.data.address })}</p>}
       </>
     );
   } else {
@@ -111,5 +110,5 @@ export function LinkRoute({ back, entry, exit }: { back: boolean; entry: string;
       </div>
     );
   }
-  return <Section end={tabs} title={t('network.route.title')}>{body}</Section>;
+  return <Part end={tabs} title={t('network.route.title')}>{body}</Part>;
 }

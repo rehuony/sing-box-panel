@@ -94,13 +94,14 @@ export interface TopologyActions {
   dropSet: (unit: string, set: string) => void;
   addSet: (anchor: Element, line: Line) => void;
   leave: (group: string, member: string) => void;
-  moveLine: (line: Line, target: string) => void;
   joinMenu: (anchor: Element, id: string) => void;
   setRest: (unit: string, target: string) => void;
   addLine: (anchor: Element, unit: string) => void;
   addMember: (anchor: Element, group: string) => void;
   targets: (unit: string, current?: string) => MenuEntry[];
   reorder: (unit: string, from: number, to: number) => void;
+  /** Sends a line elsewhere; what follows it goes on showing it there. */
+  moveLine: (line: Line, target: string, follow?: boolean) => void;
   /** Opens a menu at an element. */
   menu: (anchor: Element, menu: Omit<MenuState, 'id' | 'anchor'>) => void;
 }
@@ -284,7 +285,7 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
     const width = element.clientWidth;
     const height = element.clientHeight;
     const wide = width >= 640;
-    const right = wide && panelOpen ? 384 : 0;
+    const right = wide && panelOpen ? 344 : 0;
     const top = wide ? 72 : 60;
     const bottom = wide ? 72 : panelOpen ? height * 0.54 : 64;
     const roomWidth = width - right - (wide ? 64 : 24);
@@ -403,7 +404,7 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
     const { k } = view;
     const x0 = Math.min(...boxes.map(box => box.x)) * k + view.x;
     const x1 = Math.max(...boxes.map(box => box.x + box.w)) * k + view.x;
-    const limit = width - 384 - 16;
+    const limit = width - 344 - 16;
     let next = { ...view };
     if (x1 - x0 > limit - 32) {
       const scale = ((limit - 32) / (x1 - x0)) * k;
@@ -428,10 +429,9 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
 
   // Each reading with traffic sends its light along its line, in the sheet's own coordinates.
   useEffect(() => {
-    const focused = lit
-      ? new Set([...lineLinks].filter(([key]) => lit.lines.has(key)).flatMap(([, each]) => each.map(link => link.key)))
-      : null;
-    const lights = newLights(model, seenRef.current, focused);
+    const shown = (key: string) => (lit ? lit.lines.has(key) : graph.line(key));
+    const lined = [...lineLinks].flatMap(([key, each]) => (shown(key) ? each.map(link => link.key) : []));
+    const lights = newLights(model, seenRef.current, new Set(lined), lit !== null);
     const layer = lightsRef.current;
     if (lights.length === 0 || moves || wire || !mayLight(layer)) return;
     for (const light of lights) {
@@ -672,7 +672,7 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
     },
     menu: (anchor, spec) => openMenu(anchor, spec),
     model,
-    moveLine: (line, target) => moveLineTo(line, target, undefined, true),
+    moveLine: (line, target, follow) => moveLineTo(line, target, undefined, !follow),
     pick: onPick,
     reorder: (unit, from, to) => {
       if (from !== to) commit(reorderLine(graph.plan, unit, from, to));
@@ -995,7 +995,24 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
         }
       }
     }
-    next?.focus();
+    if (!next) return;
+    // Left to the browser, the floor would scroll away with all that stands on it: the view moves instead.
+    next.focus({ preventScroll: true });
+    const id = next.dataset.cardHead!;
+    const box = positions.get(id);
+    const floor = boxRef.current;
+    if (!box || !floor) return;
+    const { k, x, y } = goalRef.current ?? cameraRef.current;
+    const wide = floor.clientWidth >= 640;
+    const right = floor.clientWidth - (wide && panelOpen ? 344 : 0) - 16;
+    const bottom = floor.clientHeight * (wide || !panelOpen ? 1 : 0.54) - 72;
+    const into = (at: number, size: number, from: number, to: number) =>
+      Math.max(from - at, Math.min(0, to - at - size));
+    const dx = into(box.x * k + x, widthOf(id) * k, 16, right);
+    const dy = into(box.y * k + y, heightOf(sheet, id) * k, 64, bottom);
+    if (!dx && !dy) return;
+    backRef.current = null;
+    moveTo({ k, x: x + dx, y: y + dy }, true);
   };
 
   // ---------- drawing ----------
@@ -1016,7 +1033,7 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
   return (
     <div
       className={cn(
-        'absolute inset-0 cursor-grab touch-none overflow-hidden select-none',
+        'absolute inset-0 cursor-grab touch-none overflow-clip select-none',
         'bg-[var(--color-map-floor)] [background-image:radial-gradient(circle_at_1px_1px,color-mix(in_oklab,var(--color-map-line)_13%,transparent)_1px,transparent_1.5px)]',
         '[background-position:var(--grid-x,0)_var(--grid-y,0)] [background-size:var(--grid-size,24px)_var(--grid-size,24px)]',
         wire && '[&_[data-label]]:pointer-events-none [&_[data-port]]:pointer-events-none [&_[data-stub]]:pointer-events-none',
@@ -1177,7 +1194,7 @@ export function TopologyView({ catalog, controls, draft, graph, model, onPick, o
           )
         : null}
       {pick || route
-        ? <TopologyPanel actions={actions} pick={pick} route={route} rules={rules} />
+        ? <TopologyPanel actions={actions} pick={pick} route={route} />
         : null}
       {menu
         ? (

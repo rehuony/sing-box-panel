@@ -3,6 +3,7 @@
  * derived from Natural Earth's 1:110m land polygons (public domain): one row
  * a line of latitude, run-length coded in base 64, the runs alternating water
  * and land from 179.5° west; a run of 63 continues into the next character.
+ * A row leaves out its last run, water or land, which goes on to its end.
  */
 const MASK = [
   '_c18n7Luf_4721._5256131j2Qwb_f5.Z3334192312a6Rx433_f4.W93232141j8O11y1L5ue.Z11b11192dkF_c7ppn813.U46',
@@ -47,7 +48,7 @@ function decode(): Float32Array[] {
       value ^= 1;
       run = 0;
     }
-    return cells;
+    return cells.fill(value, x);
   });
 }
 

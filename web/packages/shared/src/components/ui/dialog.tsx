@@ -46,17 +46,30 @@ const dialogSizes = {
   workspace: 'sm:max-w-[60rem]',
 } as const;
 
+/**
+ * The dialog, inset by `--dialog-inset`, which also centres its close on the
+ * title's line with the icon ending at the content edge. Closing returns focus where it was, marked as keyboard focus
+ * only when the dialog was opened from the keyboard, so a dialog opened by
+ * pointer and closed with Escape leaves no ring on its trigger.
+ */
 function DialogContent({
   className,
   children,
   showCloseButton = true,
   size = 'default',
+  initialFocus,
+  finalFocus,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   size?: keyof typeof dialogSizes;
 }) {
   const { t } = useTranslation();
+  /** Where focus returns on closing, and whether the dialog was opened from the keyboard. */
+  const returnRef = React.useRef<{ element: HTMLElement | null; keyboard: boolean }>({
+    element: null,
+    keyboard: false,
+  });
 
   return (
     <DialogPortal>
@@ -65,11 +78,24 @@ function DialogContent({
         data-size={size}
         data-slot='dialog-content'
         className={cn(
-          'fixed top-1/2 left-1/2 z-[calc(var(--z-modal)+1)] grid w-full max-h-[calc(100dvh-2rem)] overflow-y-auto max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-[var(--radius-window)] bg-popover p-6 text-sm text-popover-foreground shadow-[var(--shadow-panel)] ring-1 ring-border/60 opacity-100 transition-[opacity,scale] duration-150 ease-out outline-none data-starting-style:opacity-0 data-starting-style:scale-98 data-ending-style:opacity-0 data-ending-style:scale-98',
+          'fixed top-1/2 left-1/2 z-[calc(var(--z-modal)+1)] grid w-full max-h-[calc(100dvh-2rem)] overflow-y-auto max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-[var(--radius-window)] bg-popover [--dialog-inset:1.5rem] p-(--dialog-inset) text-sm text-popover-foreground shadow-[var(--shadow-panel)] ring-1 ring-border/60 opacity-100 transition-[opacity,scale] duration-150 ease-out outline-none data-starting-style:opacity-0 data-starting-style:scale-98 data-ending-style:opacity-0 data-ending-style:scale-98',
           dialogSizes[size],
           className,
         )}
         {...props}
+        initialFocus={(openType) => {
+          // Read before focus moves in: where it returns, and how the dialog opened.
+          const active = document.activeElement;
+          returnRef.current = { element: active instanceof HTMLElement && active !== document.body ? active : null, keyboard: openType === 'keyboard' };
+          if (typeof initialFocus === 'function') return initialFocus(openType);
+          return initialFocus && typeof initialFocus === 'object' ? initialFocus.current : initialFocus ?? true;
+        }}
+        finalFocus={finalFocus ?? (() => {
+          const { element, keyboard } = returnRef.current;
+          if (keyboard || !element?.isConnected) return true;
+          element.focus({ focusVisible: false });
+          return false;
+        })}
       >
         {children}
         {showCloseButton && (
@@ -78,7 +104,7 @@ function DialogContent({
             render={(
               <Button
                 variant='ghost'
-                className='absolute top-3 right-3'
+                className='absolute top-[calc(var(--dialog-inset)+0.75rem-var(--control-height-sm)/2)] right-[calc(var(--dialog-inset)-(var(--control-height-sm)-1rem)/2)]'
                 size='icon-sm'
               />
             )}

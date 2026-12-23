@@ -5,12 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { ClipboardCopy, CopyPlus, Route, Trash2, TriangleAlert } from 'lucide-react';
+import { ClipboardCopy, CopyPlus, PencilLine, Route, Trash2, TriangleAlert } from 'lucide-react';
 
 import type { RuleLine, RuleListStatus } from '@/api/api-client';
 import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
 
 import { OWN } from '@/utils/rule-overlaps';
+import { IconAction } from '@/components/icon-action';
 import { listsOf, ownOf } from '@/hooks/use-rule-set-matches';
 import { StripAction, StripDivider } from '@/components/title-strip';
 
@@ -19,11 +20,11 @@ import type { EntryFilter } from './rule-entry-filter';
 
 import { RuleText } from './rule-text';
 import { SourceList } from './rule-sources';
-import { noFilter } from './rule-entry-filter';
-import { RuleAddPopover } from './rule-add-popover';
+import { RuleAddDialog } from './rule-add-dialog';
 import { RuleSetIconMenu } from './rule-set-icon-menu';
 import { EntryTable, EntryTools } from './rule-entries';
-import { lineKey, readLines, selectLine, textOf, unreadLines } from './rule-lines';
+import { entryKey, noFilter } from './rule-entry-filter';
+import { readLines, selectLine, textOf, unreadLines } from './rule-lines';
 
 type Tab = 'entries' | 'sources' | 'text';
 
@@ -31,6 +32,128 @@ const dataFace = 'font-[family-name:var(--font-data)]';
 /** A header action that keeps only its icon where the pane runs short of room. */
 const squeezed = '@max-[40rem]/pane:w-(--control-height-sm) @max-[40rem]/pane:px-0';
 const squeezedLabel = '@max-[40rem]/pane:sr-only';
+
+/**
+ * The set's name as text with a rename action after it; double-clicking the
+ * name renames it too. On a touch screen a tap on the name renames it, and
+ * the action, at full touch size wider than the name can spare, is left to
+ * assistive technology. Renaming turns the name into a terminal line in its
+ * place, the prompt hanging in the gap before it: Enter or leaving keeps the
+ * new name, Escape restores the old one, and a missing or taken name turns
+ * the prompt to danger, keeps the line open on Enter and is let go on leaving.
+ */
+function RuleSetName({ name, onRename, onRenameEnd, startRenaming, takenNames }: {
+  name: string;
+  /** Names the other sets use. */
+  takenNames: readonly string[];
+  /** Whether the line opens at once, as for a set just made. */
+  startRenaming: boolean;
+  onRename: (name: string) => void;
+  onRenameEnd: () => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<string | null>(startRenaming ? name : null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  // Leaving by keyboard hands focus back to the rename action; the line's blur on removal is not a second leave.
+  const returnFocusRef = useRef(false);
+  const openRef = useRef(startRenaming);
+  const editing = draft !== null;
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    } else if (returnFocusRef.current) {
+      returnFocusRef.current = false;
+      actionRef.current?.focus();
+    }
+  }, [editing]);
+
+  function problem(value: string): string | null {
+    const trimmed = value.trim();
+    if (!trimmed) return t('rules.nameMissing');
+    return takenNames.some(each => each.trim().toLowerCase() === trimmed.toLowerCase()) ? t('rules.nameUsed', { name: trimmed }) : null;
+  }
+
+  function start() {
+    openRef.current = true;
+    setDraft(name);
+  }
+
+  function finish(keep: boolean, byKeyboard: boolean) {
+    if (draft === null || !openRef.current) return;
+    if (keep) {
+      const issue = problem(draft);
+      if (issue) toast.add({ title: issue, type: 'error' });
+      if (issue && byKeyboard) return;
+      if (!issue && draft.trim() !== name) onRename(draft.trim());
+    }
+    openRef.current = false;
+    returnFocusRef.current = byKeyboard;
+    setDraft(null);
+    onRenameEnd();
+  }
+
+  // The rest face matches the line's, so the name keeps its place either way.
+  const face = 'text-base font-semibold md:text-sm';
+  if (editing) {
+    const issue = problem(draft);
+    return (
+      <div className='relative flex min-w-0 flex-1 items-center ms-3'>
+        <span
+          aria-hidden='true'
+          className={cn('absolute end-full top-1/2 me-1 -translate-y-1/2 text-sm', dataFace, issue ? 'text-[var(--color-danger-text)]' : 'text-[var(--color-highlight-yellow)]')}
+        >
+          λ
+        </span>
+        <input
+          aria-invalid={issue ? true : undefined}
+          aria-label={t('rules.name')}
+          autoComplete='off'
+          className={cn('terminal-input h-8 min-w-0 flex-1 bg-transparent p-0 text-foreground outline-none', face)}
+          data-slot='terminal-input'
+          maxLength={128}
+          onBlur={() => finish(true, false)}
+          onChange={event => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              finish(true, true);
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              finish(false, true);
+            }
+          }}
+          ref={inputRef}
+          spellCheck={false}
+          value={draft}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className='flex min-w-0 flex-1 items-center gap-1 ms-3'>
+      <span
+        className={cn('min-w-0 cursor-default truncate leading-8 select-none', face, problem(name) && 'text-[var(--color-danger-text)]')}
+        onDoubleClick={start}
+        onPointerUp={event => (event.pointerType === 'touch' || event.pointerType === 'pen') && start()}
+        title={name}
+      >
+        {name}
+      </span>
+      <IconAction
+        className='flex-none text-[var(--color-text-faint)] hover:text-foreground [@media(pointer:coarse)]:sr-only'
+        label={t('rules.rename')}
+        onClick={start}
+        ref={actionRef}
+        size='icon-xs'
+      >
+        <PencilLine aria-hidden='true' />
+      </IconAction>
+    </div>
+  );
+}
 
 /** A set's lines from its lists and its own lines, the lists first. */
 function compose(lists: readonly string[], own: readonly RuleLine[]): RuleLine[] {
@@ -45,8 +168,8 @@ function compose(lists: readonly string[], own: readonly RuleLine[]): RuleLine[]
  * marked, until it is fixed.
  */
 export function RuleSetPane({
-  analysis, entryCount, highlight, loading, onChange, onDelete, onDuplicate, onRefresh, onRoute, onTextInvalid,
-  refreshing, set, sets, statuses, takenNames,
+  analysis, entryCount, highlight, loading, onChange, onDelete, onDuplicate, onRefresh, onRenameEnd, onRoute,
+  onTextInvalid, refreshing, set, sets, startRenaming = false, statuses, takenNames,
 }: {
   set: DraftSet;
   sets: ReadonlyMap<string, DraftSet>;
@@ -60,6 +183,9 @@ export function RuleSetPane({
   highlight: string | null;
   /** Names the other sets use. */
   takenNames: readonly string[];
+  /** Whether its name opens for renaming at once, as for a set just made. */
+  startRenaming?: boolean;
+  onRenameEnd: () => void;
   onChange: (patch: Partial<DraftSet>) => void;
   onDelete: () => void;
   onDuplicate: () => void;
@@ -72,10 +198,10 @@ export function RuleSetPane({
   const [filter, setFilter] = useState<EntryFilter>(noFilter);
   const [text, setText] = useState('');
   const [unread, setUnread] = useState<number[]>([]);
+  const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
   const editorRef = useRef<EditorView | null>(null);
   const lists = listsOf(set);
   const own = ownOf(set);
-  const nameTaken = takenNames.some(name => name.toLowerCase() === set.name.trim().toLowerCase());
   const sourceName = (source: string) => source === OWN ? t('rules.sources.own') : source;
 
   useEffect(() => {
@@ -103,24 +229,11 @@ export function RuleSetPane({
     if (bad.length === 0) onChange({ lines: readLines(value).lines });
   }
 
-  /** Adds typed lines: entries to its own lines, lists to its sources. */
-  function add(value: string): boolean {
-    // A pasted line with no comma may hold several entries apart by spaces.
-    const parts = value.split(/\r?\n/).flatMap(line => line.includes(',') ? [line] : line.trim().split(/\s+/));
-    const read = readLines(parts.join('\n'));
-    if (read.refused.length > 0) {
-      toast.add({ title: t('rules.entries.unread', { count: read.refused.length, line: parts[read.refused[0]! - 1]?.trim() ?? '' }), type: 'error' });
-      return false;
-    }
-    const have = new Set(set.lines.map(lineKey));
-    const fresh = read.lines.filter(line => !have.has(lineKey(line)));
-    if (fresh.length === 0) {
-      toast.add({ title: t('rules.entries.nothingNew'), type: 'warning' });
-      return false;
-    }
-    onChange({ lines: compose([...lists, ...fresh.filter(line => line.kind === 'list').map(line => line.value)], [...own, ...fresh.filter(line => line.kind !== 'list')]) });
-    toast.add({ title: t('rules.entries.added', { count: fresh.length }), type: 'success' });
-    return true;
+  /** Adds new lines: entries to its own lines, lists to its sources; the entries are marked in the list. */
+  function add(lines: readonly RuleLine[]) {
+    const entries = lines.filter(line => line.kind !== 'list');
+    onChange({ lines: compose([...lists, ...lines.filter(line => line.kind === 'list').map(line => line.value)], [...own, ...entries]) });
+    setAdded(new Set(entries.map(line => entryKey({ source: OWN, ...line }))));
   }
 
   function copy() {
@@ -148,58 +261,53 @@ export function RuleSetPane({
     toast.add({ title: t('rules.sources.removed', { source }), type: 'success' });
   }
 
-  let tools = null;
+  // The tab's filters fill the room after the tabs and its action ends the row; a narrow pane keeps
+  // the action beside the tabs and gives the filters a line of their own.
+  let filters = null;
+  let action = null;
   if (tab === 'entries') {
-    tools = (
+    filters = (
       <EntryTools
         analysis={analysis}
         filter={filter}
-        onAdd={add}
         onFilter={setFilter}
         set={set}
         sets={sets}
         sourceName={sourceName}
       />
     );
-  } else if (tab === 'sources') {
-    tools = (
+    action = (
       <>
-        <span className='flex-1' />
-        <RuleAddPopover label={t('rules.sources.add')} onAdd={add} placeholder={t('rules.sources.addPlaceholder')} />
+        <StripDivider className='@max-[40rem]/pane:hidden' />
+        <RuleAddDialog current={set.lines} label={t('rules.entries.addLabel')} onAdd={add} />
       </>
     );
+  } else if (tab === 'sources') {
+    action = <RuleAddDialog current={set.lines} label={t('rules.sources.add')} listsOnly onAdd={add} />;
   } else {
     const first = unread[0];
-    tools = (
-      <>
-        <span className='flex-1' />
-        {first === undefined
-          ? null
-          : (
-              <StripAction
-                className='text-[var(--color-warning-text)]'
-                icon={<TriangleAlert aria-hidden='true' data-icon='inline-start' />}
-                label={unread.length > 1 ? t('rules.text.unreadMany', { line: first, count: unread.length - 1 }) : t('rules.text.unread', { line: first })}
-                onClick={() => selectLine(editorRef.current, first)}
-              />
-            )}
-      </>
-    );
+    if (first !== undefined) {
+      action = (
+        <StripAction
+          className='text-[var(--color-warning-text)]'
+          icon={<TriangleAlert aria-hidden='true' data-icon='inline-start' />}
+          label={unread.length > 1 ? t('rules.text.unreadMany', { line: first, count: unread.length - 1 }) : t('rules.text.unread', { line: first })}
+          onClick={() => selectLine(editorRef.current, first)}
+        />
+      );
+    }
   }
 
   return (
     <section aria-label={set.name} className='@container/pane flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
       <div className='flex h-12 flex-none items-center gap-1 border-b ps-2 pe-1.5'>
         <RuleSetIconMenu onChange={icon => onChange({ icon })} value={set.icon} variant='toolbar' />
-        <input
-          aria-invalid={!set.name.trim() || nameTaken || undefined}
-          aria-label={t('rules.name')}
-          autoComplete='off'
-          className='h-8 min-w-0 flex-1 rounded-[var(--radius-control)] border border-transparent bg-transparent px-1.5 text-base font-semibold outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] aria-invalid:border-destructive md:text-sm'
-          maxLength={128}
-          onChange={event => onChange({ name: event.target.value })}
-          spellCheck={false}
-          value={set.name}
+        <RuleSetName
+          name={set.name}
+          onRename={name => onChange({ name })}
+          onRenameEnd={onRenameEnd}
+          startRenaming={startRenaming}
+          takenNames={takenNames}
         />
         <StripAction className={squeezed} icon={<Route aria-hidden='true' data-icon='inline-start' />} label={t('rules.route')} labelClassName={squeezedLabel} onClick={onRoute} />
         <StripAction className={squeezed} icon={<ClipboardCopy aria-hidden='true' data-icon='inline-start' />} label={t('rules.copyText')} labelClassName={squeezedLabel} onClick={copy} />
@@ -207,7 +315,7 @@ export function RuleSetPane({
         <StripDivider />
         <StripAction className={cn(squeezed, 'text-[var(--color-danger-text)]')} icon={<Trash2 aria-hidden='true' data-icon='inline-start' />} label={t('rules.delete')} labelClassName={squeezedLabel} onClick={onDelete} />
       </div>
-      <div className='flex h-12 flex-none items-center gap-1 ps-2 pe-1.5 whitespace-nowrap'>
+      <div className='flex h-12 flex-none items-center gap-1 ps-2 pe-1.5 whitespace-nowrap @max-[40rem]/pane:h-auto @max-[40rem]/pane:flex-wrap @max-[40rem]/pane:gap-y-2 @max-[40rem]/pane:py-2'>
         <Tabs onValueChange={value => switchTab(value as Tab)} value={tab}>
           <TabsList aria-label={t('rules.tabs.label')} className='flex-none' variant='pill'>
             <TabsTrigger value='entries'>
@@ -221,11 +329,15 @@ export function RuleSetPane({
             <TabsTrigger value='text'>{t('rules.tabs.text')}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className='flex min-w-0 flex-1 items-center gap-0.5 ps-2'>{tools}</div>
+        {filters === null
+          ? null
+          : <div className='flex min-w-0 flex-1 items-center gap-0.5 ps-2 @max-[40rem]/pane:order-last @max-[40rem]/pane:basis-full @max-[40rem]/pane:ps-0'>{filters}</div>}
+        {action === null ? null : <div className='ms-auto flex flex-none items-center gap-0.5'>{action}</div>}
       </div>
       {tab === 'entries'
         ? (
             <EntryTable
+              added={added}
               analysis={analysis}
               filter={filter}
               highlight={highlight}

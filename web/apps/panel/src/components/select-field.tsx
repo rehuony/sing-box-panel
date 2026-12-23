@@ -14,7 +14,11 @@ type SelectFieldProps<Value extends string | number> = Pick<
   'id' | 'className' | 'disabled' | 'variant' | 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid'
 > & {
   value: Value;
-  items: { value: Value; label: string; disabled?: boolean }[];
+  /**
+   * The options; a detail, such as what a choice means, follows its label in
+   * a column of its own, and in the trigger unless it is a bar's.
+   */
+  items: { value: Value; label: string; detail?: string; disabled?: boolean }[];
   onValueChange: (value: Value) => void;
   /** In a bar, marks a choice that filters what the view shows. */
   active?: boolean;
@@ -47,12 +51,33 @@ export function SelectField<Value extends string | number>({
         if (next !== null) onValueChange(next);
       }}
     >
-      <SelectTrigger data-active={active} {...props}><SelectValue /></SelectTrigger>
+      <SelectTrigger data-active={active} {...props}>
+        <SelectValue>
+          {(chosen: Value) => {
+            const item = items.find(each => each.value === chosen);
+            return item?.detail && props.variant !== 'flat'
+              ? (
+                  <>
+                    {item.label}
+                    <span className='ms-3 text-xs text-[var(--color-text-faint)]'>{item.detail}</span>
+                  </>
+                )
+              : item?.label;
+          }}
+        </SelectValue>
+      </SelectTrigger>
       <SelectContent>
         <SelectGroup>
           {items.map((item) => (
             <SelectItem className={itemClassName} disabled={item.disabled} key={item.value} value={item.value}>
-              {item.label}
+              {item.detail
+                ? (
+                    <>
+                      <span className='w-18 flex-none truncate'>{item.label}</span>
+                      <span className='text-xs text-[var(--color-text-faint)]'>{item.detail}</span>
+                    </>
+                  )
+                : item.label}
             </SelectItem>
           ))}
         </SelectGroup>

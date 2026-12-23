@@ -2,15 +2,15 @@ import type { KeyboardEvent } from 'react';
 import type { TablerIcon } from '@tabler/icons-react';
 
 import { cn } from '@shared/lib/utils';
+import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useId, useRef, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@shared/components/ui/popover';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 
 import type { RuleSetIconKey } from '@/constants/rule-set-icons';
 
+import { SearchField } from '@/components/search-field';
 import { RULE_SET_ICON_SECTIONS, RULE_SET_ICONS, ruleSetIcon } from '@/constants/rule-set-icons';
 
 const COLUMNS = 8;
@@ -164,29 +164,24 @@ export function RuleSetIconMenu({ onChange, value, variant }: {
         }}
         sideOffset={6}
       >
-        <InputGroup className='h-(--control-height-sm) flex-none'>
-          <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
-          <InputGroupInput
-            aria-label={t('rules.searchIcons')}
-            autoComplete='off'
-            className='h-full min-h-0'
-            onChange={event => setSearch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown') {
-                const target = gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]');
-                if (!target) return;
-                event.preventDefault();
-                target.focus();
-              } else if (event.key === 'Enter' && matches?.[0]) {
-                event.preventDefault();
-                pick(matches[0][0]);
-              }
-            }}
-            placeholder={t('rules.searchIcons')}
-            ref={searchRef}
-            value={search}
-          />
-        </InputGroup>
+        <SearchField
+          className='flex-none'
+          label={t('rules.searchIcons')}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown') {
+              const target = gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]');
+              if (!target) return;
+              event.preventDefault();
+              target.focus();
+            } else if (event.key === 'Enter' && matches?.[0]) {
+              event.preventDefault();
+              pick(matches[0][0]);
+            }
+          }}
+          onValueChange={setSearch}
+          ref={searchRef}
+          value={search}
+        />
         {/* The icons keep one height whatever the search leaves, so the menu never changes size. */}
         {visible.length
           ? (

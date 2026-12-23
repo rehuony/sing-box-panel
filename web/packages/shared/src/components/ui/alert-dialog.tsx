@@ -56,7 +56,7 @@ function AlertDialogContent({
         data-slot='alert-dialog-content'
         data-size={size}
         className={cn(
-          'fixed top-1/2 left-1/2 z-[calc(var(--z-modal)+1)] grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto rounded-[var(--radius-window)] bg-popover p-6 text-popover-foreground shadow-[var(--shadow-panel)] ring-1 ring-border/60 duration-100 outline-none data-[size=default]:max-w-[30rem] data-[size=sm]:max-w-xs data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'fixed top-1/2 left-1/2 z-[calc(var(--z-modal)+1)] grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto rounded-[var(--radius-window)] bg-popover [--dialog-inset:1.5rem] p-(--dialog-inset) text-popover-foreground shadow-[var(--shadow-panel)] ring-1 ring-border/60 duration-100 outline-none data-[size=default]:max-w-[30rem] data-[size=sm]:max-w-xs data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           className,
         )}
         {...props}
@@ -68,7 +68,7 @@ function AlertDialogContent({
             render={(
               <Button
                 variant='ghost'
-                className='absolute top-3 right-3'
+                className='absolute top-[calc(var(--dialog-inset)+0.75rem-var(--control-height-sm)/2)] right-[calc(var(--dialog-inset)-(var(--control-height-sm)-1rem)/2)]'
                 size='icon-sm'
               />
             )}

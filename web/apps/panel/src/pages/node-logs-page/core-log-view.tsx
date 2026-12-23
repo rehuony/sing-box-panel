@@ -10,10 +10,11 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 import { IconAction } from '@/components/icon-action';
 import { ErrorNotice } from '@/components/error-notice';
+import { SearchField } from '@/components/search-field';
 import { SelectField } from '@/components/select-field';
 import { LoadingState } from '@/components/loading-state';
 import { RegionError, RegionState } from '@/components/region-state';
-import { CardToolbar, StripDivider, StripSearch } from '@/components/title-strip';
+import { CardToolbar, StripDivider } from '@/components/title-strip';
 
 import type { CoreLevel, CoreLine } from './core-log-lines';
 
@@ -180,7 +181,7 @@ export function CoreLogView({ lead }: { lead?: ReactNode }) {
             variant='flat'
           />
           <StripDivider className='max-sm:hidden' />
-          <StripSearch className='max-sm:order-last max-sm:basis-full' label={t('productLogs.search')} onValueChange={setSearch} value={search} />
+          <SearchField className='max-sm:order-last max-sm:basis-full' label={t('productLogs.search')} onValueChange={setSearch} value={search} />
           <StripDivider className='max-sm:hidden' />
           <div className='flex items-center gap-0.5 max-sm:ms-auto' role='group' aria-label={t('productLogs.actions')}>
             <IconAction

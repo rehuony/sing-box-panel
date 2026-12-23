@@ -3,63 +3,39 @@ import type { FormEvent, ReactNode } from 'react';
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Button } from '@shared/components/ui/button';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
-import { ArrowUpRight, ChevronDown, House, Layers, LayoutGrid, Redo2, Route, Save, Server, Tags, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, ChevronDown, House, Layers, LayoutGrid, Redo2, Route, Save, Server, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 
 import { useTheme } from '@/theme';
 import { queries } from '@/api/queries';
 import { useHashTab } from '@/hooks/use-hash-tab';
 import { matchTarget } from '@/utils/traffic-target';
 import { useApiClient } from '@/api/api-client-context';
-import { RegionState } from '@/components/region-state';
+import { SearchField } from '@/components/search-field';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { RegionError, RegionState } from '@/components/region-state';
+import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
-import { StripAction, StripDivider, StripSearch, TitleStrip } from '@/components/title-strip';
 
 import type { Catalog } from './routing-graph';
-import type { ViewControls } from './world-map';
 import type { TopologyControls } from './topology-view';
 import type { Focus, RouteFocus, TopologyPick } from './network-model';
 
-import { WorldMap } from './world-map';
+import { NetworkMap } from './network-map';
 import { PickMenu } from './topology-menu';
 import { SetIcon } from './topology-sheet';
+import { buildModel } from './network-model';
 import { kindColor } from './topology-names';
-import { NetworkPanel } from './network-panel';
 import { TopologyView } from './topology-view';
-import { buildModel, sceneOf } from './network-model';
 import { useRoutingDraft } from './use-routing-draft';
+import { BarDivider, Tool, ViewBar } from './view-tools';
 import { CLIENT, DIRECT, REJECT, RoutingGraph } from './routing-graph';
 
 const VIEWS = ['map', 'topology'] as const;
-
-/** A view tool: an icon action named by its tooltip, pressed while its option is on. */
-function Tool({ children, label, onClick, pressed }: {
-  children: ReactNode;
-  label: string;
-  onClick: () => void;
-  pressed?: boolean;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<Button aria-label={label} aria-pressed={pressed} className='aria-pressed:bg-accent' onClick={onClick} size='icon-sm' variant='ghost' />}
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-const bar = 'pointer-events-auto flex h-10 flex-none items-center rounded-[var(--radius-control)] border border-border bg-[var(--color-surface)] shadow-[var(--shadow-card)] select-none';
-const divider = <span aria-hidden='true' className='mx-1 h-4 w-px bg-border' />;
 
 function Mark({ className, label }: { className: string; label: string }) {
   return (
@@ -93,14 +69,22 @@ export function NetworkPage() {
   const places = useQuery({
     ...queries.networkPlaces(client), enabled: visible, refetchInterval: visible ? 60_000 : false,
   });
-  const pool = useQuery({ ...queries.nodes(client), enabled: visible });
-  const rules = useQuery({ ...queries.rules(client), enabled: visible });
-  const routing = useQuery(queries.routing(client));
-  const tokens = useQuery({ ...queries.tokens(client), enabled: visible });
+  // The map has no place to say that one of these is missing; one that could not be read is read again on its own.
+  const part = {
+    enabled: visible,
+    refetchInterval: ({ state }: { state: { status: string } }) => (state.status === 'error' ? 10_000 : false as const),
+  };
+  const pool = useQuery({ ...queries.nodes(client), ...part });
+  const rules = useQuery({ ...queries.rules(client), ...part });
+  const routing = useQuery({ ...queries.routing(client), ...part });
+  const tokens = useQuery({ ...queries.tokens(client), ...part });
   // The nodes measure the nodes they send traffic to every 30 seconds.
   const probes = useQuery({
     ...queries.networkProbes(client), enabled: visible, refetchInterval: visible ? 30_000 : false,
   });
+  // The map opens on the network as a whole, so it waits for the places and until every part was read or could not be.
+  const located = places.data !== undefined
+    && [network, pool, routing, tokens].every(part => part.data !== undefined || part.isFetchedAfterMount);
   const model = useMemo(() => buildModel({
     fleet: fleet.data?.items ?? [], network: network.data, places: places.data, pool: pool.data?.items,
     probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
@@ -115,15 +99,36 @@ export function NetworkPage() {
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
 
   const [focus, setFocus] = useState<Focus | null>(null);
-  const scene = useMemo(() => sceneOf(model, routing.data, focus), [model, routing.data, focus]);
   const [pick, setPick] = useState<TopologyPick | null>(null);
   const [route, setRoute] = useState<RouteFocus | null>(null);
-  const [names, setNames] = useState(false);
+  const [names, setNames] = useState(true);
   const [search, setSearch] = useState('');
-  const mapRef = useRef<ViewControls>(null);
   const topologyRef = useRef<TopologyControls>(null);
-  const controls = view === 'map' ? mapRef : topologyRef;
   const sets = useMemo(() => rules.data?.sets ?? [], [rules.data]);
+  /** The trace under way. Opening anything else lets go of it, and so does another trace or clearing the search. */
+  const askedRef = useRef<object>(null);
+  const letGo = useCallback(() => {
+    askedRef.current = null;
+  }, []);
+  useEffect(() => {
+    if (focus) letGo();
+  }, [focus, letGo]);
+  useEffect(() => {
+    if (pick) letGo();
+  }, [letGo, pick]);
+  useEffect(() => {
+    if (route) letGo();
+  }, [letGo, route]);
+  // What was in focus is gone, and its panel with it.
+  if ((focus?.kind === 'node' && !model.nodes.has(focus.id))
+    || (focus?.kind === 'user' && !model.users.some(user => user.id === focus.id))
+    || (focus?.kind === 'link' && !model.links.some(link => link.key === focus.key))) {
+    setFocus(null);
+  }
+  // So may a place or a line be, as a change to the routing is undone.
+  if (graph && ((pick?.kind === 'node' && !graph.place(pick.id)) || (pick?.kind === 'line' && !graph.line(pick.key)))) {
+    setPick(null);
+  }
 
   // The rules window opens a set's way here, on the topology; the address then drops the set it asked for.
   const wanted = new URLSearchParams(location.search).get('set');
@@ -150,6 +155,8 @@ export function NetworkPage() {
     event.preventDefault();
     const text = search.trim();
     if (!text) return;
+    // A touch screen's keyboard would stand over what is found.
+    if (window.matchMedia('(pointer: coarse)').matches) (document.activeElement as HTMLElement | null)?.blur();
     // A node's, a group's or a key's name brings it into focus.
     const name = text.toLowerCase();
     if (view === 'topology' && graph) {
@@ -171,13 +178,16 @@ export function NetworkPage() {
       toast.add({ title: t('network.trace.invalid'), type: 'error' });
       return;
     }
+    const asked = {};
+    askedRef.current = asked;
     try {
       const found = await client.traceNetwork(target);
+      if (askedRef.current !== asked) return;
       setFocus({ kind: 'trace', trace: found });
       setRoute({ kind: 'trace', trace: found });
       setPick(null);
     } catch (reason) {
-      toastFailure(t('network.trace.failed'), reason);
+      if (askedRef.current === asked) toastFailure(t('network.trace.failed'), reason);
     }
   };
 
@@ -193,144 +203,99 @@ export function NetworkPage() {
     draft.save();
   };
 
-  const focusID = focus?.kind === 'node' || focus?.kind === 'user' ? focus.id : null;
-  const geo = places.data?.geo;
-  // The geolocation source, credited as its licence asks, or the download it waits for.
-  const source = geo?.city_release
-    ? <a className='pointer-events-auto whitespace-nowrap text-[var(--color-text-faint)] hover:text-foreground' href='https://db-ip.com' rel='noreferrer' target='_blank'>{t('network.attribution')}</a>
-    : (
-        <span className='flex items-center gap-1.5 whitespace-nowrap' title={geo?.last_error}>
-          <i aria-hidden='true' className='size-1.5 rounded-full bg-[var(--color-warning)]' />
-          {t('network.geoPending')}
-        </span>
-      );
   const filterSet = route?.kind === 'set' && route.set !== '*' ? sets.find(set => set.id === route.set) : undefined;
   let filterLabel = t('network.filter.all');
   if (route?.kind === 'set') filterLabel = filterSet?.name ?? t('network.filter.rest');
 
+  // What else is missing is read first, so the map still opens on the whole network.
+  const readPlaces = async () => {
+    const missing = [network, pool, routing, tokens].filter(each => each.data === undefined);
+    await Promise.all(missing.map(each => each.refetch()));
+    await places.refetch();
+  };
+  let waiting: ReactNode = null;
+  if (!located) {
+    waiting = places.isError && places.data === undefined
+      ? <RegionError className='flex-1' error={places.error} reload={() => void readPlaces()} title={t('network.map.loadFailed')} />
+      : <SubscriptionContentState loading />;
+  }
+
   let content: ReactNode;
   if (fleet.data === undefined) {
-    content = <SubscriptionContentState loading={fleet.isPending} />;
+    content = fleet.isPending
+      ? <SubscriptionContentState loading />
+      : <RegionError className='flex-1' error={fleet.error} reload={() => void fleet.refetch()} title={t('nodes.loadFailed')} />;
   } else if (fleet.data.items.length === 0) {
     content = <RegionState icon={Server} title={t('network.empty')} />;
   } else if (view === 'topology' && !graph) {
     content = <SubscriptionContentState kind='rules' loading={routing.isPending} title={t('network.edit.loadFailed')} />;
+  } else if (view === 'map') {
+    content = (
+      <NetworkMap
+        dark={resolvedTheme === 'dark'}
+        focus={focus}
+        geo={places.data?.geo}
+        model={model}
+        nameOf={nameOf}
+        names={names}
+        network={network.data}
+        onFocus={setFocus}
+        onList={letGo}
+        onNames={setNames}
+        routing={routing.data}
+        waiting={waiting}
+      />
+    );
   } else {
     content = (
       <>
-        {view === 'map'
-          ? (
-              <>
-                <WorldMap
-                  controls={mapRef}
-                  dark={resolvedTheme === 'dark'}
-                  focusID={focusID}
-                  labels={names}
-                  model={model}
-                  onFocus={setFocus}
-                  panelOpen={focus !== null}
-                  scene={scene}
-                  trace={focus?.kind === 'trace' ? focus.trace : null}
-                />
-                {focus
-                  ? (
-                      <NetworkPanel
-                        focus={focus}
-                        model={model}
-                        nameOf={nameOf}
-                        network={network.data}
-                        onFocus={setFocus}
-                      />
-                    )
-                  : null}
-              </>
-            )
-          : (
-              <TopologyView
-                catalog={catalog}
-                controls={topologyRef}
-                draft={draft}
-                graph={graph!}
-                model={model}
-                onPick={setPick}
-                onRoute={setRoute}
-                pick={pick}
-                route={route}
-                rules={rules.data}
-              />
-            )}
+        <TopologyView
+          catalog={catalog}
+          controls={topologyRef}
+          draft={draft}
+          graph={graph!}
+          model={model}
+          onPick={setPick}
+          onRoute={setRoute}
+          pick={pick}
+          route={route}
+          rules={rules.data}
+        />
         <div className='pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2 max-sm:inset-x-2 max-sm:bottom-2'>
-          {view === 'map'
-            ? (
-                <div className={cn(bar, 'min-w-0 shrink gap-4 overflow-hidden px-3 text-xs text-[var(--color-text-secondary)] max-sm:gap-3 max-sm:px-2.5')}>
-                  <span className='flex items-center gap-4 max-sm:gap-3'>
-                    <Mark className='size-2 rounded-full bg-[var(--color-network-user)]' label={t('network.legend.users')} />
-                    <Mark className='size-2 rounded-full bg-[var(--color-success)]' label={t('network.legend.nodes')} />
-                    <Mark className='size-2 rounded-full bg-[var(--color-danger)]' label={t('network.legend.offline')} />
-                    <span aria-hidden='true' className='h-4 w-px bg-border max-md:hidden' />
-                    <span className='flex items-center gap-4 max-md:hidden'>
-                      <Mark className='h-0.5 w-4 rounded-full bg-[var(--color-map-line)]' label={t('network.legend.link')} />
-                      <Mark className='h-0.5 w-4 rounded-full bg-[var(--color-highlight-magenta)]' label={t('network.legend.trace')} />
-                      <Mark className='h-0 w-4 border-t-[1.5px] border-dashed border-[var(--color-warning)]' label={t('network.legend.broken')} />
-                    </span>
-                  </span>
-                  <span className='flex items-center gap-4 max-sm:hidden'>
-                    <span aria-hidden='true' className='h-4 w-px bg-border' />
-                    {source}
-                  </span>
-                </div>
-              )
-            : (
-                <div className={cn(bar, 'min-w-0 shrink gap-3.5 overflow-hidden px-3.5 text-xs text-[var(--color-text-secondary)] max-sm:hidden')}>
-                  <Mark className={cn(tintedSwatch, kindColor.client)} label={t('network.topology.kind.client')} />
-                  <Mark className={cn(swatch, 'border-[var(--color-border-strong)] bg-popover')} label={t('network.topology.kind.mine')} />
-                  <Mark className={cn(tintedSwatch, kindColor.imported)} label={t('network.topology.kind.imported')} />
-                  <Mark className={cn(swatch, 'mb-0.5 h-2.5 border-[var(--color-border-strong)] bg-popover shadow-[0_3px_0_-1px_var(--color-popover),0_3px_0_0_var(--color-border-strong)]')} label={t('network.topology.kind.group')} />
-                  <Mark className={cn(tintedSwatch, kindColor.direct)} label={t('network.topology.kind.direct')} />
-                  <Mark className={cn(tintedSwatch, kindColor.reject)} label={t('network.topology.kind.reject')} />
-                  <span aria-hidden='true' className='h-4 w-px bg-border max-md:hidden' />
-                  <span className='flex items-center gap-1.5 whitespace-nowrap max-md:hidden'>
-                    <ArrowUpRight aria-hidden='true' className={cn('size-[13px] text-[var(--k)]', kindColor.direct)} />
-                    {t('network.topology.kind.exit')}
-                  </span>
-                  <Mark className='size-2 rounded-full bg-[var(--color-danger)] max-md:hidden' label={t('network.legend.offline')} />
-                </div>
-              )}
-          <div className='flex flex-none flex-col items-end gap-1.5'>
-            {/* A phone has no room for the source in the legend; it sits above the tools, as map credits do. */}
-            {view === 'map' ? <span className='px-1 text-[11px] sm:hidden'>{source}</span> : null}
-            <div aria-label={t('network.tools.label')} className={cn(bar, 'gap-0.5 p-1')} role='toolbar'>
-              {view === 'map'
-                ? <Tool label={t('network.tools.names')} onClick={() => setNames(on => !on)} pressed={names}><Tags aria-hidden='true' /></Tool>
-                : (
-                    <>
-                      <Tool label={t('network.tools.undo')} onClick={draft.undo}><Undo2 aria-hidden='true' /></Tool>
-                      <Tool label={t('network.tools.redo')} onClick={draft.redo}><Redo2 aria-hidden='true' /></Tool>
-                      {divider}
-                      <Tool label={t('network.tools.tidy')} onClick={() => topologyRef.current?.tidy()}><LayoutGrid aria-hidden='true' /></Tool>
-                    </>
-                  )}
-              {divider}
-              {/* A phone zooms by pinching, which leaves the legend room for its names. */}
-              <span className='contents max-sm:hidden'>
-                <Tool label={t('network.tools.zoomOut')} onClick={() => controls.current?.zoomOut()}><ZoomOut aria-hidden='true' /></Tool>
-                <Tool label={t('network.tools.zoomIn')} onClick={() => controls.current?.zoomIn()}><ZoomIn aria-hidden='true' /></Tool>
-              </span>
-              <Tool label={t('network.tools.home')} onClick={() => controls.current?.home()}><House aria-hidden='true' /></Tool>
-            </div>
-          </div>
+          <ViewBar className='min-w-0 shrink gap-3.5 overflow-hidden px-3.5 text-xs text-[var(--color-text-secondary)] max-sm:hidden'>
+            <Mark className={cn(tintedSwatch, kindColor.client)} label={t('network.topology.kind.client')} />
+            <Mark className={cn(swatch, 'border-[var(--color-border-strong)] bg-popover')} label={t('network.topology.kind.mine')} />
+            <Mark className={cn(tintedSwatch, kindColor.imported)} label={t('network.topology.kind.imported')} />
+            <Mark className={cn(swatch, 'mb-0.5 h-2.5 border-[var(--color-border-strong)] bg-popover shadow-[0_3px_0_-1px_var(--color-popover),0_3px_0_0_var(--color-border-strong)]')} label={t('network.topology.kind.group')} />
+            <Mark className={cn(tintedSwatch, kindColor.direct)} label={t('network.topology.kind.direct')} />
+            <Mark className={cn(tintedSwatch, kindColor.reject)} label={t('network.topology.kind.reject')} />
+            <BarDivider className='max-md:hidden' />
+            <span className='flex items-center gap-1.5 whitespace-nowrap max-md:hidden'>
+              <ArrowUpRight aria-hidden='true' className={cn('size-[13px] text-[var(--k)]', kindColor.direct)} />
+              {t('network.topology.kind.exit')}
+            </span>
+            <Mark className='size-2 rounded-full bg-[var(--color-danger)] max-md:hidden' label={t('network.legend.offline')} />
+          </ViewBar>
+          <ViewBar aria-label={t('network.tools.label')} className='ms-auto gap-0.5 p-1' role='toolbar'>
+            <Tool label={t('network.tools.undo')} onClick={draft.undo}><Undo2 aria-hidden='true' /></Tool>
+            <Tool label={t('network.tools.redo')} onClick={draft.redo}><Redo2 aria-hidden='true' /></Tool>
+            <BarDivider className='mx-1' />
+            <Tool label={t('network.tools.tidy')} onClick={() => topologyRef.current?.tidy()}><LayoutGrid aria-hidden='true' /></Tool>
+            <BarDivider className='mx-1' />
+            {/* A phone zooms by pinching. */}
+            <span className='contents max-sm:hidden'>
+              <Tool label={t('network.tools.zoomOut')} onClick={() => topologyRef.current?.zoomOut()}><ZoomOut aria-hidden='true' /></Tool>
+              <Tool label={t('network.tools.zoomIn')} onClick={() => topologyRef.current?.zoomIn()}><ZoomIn aria-hidden='true' /></Tool>
+            </span>
+            <Tool label={t('network.tools.home')} onClick={() => topologyRef.current?.home()}><House aria-hidden='true' /></Tool>
+          </ViewBar>
         </div>
       </>
     );
   }
 
   return (
-    <section
-      className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'
-      onKeyDown={(event) => {
-        if (view === 'map' && event.key === 'Escape' && focus && !event.defaultPrevented) setFocus(null);
-      }}
-    >
+    <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'>
       <h1 className='sr-only'>{t('nav.network')}</h1>
       <TitleStrip>
         <Tabs className='max-w-full min-w-0 flex-none' onValueChange={value => selectView(value as typeof VIEWS[number])} value={view}>
@@ -341,11 +306,13 @@ export function NetworkPage() {
         {/* On a phone the search takes a row of its own in both views, so switching views moves nothing. */}
         <StripDivider className='max-sm:hidden' />
         <form className='flex min-w-0 flex-1 max-sm:order-last max-sm:basis-full' onSubmit={event => void trace(event)} role='search'>
-          <StripSearch
+          <SearchField
             label={t('network.trace.label')}
             onValueChange={(value) => {
               setSearch(value);
-              if (!value && route?.kind === 'trace') setRoute(null);
+              if (value) return;
+              letGo();
+              if (route?.kind === 'trace') setRoute(null);
             }}
             value={search}
           />
@@ -388,7 +355,7 @@ export function NetworkPage() {
                   )}
                   value={route?.kind === 'set' ? route.set : ''}
                 />
-                <StripDivider />
+                <StripDivider className='max-sm:hidden' />
                 <span className='text-compact whitespace-nowrap text-[var(--color-text-faint)] tabular-nums max-sm:hidden' role='status'>
                   {draft.changes > 0 ? t('network.edit.unsaved', { count: draft.changes }) : null}
                 </span>
@@ -400,7 +367,7 @@ export function NetworkPage() {
                     if (!draft.saving && draft.changes > 0) draft.discard();
                   }}
                 />
-                <StripDivider />
+                <StripDivider className='max-sm:hidden' />
                 <StripAction
                   aria-busy={draft.saving || undefined}
                   icon={<Save aria-hidden='true' data-icon='inline-start' />}
@@ -412,7 +379,7 @@ export function NetworkPage() {
             )
           : null}
       </TitleStrip>
-      <div className='relative min-h-0 flex-1 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-map-floor)]'>
+      <div className='relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-map-floor)]'>
         {content}
       </div>
     </section>

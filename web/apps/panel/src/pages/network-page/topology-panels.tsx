@@ -4,92 +4,116 @@ import { useState } from 'react';
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@shared/components/ui/toast-manager';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
-import { ArrowRight, ChevronDown, GripVertical, Plus, Route, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, GripVertical, Plus, Trash2, X } from 'lucide-react';
 
-import type { Rules } from '@/api/api-client';
+import { IconAction } from '@/components/icon-action';
 
-import { nodeWindowPath } from '@/utils/shell-windows';
-
-import type { Stop, Walk } from './routing-graph';
+import type { Hop } from './trace-panel';
 import type { Conflict } from './routing-conflicts';
 import type { TopologyActions } from './topology-view';
-import type { RouteFocus, TopologyPick } from './network-model';
+import type { Line, Place, Walk } from './routing-graph';
+import type { NetNode, RouteFocus, TopologyPick } from './network-model';
 
-import { Section } from './panel-section';
+import { StateMark } from './map-mark';
+import { cityOf } from './network-model';
 import { worst } from './routing-conflicts';
-import { cityOf, placeName } from './network-model';
-import { changeGroup, CLIENT, stubOf } from './routing-graph';
-import { Dot, PlaceMark, RestIcon, SetIcon } from './topology-sheet';
+import { useNodeState } from './use-node-state';
+import { NodeDetails, NodeHead } from './node-parts';
+import { LinkHead, LinkHeadline } from './link-parts';
+import { RouteChain, TracePanel } from './trace-panel';
+import { PlaceMark, RestIcon, SetIcon } from './topology-sheet';
 import { linksOf, usePlaceMeta, usePlaceName } from './topology-names';
-import { Carrier, Facts, Figures, Header, HeaderAction, Latency, LinkTraffic, Loss } from './network-panel';
+import { Hint, Name, Panel, PanelBody, PanelHead, Part } from './panel-parts';
+import { changeGroup, CLIENT, DIRECT, REJECT, stubOf } from './routing-graph';
+import { dataFace, endAction, panelRow, rowClass, toneText } from './panel-text';
 
-const ROW = 40;
 const clamp = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
-const dataFace = 'font-[family-name:var(--font-data)]';
-const trigger = 'flex h-8 max-w-48 min-w-0 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] ps-2 pe-1.5 text-compact font-medium whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] aria-expanded:bg-[var(--color-hover)]';
-const boxed = 'border border-border font-normal';
-const addRow = 'flex h-10 w-full cursor-pointer items-center gap-2 px-4 text-compact whitespace-nowrap text-muted-foreground outline-none hover:bg-[var(--color-hover)] hover:text-foreground focus-visible:bg-[var(--color-hover)] [&_svg]:size-4';
-const fieldRow = 'grid h-12 grid-cols-[4rem_minmax(0,1fr)] items-center border-b border-border px-4 text-compact';
+/** A row that opens nothing as a whole, in line with those that do. */
+const plainRow = cn('grid h-8 items-center text-compact whitespace-nowrap pointer-coarse:h-11', panelRow);
+const setIcon = 'size-4 text-[var(--color-text-secondary)]';
 
-/** A select's face: the value and a chevron, opening the menu the click asks for. */
-function Trigger({ box, label, onOpen, value }: {
-  box?: boolean;
-  label: string;
-  onOpen: (anchor: Element) => void;
-  value: string;
-}) {
+/** A choice of the panel: its name, then a select's face that opens the menu the click asks for. */
+function Field({ label, onOpen, value }: { label: string; onOpen: (anchor: Element) => void; value: string }) {
+  return (
+    <div className='grid h-10 grid-cols-[4rem_minmax(0,1fr)] items-center px-4 text-compact whitespace-nowrap pointer-coarse:h-13'>
+      <span className='text-muted-foreground'>{label}</span>
+      <button
+        aria-haspopup='menu'
+        aria-label={`${label}: ${value}`}
+        className='flex h-(--control-height-sm) min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-[var(--radius-control)] border border-input bg-[var(--color-field)] ps-2.5 pe-2 outline-none focus-visible:border-primary'
+        onClick={event => onOpen(event.currentTarget)}
+        type='button'
+      >
+        <Name>{value}</Name>
+        <ChevronDown aria-hidden='true' className='size-4 flex-none text-muted-foreground' />
+      </button>
+    </div>
+  );
+}
+
+/** Where a row's traffic goes, at its end. */
+function Target({ label, onOpen, value }: { label: string; onOpen: (anchor: Element) => void; value: string }) {
   return (
     <button
       aria-haspopup='menu'
       aria-label={`${label}: ${value}`}
-      className={cn(trigger, box && cn(boxed, 'justify-self-start'))}
+      className='relative -me-1.5 flex h-7 max-w-32 min-w-0 cursor-pointer items-center gap-1 rounded-[var(--radius-control)] ps-2 pe-1.5 font-medium outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] pointer-coarse:h-11'
       onClick={event => onOpen(event.currentTarget)}
       type='button'
     >
-      <span className='min-w-0 truncate'>{value}</span>
+      <Name>{value}</Name>
       <ChevronDown aria-hidden='true' className='size-3.5 flex-none text-muted-foreground' />
     </button>
   );
 }
 
-function AddRow({ children, onOpen }: { children: ReactNode; onOpen: (anchor: Element) => void }) {
+function AddRow({ children, onOpen }: { children: string; onOpen: (anchor: Element) => void }) {
   return (
-    <button aria-haspopup='menu' className={addRow} onClick={event => onOpen(event.currentTarget)} type='button'>
-      <Plus aria-hidden='true' />
+    <button aria-haspopup='menu' className={cn(rowClass, panelRow, 'text-muted-foreground hover:text-foreground')} onClick={event => onOpen(event.currentTarget)} type='button'>
+      <Plus aria-hidden='true' className='size-4' />
       {children}
     </button>
   );
 }
 
-function Hint({ children, label }: { children: ReactNode; label: string }) {
+function DeleteAction({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Tooltip>
-      <TooltipTrigger render={<span className='flex' />}>{children}</TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <IconAction className='text-[var(--color-danger-text)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger-text)]' label={label} onClick={onClick}>
+      <Trash2 aria-hidden='true' />
+    </IconAction>
+  );
+}
+
+/** Takes a member or a rule set out, at its row's end. */
+function RemoveAction({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <IconAction className={cn('rounded-[var(--radius-control)]', endAction)} label={label} onClick={onClick} size='icon-xs'>
+      <X aria-hidden='true' className='size-3.5' />
+    </IconAction>
   );
 }
 
 /**
- * Rows reordered by their grips: dragged, the row follows the pointer and
- * the others make room; from the keyboard, Space lifts the row, the arrows
- * move it and Space or Escape puts it down.
+ * Rows reordered by the grips before them: dragged, the row follows the
+ * pointer and the others make room; from the keyboard, Space lifts the row,
+ * the arrows move it and Space or Escape puts it down.
  */
 function SortableRows<T>({ items, keyOf, nameOf, onMove, render }: {
   items: readonly T[];
   keyOf: (item: T) => string;
   nameOf: (item: T) => string;
   onMove: (from: number, to: number) => void;
-  render: (item: T, index: number, grip: ReactNode) => ReactNode;
+  render: (item: T, index: number) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const [drag, setDrag] = useState<{ from: number; dy: number } | null>(null);
+  const [drag, setDrag] = useState<{ dy: number; from: number; row: number } | null>(null);
   const [lifted, setLifted] = useState<string | null>(null);
-  const to = drag ? clamp(0, drag.from + Math.round(drag.dy / ROW), items.length - 1) : -1;
+  const placeAt = (from: number, rows: number) => clamp(0, from + Math.round(rows), items.length - 1);
+  const to = drag ? placeAt(drag.from, drag.dy / drag.row) : -1;
   const down = (event: ReactPointerEvent<HTMLButtonElement>, from: number) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    const row = event.currentTarget.parentElement!.offsetHeight;
     const y0 = event.clientY;
     let moved = false;
     let dy = 0;
@@ -97,14 +121,14 @@ function SortableRows<T>({ items, keyOf, nameOf, onMove, render }: {
       dy = each.clientY - y0;
       if (!moved && Math.abs(dy) < 4) return;
       moved = true;
-      setDrag({ dy, from });
+      setDrag({ dy, from, row });
     };
-    const up = () => {
+    const up = (each: PointerEvent) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       setDrag(null);
-      if (moved) onMove(from, clamp(0, from + Math.round(dy / ROW), items.length - 1));
+      if (moved && each.type === 'pointerup') onMove(from, placeAt(from, dy / row));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -116,7 +140,7 @@ function SortableRows<T>({ items, keyOf, nameOf, onMove, render }: {
       setLifted(lifted === key ? null : key);
     } else if (lifted === key && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
-      const next = clamp(0, index + (event.key === 'ArrowUp' ? -1 : 1), items.length - 1);
+      const next = placeAt(index, event.key === 'ArrowUp' ? -1 : 1);
       if (next !== index) onMove(index, next);
     } else if (lifted === key && event.key === 'Escape') {
       event.preventDefault();
@@ -124,68 +148,48 @@ function SortableRows<T>({ items, keyOf, nameOf, onMove, render }: {
       setLifted(null);
     }
   };
-  return (
-    <div>
-      {items.map((item, index) => {
-        const key = keyOf(item);
-        let shift = 0;
-        if (drag && index !== drag.from) {
-          if (index > drag.from && index <= to) shift = -ROW;
-          else if (index < drag.from && index >= to) shift = ROW;
-        }
-        const grip = (
-          <button
-            aria-label={t('network.panel.reorder', { name: nameOf(item) })}
-            aria-pressed={lifted === key}
-            className='grid h-7 w-6 cursor-grab touch-none place-items-center rounded-[4px] text-[var(--color-text-faint)] outline-none focus-visible:bg-[var(--color-hover)] pointer-coarse:h-10 pointer-coarse:w-8'
-            onBlur={() => setLifted(value => (value === key ? null : value))}
-            onKeyDown={event => keys(event, index, key)}
-            onPointerDown={event => down(event, index)}
-            type='button'
-          >
-            <GripVertical aria-hidden='true' className='size-3.5' />
-          </button>
-        );
-        const moving = drag?.from === index;
-        return (
-          <div
-            className={cn(
-              'relative bg-popover transition-transform duration-200 ease-[cubic-bezier(.16,1,.3,1)]',
-              moving && 'z-[3] shadow-[var(--shadow-popover)] transition-none',
-              lifted === key && 'shadow-[inset_0_0_0_1px_var(--color-primary)]',
-            )}
-            key={key}
-            style={{ transform: moving ? `translateY(${drag.dy}px)` : shift ? `translateY(${shift}px)` : undefined }}
-          >
-            {render(item, index, grip)}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const sortRow = 'grid h-10 grid-cols-[1.5rem_1rem_minmax(0,1fr)_0.5rem_auto_1.75rem] items-center gap-2 ps-1 pe-2 text-compact whitespace-nowrap pointer-coarse:grid-cols-[2rem_1rem_minmax(0,1fr)_0.5rem_auto_2.5rem]';
-const lineRow = 'grid h-10 grid-cols-[1.5rem_1rem_minmax(0,1fr)_0.5rem_auto] items-center gap-2 ps-1 pe-2 text-compact whitespace-nowrap pointer-coarse:grid-cols-[2rem_1rem_minmax(0,1fr)_0.5rem_auto]';
-
-function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <button
-      aria-label={label}
-      className='grid size-7 cursor-pointer place-items-center rounded-[var(--radius-control)] text-muted-foreground outline-none hover:bg-[var(--color-hover)] hover:text-foreground focus-visible:bg-[var(--color-hover)] pointer-coarse:size-10'
-      onClick={onClick}
-      type='button'
-    >
-      <X aria-hidden='true' className='size-3.5' />
-    </button>
-  );
+  return items.map((item, index) => {
+    const key = keyOf(item);
+    const moving = drag?.from === index;
+    let shift = 0;
+    if (drag && !moving) {
+      if (index > drag.from && index <= to) shift = -drag.row;
+      else if (index < drag.from && index >= to) shift = drag.row;
+    }
+    return (
+      <div
+        className={cn(
+          'relative rounded-[var(--radius-control)] bg-popover',
+          // Once it is dropped every row is where it was seen to go.
+          drag && !moving && 'transition-transform duration-[var(--dur-short)] ease-[var(--ease-out)]',
+          moving && 'z-[3] shadow-[var(--shadow-popover)]',
+          lifted === key && 'shadow-[inset_0_0_0_1px_var(--color-primary)]',
+        )}
+        key={key}
+        style={{ transform: moving ? `translateY(${drag.dy}px)` : shift ? `translateY(${shift}px)` : undefined }}
+      >
+        {render(item, index)}
+        {/* In the room before the row, so its icon stays in line; a finger takes it by the icon too. */}
+        <button
+          aria-label={t('network.panel.reorder', { name: nameOf(item) })}
+          aria-pressed={lifted === key}
+          className='absolute inset-y-0 start-0 grid w-3 cursor-grab touch-none place-items-center rounded-[4px] text-[var(--color-text-faint)] outline-none hover:text-muted-foreground focus-visible:bg-[var(--color-hover)] active:cursor-grabbing pointer-coarse:after:absolute pointer-coarse:after:inset-y-0 pointer-coarse:after:start-0 pointer-coarse:after:w-10'
+          onBlur={() => setLifted(value => (value === key ? null : value))}
+          onKeyDown={event => keys(event, index, key)}
+          onPointerDown={event => down(event, index)}
+          type='button'
+        >
+          <GripVertical aria-hidden='true' className='size-3' />
+        </button>
+      </div>
+    );
+  });
 }
 
 /** A mark for sets losing entries to an earlier line: full in warning when nearly all go, a ring when some do. */
-function ConflictMark({ conflict, text }: { conflict: Conflict | undefined; text: string }) {
-  if (!conflict) return <span />;
+function ConflictMark({ conflict, text }: { conflict: Conflict; text: string }) {
   return (
-    <Hint label={text}>
+    <Hint className='flex-none after:absolute after:-inset-1.5 pointer-coarse:after:-inset-5' label={text}>
       <i
         aria-label={text}
         className={cn('size-1.5 rounded-full', conflict.full ? 'bg-[var(--color-warning)]' : 'shadow-[inset_0_0_0_1.5px_var(--color-warning)]')}
@@ -232,7 +236,7 @@ function GroupName({ actions, id, name }: { actions: TopologyActions; id: string
     <input
       aria-label={t('network.panel.groupName')}
       autoComplete='off'
-      className='-ms-1.5 h-8 min-w-0 flex-1 rounded-[var(--radius-control)] bg-transparent px-1.5 text-[15px] font-semibold outline-none select-text hover:bg-[var(--color-hover)] focus:shadow-[inset_0_0_0_1px_var(--color-border-strong)] pointer-coarse:text-base'
+      className='-ms-1.5 h-8 min-w-0 flex-1 rounded-[var(--radius-control)] bg-transparent px-1.5 text-ellipsis outline-none select-text hover:bg-[var(--color-hover)] focus:shadow-[inset_0_0_0_1px_var(--color-border-strong)] pointer-coarse:h-11'
       maxLength={64}
       onBlur={commit}
       onChange={(event) => {
@@ -255,48 +259,46 @@ function GroupName({ actions, id, name }: { actions: TopologyActions; id: string
 }
 
 /** A place: its lines in the order they are tried, what comes in, and for a group, its members. */
-function PlacePanel({ actions, id }: { actions: TopologyActions; id: string }) {
+function PlacePanel({ actions, place }: { actions: TopologyActions; place: Place }) {
   const { i18n, t } = useTranslation();
   const name = usePlaceName();
   const metaOf = usePlaceMeta();
+  const stateOf = useNodeState();
   const conflictText = useConflictText(actions);
   const { graph, model } = actions;
+  const { group, id } = place;
   const close = () => actions.pick(null);
-  const place = graph.place(id);
-  if (!place) return <Header onClose={close}>{null}</Header>;
-  const group = place.group;
-  const node = model.nodes.get(id);
+  const users = t('network.topology.users', { count: model.users.length });
+  // An imported node the saved routing does not use is only in the catalog.
+  const node: NetNode | undefined = place.kind === 'fleet' || place.kind === 'imported'
+    ? model.nodes.get(id) ?? { id, imported: place.kind === 'imported', name: place.name, online: true }
+    : undefined;
   const ruled = graph.ruled(id);
   const rest = graph.lines(id).find(line => line.rest);
   const incoming = graph.allLines().filter(line => line.to === id);
   const conflicts = actions.conflicts.filter(each => each.unit === id);
-  const users = model.users;
-  const language = i18n.language;
+  const namesOf = (line: Line) => line.sets.map(set => model.sets.get(set)?.name ?? set).join(t('common.listSeparator'));
   return (
     <>
-      <Header
-        actions={group ? <HeaderAction danger label={t('network.panel.ungroup')} onClick={() => actions.ungroup(id)}><Trash2 aria-hidden='true' /></HeaderAction> : null}
-        onClose={close}
-        open={place.kind === 'fleet' ? nodeWindowPath(id, 'overview') : undefined}
-      >
-        <PlaceMark model={model} place={place} />
-        {group
-          ? <GroupName actions={actions} id={id} key={group.name} name={group.name} />
-          : (
-              <>
-                <b className='min-w-0 truncate font-semibold'>{name(graph, id)}</b>
-                <span className='truncate text-compact text-muted-foreground'>{place.kind === 'client' ? '' : cityOf(node?.place, language)}</span>
-              </>
-            )}
-      </Header>
-      <div className='min-h-0 flex-1 overflow-y-auto border-t border-border pb-2 [scrollbar-width:none]'>
+      {node
+        ? <NodeHead node={node} onClose={close} />
+        : (
+            <PanelHead
+              actions={group ? <DeleteAction label={t('network.panel.ungroup')} onClick={() => actions.ungroup(id)} /> : null}
+              mark={<PlaceMark model={model} place={place} />}
+              onClose={close}
+              state={group ? t('network.topology.kind.group') : users}
+              title={group
+                ? <GroupName actions={actions} id={id} key={group.name} name={group.name} />
+                : name(graph, id)}
+            />
+          )}
+      <PanelBody rows>
         {group
           ? (
               <>
-                <div className={fieldRow}>
-                  <span className='text-muted-foreground'>{t('network.panel.way')}</span>
-                  <Trigger
-                    box
+                <div className='pt-2'>
+                  <Field
                     label={t('network.panel.way')}
                     onOpen={anchor => actions.menu(anchor, {
                       entries: (['select', 'urltest'] as const).map(mode => ({ label: t(`network.topology.mode.${mode}`), trail: t(`network.topology.modeHint.${mode}`), value: mode })),
@@ -307,213 +309,196 @@ function PlacePanel({ actions, id }: { actions: TopologyActions; id: string }) {
                     value={t(`network.topology.mode.${group.mode}`)}
                   />
                 </div>
-                <Section count={group.members.length} title={t('network.panel.members')}>
-                  <SortableRows
-                    items={group.members}
-                    keyOf={member => member}
-                    nameOf={member => graph.nameOf(member)}
-                    onMove={(from, to) => {
-                      const members = [...group.members];
-                      members.splice(to, 0, members.splice(from, 1)[0]!);
-                      actions.apply(changeGroup(graph.plan, id, { members }));
-                    }}
-                    render={(member, index, grip) => {
-                      const each = model.nodes.get(member);
-                      const offline = each !== undefined && !each.imported && !each.online;
-                      const memberPlace = graph.node(member);
-                      return (
-                        <div className={sortRow}>
-                          {grip}
-                          <Dot className='justify-self-center' offline={offline} />
-                          <span className='truncate'>{graph.nameOf(member)}</span>
-                          <span />
-                          <span className='text-xs text-muted-foreground'>
-                            {index === 0 && group.mode === 'select' ? `${t('network.panel.default')} · ` : ''}
-                            {memberPlace ? metaOf(model, memberPlace) : ''}
-                          </span>
-                          <RemoveButton label={t('network.panel.removeMember', { node: graph.nameOf(member) })} onClick={() => actions.leave(id, member)} />
-                        </div>
-                      );
-                    }}
-                  />
-                  <AddRow onOpen={anchor => actions.addMember(anchor, id)}>{t('network.panel.addMember')}</AddRow>
-                </Section>
+                <Part end={group.members.length} title={t('network.panel.members')}>
+                  <div className='px-1'>
+                    <SortableRows
+                      items={group.members}
+                      keyOf={member => member}
+                      nameOf={member => graph.nameOf(member)}
+                      onMove={(from, to) => {
+                        const members = [...group.members];
+                        members.splice(to, 0, members.splice(from, 1)[0]!);
+                        actions.apply(changeGroup(graph.plan, id, { members }));
+                      }}
+                      render={(member, index) => {
+                        const each = model.nodes.get(member);
+                        const tone = each ? stateOf(each).tone : 'imported';
+                        const memberPlace = graph.node(member);
+                        return (
+                          <div className={plainRow}>
+                            <StateMark className='justify-self-center' tone={tone} />
+                            <Name>{graph.nameOf(member)}</Name>
+                            <span className='flex items-center gap-2 text-xs text-muted-foreground'>
+                              {index === 0 && group.mode === 'select' ? <span>{t('network.panel.default')}</span> : null}
+                              <span className={cn(tone === 'off' && toneText.off)}>{memberPlace ? metaOf(model, memberPlace) : ''}</span>
+                              <RemoveAction label={t('network.panel.removeMember', { node: graph.nameOf(member) })} onClick={() => actions.leave(id, member)} />
+                            </span>
+                          </div>
+                        );
+                      }}
+                    />
+                    <AddRow onOpen={anchor => actions.addMember(anchor, id)}>{t('network.panel.addMember')}</AddRow>
+                  </div>
+                </Part>
               </>
             )
           : null}
         {graph.routes(id)
           ? (
-              <Section end={<Hint label={t('network.panel.orderTip')}><span className='pe-1.5 font-normal'>{t('network.panel.outOrder')}</span></Hint>} title={t('network.panel.out')}>
-                <SortableRows
-                  items={ruled}
-                  keyOf={line => line.key}
-                  nameOf={line => line.sets.map(set => model.sets.get(set)?.name ?? set).join(t('common.listSeparator'))}
-                  onMove={(from, to) => actions.reorder(id, from, to)}
-                  render={(line, _index, grip) => {
-                    const conflict = worst(conflicts, each => each.line === line.key);
-                    const names = line.sets.map(set => model.sets.get(set)?.name ?? set).join(t('common.listSeparator'));
-                    return (
-                      <div className={lineRow}>
-                        {grip}
-                        <SetIcon className='size-4 text-[var(--color-text-secondary)]' icon={model.sets.get(line.sets[0]!)?.icon} />
-                        <button className='min-w-0 cursor-pointer truncate rounded-[4px] text-start outline-none hover:underline hover:decoration-[var(--color-text-faint)] hover:underline-offset-3 focus-visible:underline' onClick={() => actions.pick({ key: line.key, kind: 'line' })} type='button'>
-                          {names}
-                        </button>
-                        <ConflictMark conflict={conflict} text={conflict ? conflictText(conflict) : ''} />
-                        <Trigger
-                          label={t('network.panel.target')}
-                          onOpen={anchor => actions.menu(anchor, {
-                            align: 'end',
-                            entries: actions.targets(id, line.target),
-                            label: t('network.panel.target'),
-                            onPick: target => actions.moveLine(line, target),
-                            value: line.target,
-                          })}
-                          value={name(graph, line.to)}
-                        />
-                      </div>
-                    );
-                  }}
-                />
-                {rest
-                  ? (
-                      <div className={lineRow}>
-                        <span />
-                        <RestIcon />
-                        <span className='truncate'>{t(ruled.length > 0 ? 'network.topology.restTraffic' : 'network.topology.allTraffic')}</span>
-                        <span />
-                        <Trigger
-                          label={t('network.panel.restTarget')}
-                          onOpen={anchor => actions.menu(anchor, {
-                            align: 'end',
-                            entries: actions.targets(id, rest.target),
-                            label: t('network.panel.restTarget'),
-                            onPick: target => actions.setRest(id, target),
-                            value: rest.target,
-                          })}
-                          value={name(graph, rest.to)}
-                        />
-                      </div>
-                    )
-                  : null}
-                <AddRow onOpen={anchor => actions.addLine(anchor, id)}>{t('network.panel.addLine')}</AddRow>
-              </Section>
+              <Part end={<Hint label={t('network.panel.orderTip')}>{t('network.panel.outOrder')}</Hint>} title={t('network.panel.out')}>
+                <div className='px-1'>
+                  <SortableRows
+                    items={ruled}
+                    keyOf={line => line.key}
+                    nameOf={namesOf}
+                    onMove={(from, to) => actions.reorder(id, from, to)}
+                    render={(line) => {
+                      const conflict = worst(conflicts, each => each.line === line.key);
+                      return (
+                        <div className={cn(rowClass, panelRow, 'relative has-[[data-opens]:focus-visible]:bg-[var(--color-hover)]')}>
+                          <SetIcon className={setIcon} icon={model.sets.get(line.sets[0]!)?.icon} />
+                          <span className='flex min-w-0 items-center gap-2'>
+                            <button className='min-w-0 cursor-pointer truncate outline-none after:absolute after:inset-0' data-opens='' onClick={() => actions.pick({ key: line.key, kind: 'line' })} type='button'>
+                              {namesOf(line)}
+                            </button>
+                            {conflict ? <ConflictMark conflict={conflict} text={conflictText(conflict)} /> : null}
+                          </span>
+                          <Target
+                            label={t('network.panel.target')}
+                            onOpen={anchor => actions.menu(anchor, {
+                              align: 'end',
+                              entries: actions.targets(id, line.target),
+                              label: t('network.panel.target'),
+                              onPick: target => actions.moveLine(line, target),
+                              value: line.target,
+                            })}
+                            value={name(graph, line.to)}
+                          />
+                        </div>
+                      );
+                    }}
+                  />
+                  {rest
+                    ? (
+                        <div className={cn(plainRow, '[&>svg]:size-4 [&>svg]:text-[var(--color-text-secondary)]')}>
+                          <RestIcon />
+                          <span className='truncate'>{t(ruled.length > 0 ? 'network.topology.restTraffic' : 'network.topology.allTraffic')}</span>
+                          <Target
+                            label={t('network.panel.restTarget')}
+                            onOpen={anchor => actions.menu(anchor, {
+                              align: 'end',
+                              entries: actions.targets(id, rest.target),
+                              label: t('network.panel.restTarget'),
+                              onPick: target => actions.setRest(id, target),
+                              value: rest.target,
+                            })}
+                            value={name(graph, rest.to)}
+                          />
+                        </div>
+                      )
+                    : null}
+                  <AddRow onOpen={anchor => actions.addLine(anchor, id)}>{t('network.panel.addLine')}</AddRow>
+                </div>
+              </Part>
             )
           : null}
         {incoming.length > 0
           ? (
-              <Section count={incoming.length} title={t('network.panel.in')}>
-                {incoming.map(line => (
-                  <button className={cn(addRow, 'text-foreground')} key={line.key} onClick={() => actions.pick({ key: line.key, kind: 'line' })} type='button'>
-                    <ArrowRight aria-hidden='true' className='text-[var(--color-text-secondary)]' />
-                    <span className='min-w-0 truncate'>{t('network.panel.fromNode', { node: name(graph, line.unit) })}</span>
-                    <span className='ms-auto flex flex-none items-center gap-1.5 text-xs text-muted-foreground'>
-                      {line.sets.slice(0, 4).map(set => <SetIcon className='size-3.5 text-[var(--color-text-secondary)]' icon={model.sets.get(set)?.icon} key={set} />)}
-                      {line.sets.length > 4 ? `+${line.sets.length - 4}` : null}
-                      {line.rest ? <span>{t(line.count === 1 && line.sets.length === 0 ? 'network.topology.allTraffic' : 'network.topology.rest')}</span> : null}
-                    </span>
-                  </button>
-                ))}
-              </Section>
+              <Part end={incoming.length} title={t('network.panel.in')}>
+                <div className='px-1'>
+                  {incoming.map(line => (
+                    <button className={cn(rowClass, panelRow)} key={line.key} onClick={() => actions.pick({ key: line.key, kind: 'line' })} type='button'>
+                      <ArrowLeft aria-label={t('network.panel.from')} className='size-3.5 justify-self-center text-muted-foreground' />
+                      <Name>{name(graph, line.unit)}</Name>
+                      <span className='flex items-center gap-1.5 text-xs text-muted-foreground'>
+                        {line.sets.slice(0, 4).map(set => <SetIcon className='size-3.5 text-[var(--color-text-secondary)]' icon={model.sets.get(set)?.icon} key={set} />)}
+                        {line.sets.length > 4 ? `+${line.sets.length - 4}` : null}
+                        {line.rest ? <span>{t(line.count === 1 && line.sets.length === 0 ? 'network.topology.allTraffic' : 'network.topology.rest')}</span> : null}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </Part>
             )
           : null}
         {place.kind === 'client'
           ? (
-              <Section count={users.length} title={t('network.panel.users')}>
-                <div className='px-4 pb-1'>
-                  {users.map(user => (
-                    <div className='grid h-8 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-compact whitespace-nowrap' key={user.id}>
-                      <span className='truncate'>{user.key.label}</span>
-                      <span className='truncate text-xs text-muted-foreground'>{cityOf(user.place, language)}</span>
+              <Part end={model.users.length} title={t('network.panel.users')}>
+                <div className='px-1'>
+                  {model.users.map(user => (
+                    <div className={cn(plainRow, 'h-7 pointer-coarse:h-7')} key={user.id}>
+                      <StateMark className='justify-self-center' tone='user' />
+                      <Name>{user.key.label}</Name>
+                      <span className='text-xs text-muted-foreground'>{cityOf(user.place, i18n.language)}</span>
                     </div>
                   ))}
                 </div>
-              </Section>
+              </Part>
             )
           : null}
-        {place.kind === 'fleet' || place.kind === 'imported'
+        {node
           ? (
-              <Section title={t('network.panel.node')}>
-                <Facts
-                  rows={[
-                    place.kind === 'imported' && node?.pool ? [t('network.panel.protocol'), node.pool.protocol, true] : null,
-                    place.kind === 'imported' ? [t('network.panel.source'), graph.catalog.imported.get(id)?.source ?? '—'] : null,
-                    [t('network.panel.address'), node?.address ?? '—', true],
-                    node?.place?.organization || node?.place?.asn ? [t('network.panel.network'), <Carrier key='network' place={node.place} />] : null,
-                    node?.place ? [t('network.panel.place'), [placeName(node.place.city, language), placeName(node.place.country, language)].filter(Boolean).join(', ')] : null,
-                    place.kind === 'fleet' && !node?.online ? [t('network.panel.state'), t('network.legend.offline')] : null,
-                  ]}
-                />
-                <AddRow onOpen={anchor => actions.joinMenu(anchor, id)}>{t('network.panel.joinGroup')}</AddRow>
-              </Section>
+              <>
+                <NodeDetails className='mt-2 border-t border-border pt-2' imported={graph.catalog.imported.get(id)} node={node} />
+                <div className='px-1'>
+                  <AddRow onOpen={anchor => actions.joinMenu(anchor, id)}>{t('network.panel.joinGroup')}</AddRow>
+                </div>
+              </>
             )
           : null}
-      </div>
+      </PanelBody>
     </>
   );
 }
 
 /** A line: where it goes, when it is tried, and the rule sets that take it. */
-function LinePanel({ actions, lineKey }: { actions: TopologyActions; lineKey: string }) {
+function LinePanel({ actions, line }: { actions: TopologyActions; line: Line }) {
   const { t } = useTranslation();
   const name = usePlaceName();
   const conflictText = useConflictText(actions);
   const { graph, model } = actions;
-  const close = () => actions.pick(null);
-  const line = graph.line(lineKey);
-  if (!line) return <Header onClose={close}>{null}</Header>;
   const ruled = graph.ruled(line.unit);
   const index = ruled.findIndex(each => each.key === line.key);
   const links = linksOf(graph, model, line);
+  const link = links.length === 1 ? links[0] : undefined;
   const conflicts = actions.conflicts.filter(each => each.line === line.key);
   // The sets that reach this place and follow its rest, as no line here names them.
   const named = new Set(ruled.flatMap(each => each.sets));
   const reaches = (set: string) => line.unit === CLIENT || graph.pathOf(set).places.has(line.unit);
   const falls = [...model.sets.values()].filter(set => !named.has(set.id) && reaches(set.id));
   const problems = links.filter(link => link.problem);
-  const removable = line.sets.length > 0 || line.target !== 'direct';
+  const removable = line.sets.length > 0 || line.target !== DIRECT;
   return (
     <>
-      <Header
-        actions={removable ? <HeaderAction danger label={t('network.panel.deleteLine')} onClick={() => actions.unlink(line)}><Trash2 aria-hidden='true' /></HeaderAction> : null}
-        onClose={close}
-      >
-        <b className='min-w-0 truncate font-semibold'>{name(graph, line.unit)}</b>
-        <ArrowRight aria-label={t('network.panel.to')} className='size-4 flex-none text-muted-foreground' />
-        <b className='min-w-0 truncate font-semibold'>{name(graph, line.to)}</b>
-      </Header>
-      {links.length === 1
-        ? (
-            <Figures
-              items={[
-                [t('network.panel.latency'), <Latency key='latency' link={links[0]!} />],
-                [t('network.panel.loss'), <Loss key='loss' link={links[0]!} />],
-                [t('network.panel.live'), <LinkTraffic key='live' link={links[0]!} />],
-              ]}
-            />
-          )
-        : <div className='border-t border-border' />}
-      <div className='min-h-0 flex-1 overflow-y-auto pb-2 [scrollbar-width:none]'>
-        <div className={fieldRow}>
-          <span className='text-muted-foreground'>{t('network.panel.target')}</span>
-          <Trigger
-            box
+      <LinkHead
+        actions={removable ? <DeleteAction label={t('network.panel.deleteLine')} onClick={() => actions.unlink(line)} /> : null}
+        from={name(graph, line.unit)}
+        link={link}
+        model={model}
+        onClose={() => actions.pick(null)}
+        to={name(graph, line.to)}
+      />
+      {link ? <LinkHeadline link={link} /> : null}
+      <PanelBody rows>
+        {problems.map(link => (
+          <p className='px-4 pt-2 text-compact text-[var(--color-text-secondary)]' key={link.key}>
+            {t(`network.problem.${link.problem!}`, { from: graph.nameOf(link.from), node: graph.nameOf(link.to) })}
+          </p>
+        ))}
+        <div className='pt-2'>
+          <Field
             label={t('network.panel.target')}
             onOpen={anchor => actions.menu(anchor, {
               entries: actions.targets(line.unit, line.target),
               label: t('network.panel.target'),
-              onPick: target => actions.moveLine(line, target),
+              onPick: target => actions.moveLine(line, target, true),
               value: line.target,
             })}
             value={name(graph, line.to)}
           />
-        </div>
-        {ruled.length > 1 && index >= 0
-          ? (
-              <div className={fieldRow}>
-                <span className='text-muted-foreground'>{t('network.panel.order')}</span>
-                <Trigger
-                  box
+          {ruled.length > 1 && index >= 0
+            ? (
+                <Field
                   label={t('network.panel.order')}
                   onOpen={anchor => actions.menu(anchor, {
                     entries: [
@@ -531,160 +516,94 @@ function LinePanel({ actions, lineKey }: { actions: TopologyActions; lineKey: st
                   })}
                   value={t('network.panel.orderValue', { count: ruled.length, index: index + 1 })}
                 />
-              </div>
-            )
-          : null}
-        {problems.map(link => (
-          <p className='px-4 pt-3 text-compact text-[var(--color-warning-text)]' key={link.key}>
-            {t(`network.problem.${link.problem!}`, { from: graph.nameOf(link.from), node: graph.nameOf(link.to) })}
-          </p>
-        ))}
-        <Section count={line.sets.length} title={t('network.panel.sets')}>
-          {line.sets.map((id) => {
-            const set = model.sets.get(id);
-            const conflict = worst(conflicts, each => each.set === id);
-            return (
-              <div className='grid h-10 grid-cols-[1rem_minmax(0,1fr)_auto_1.75rem] items-center gap-2.5 ps-4 pe-2 text-compact whitespace-nowrap pointer-coarse:grid-cols-[1rem_minmax(0,1fr)_auto_2.5rem]' key={id}>
-                <SetIcon className='size-4 text-[var(--color-text-secondary)]' icon={set?.icon} />
-                <span className='truncate'>{set?.name ?? id}</span>
-                {conflict
-                  ? (
-                      <Hint label={conflictText(conflict)}>
-                        <span className={cn('text-xs', conflict.full ? 'text-[var(--color-warning-text)]' : 'text-muted-foreground')}>
-                          {t('network.panel.takenBy', { count: conflict.count, target: name(graph, conflict.to) })}
-                        </span>
-                      </Hint>
-                    )
-                  : <span className={cn('text-xs text-muted-foreground tabular-nums', dataFace)}>{(actions.totals.get(id) ?? 0).toLocaleString()}</span>}
-                <RemoveButton label={t('network.panel.removeSet', { set: set?.name ?? id })} onClick={() => actions.dropSet(line.unit, id)} />
-              </div>
-            );
-          })}
-          {line.rest
-            ? (
-                <div className='grid h-10 grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2.5 ps-4 pe-4 text-compact whitespace-nowrap [&>svg]:size-4 [&>svg]:text-[var(--color-text-secondary)]'>
-                  <RestIcon />
-                  <span className='truncate'>{t(line.sets.length > 0 || line.count > 1 ? 'network.topology.restTraffic' : 'network.topology.allTraffic')}</span>
-                  {falls.length > 0
-                    ? (
-                        <Hint label={t('network.panel.includesTip', { names: falls.map(set => set.name).join(t('common.listSeparator')) })}>
-                          <span className='text-xs text-muted-foreground'>{t('network.panel.includes', { count: falls.length })}</span>
-                        </Hint>
-                      )
-                    : <span />}
-                </div>
               )
             : null}
-          <AddRow onOpen={anchor => actions.addSet(anchor, line)}>{t('network.panel.addSet')}</AddRow>
-        </Section>
-      </div>
+        </div>
+        <Part end={line.sets.length} title={t('network.panel.sets')}>
+          <div className='px-1'>
+            {line.sets.map((id) => {
+              const set = model.sets.get(id);
+              const conflict = worst(conflicts, each => each.set === id);
+              return (
+                <div className={cn(plainRow, 'grid-cols-[1rem_minmax(45%,1fr)_auto]')} key={id}>
+                  <SetIcon className={setIcon} icon={set?.icon} />
+                  <span className='truncate'>{set?.name ?? id}</span>
+                  <span className='flex min-w-0 items-center gap-2 text-xs text-muted-foreground'>
+                    {conflict
+                      ? (
+                          <Hint className='min-w-0' label={conflictText(conflict)}>
+                            <span className={cn('truncate', conflict.full && toneText.warn)}>
+                              {t('network.panel.takenBy', { count: conflict.count, target: name(graph, conflict.to) })}
+                            </span>
+                          </Hint>
+                        )
+                      : <span className={cn(dataFace, 'tabular-nums')}>{(actions.totals.get(id) ?? 0).toLocaleString()}</span>}
+                    <RemoveAction label={t('network.panel.removeSet', { set: set?.name ?? id })} onClick={() => actions.dropSet(line.unit, id)} />
+                  </span>
+                </div>
+              );
+            })}
+            {line.rest
+              ? (
+                  <div className={cn(plainRow, '[&>svg]:size-4 [&>svg]:text-[var(--color-text-secondary)]')}>
+                    <RestIcon />
+                    <span className='truncate'>{t(line.sets.length > 0 || line.count > 1 ? 'network.topology.restTraffic' : 'network.topology.allTraffic')}</span>
+                    {falls.length > 0
+                      ? (
+                          <Hint label={t('network.panel.includesTip', { names: falls.map(set => set.name).join(t('common.listSeparator')) })}>
+                            <span className='text-xs text-muted-foreground'>{t('network.panel.includes', { count: falls.length })}</span>
+                          </Hint>
+                        )
+                      : null}
+                  </div>
+                )
+              : null}
+            <AddRow onOpen={anchor => actions.addSet(anchor, line)}>{t('network.panel.addSet')}</AddRow>
+          </div>
+        </Part>
+      </PanelBody>
     </>
   );
 }
 
-/** Where traffic goes, stop by stop: the places, and on each hop the set or the rest that takes it. */
-export function Chain({ onStop, stops }: {
-  onStop?: (id: string) => void;
-  stops: { id: string; name: string; stop: boolean; hop?: ReactNode }[];
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className='flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-border px-4 py-2 text-compact first:border-t-0'>
-      {stops.map((each, index) => (
-        <span className='contents' key={each.id}>
-          {index > 0
-            ? (
-                <>
-                  {each.hop}
-                  <ArrowRight aria-label={t('network.panel.to')} className='size-3.5 flex-none text-[var(--color-text-faint)]' />
-                </>
-              )
-            : null}
-          {each.stop && onStop
-            ? <button className='cursor-pointer rounded-[4px] px-1 outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)]' onClick={() => onStop(each.id)} type='button'>{each.name}</button>
-            : <span className={cn('px-1', !each.stop && 'text-muted-foreground')}>{each.name}</span>}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** One route's stops, from the client to where it leaves. */
-function useStops(actions: TopologyActions) {
-  const { t } = useTranslation();
-  const name = usePlaceName();
-  const { graph, model } = actions;
-  return (route: Stop[]) => route.map((stop) => {
-    let hop: ReactNode = null;
-    if (stop.set) {
-      const set = model.sets.get(stop.set);
-      hop = <Hint label={set?.name ?? stop.set}><SetIcon className='size-3.5 text-[var(--color-text-secondary)]' icon={set?.icon} /></Hint>;
-    } else if (stop.rest && stop.from) {
-      hop = <span className='text-xs text-muted-foreground'>{t(graph.lines(stop.from).length > 1 ? 'network.topology.rest' : 'network.topology.allTraffic')}</span>;
-    }
-    return { hop, id: stop.id, name: name(graph, stop.id), stop: stubOf(stop.id) === null };
-  });
-}
-
 /** Where one rule set's traffic, the rest, or a traced address goes. */
-function RoutePanel({ actions, route, rules }: {
-  actions: TopologyActions;
-  route: RouteFocus;
-  rules: Rules | undefined;
-}) {
-  const { i18n, t } = useTranslation();
+function RoutePanel({ actions, route }: { actions: TopologyActions; route: RouteFocus }) {
+  const { t } = useTranslation();
   const name = usePlaceName();
-  const stopsOf = useStops(actions);
   const { graph, model } = actions;
   const close = () => actions.route(null);
-  const language = i18n.language;
-  let walk: Walk;
-  let title: string;
-  let icon: ReactNode;
-  if (route.kind === 'set') {
-    const set = route.set === '*' ? undefined : model.sets.get(route.set);
-    walk = graph.pathOf(route.set);
-    title = set?.name ?? t('network.filter.rest');
-    icon = set ? <SetIcon className='size-4 flex-none text-[var(--color-text-secondary)]' icon={set.icon} /> : <Route aria-hidden='true' className='size-4 flex-none text-[var(--color-text-secondary)]' />;
-  } else {
-    walk = graph.traceOf(route.trace.matches.map(match => match.set_id));
-    title = route.trace.target;
-    icon = <Route aria-hidden='true' className='size-4 flex-none text-[var(--color-text-secondary)]' />;
+  const way = (walk: Walk) => ({
+    hops: (walk.routes[0] ?? []).slice(1).map((stop): Hop => ({
+      from: stop.from!, set: stop.set, to: stubOf(stop.id)?.end ?? stop.id,
+    })),
+    model,
+    nameOf: (id: string) => name(graph, id),
+    onStop: (id: string) => actions.pick({ id, kind: 'node' as const }),
+    opens: (id: string) => id !== DIRECT && id !== REJECT,
+    splits: (unit: string) => graph.ruled(unit).length > 0,
+  });
+  if (route.kind === 'trace') {
+    const { trace } = route;
+    const walk = graph.traceOf(trace.matches.map(match => match.set_id));
+    return <TracePanel {...way(walk)} onClose={close} trace={trace} />;
   }
-  const conflicts = route.kind === 'set' ? actions.conflicts.filter(each => each.set === route.set) : [];
-  const trace = route.kind === 'trace' ? route.trace : null;
-  const matched = trace?.matches[0];
+  const set = route.set === '*' ? undefined : model.sets.get(route.set);
+  const conflicts = actions.conflicts.filter(each => each.set === route.set);
   return (
     <>
-      <Header onClose={close}>
-        {icon}
-        <b className={cn('min-w-0 truncate font-semibold', trace && cn(dataFace, 'text-sm'))}>{title}</b>
-      </Header>
-      <div className='min-h-0 flex-1 overflow-y-auto border-t border-border pb-2 [scrollbar-width:none]'>
-        {trace
-          ? (
-              <Facts
-                rows={[
-                  [t('network.trace.matched'), matched ? model.sets.get(matched.set_id)?.name ?? rules?.sets.find(set => set.id === matched.set_id)?.name ?? matched.set_id : t('network.trace.noSet')],
-                  matched?.line ? [t(`rules.kind.${matched.line.kind}`), matched.line.value, true] : null,
-                  matched?.list ? [t('rules.kind.list'), matched.list, true] : null,
-                  [t('network.trace.address'), trace.address ?? '—', true],
-                  trace.place ? [t('network.panel.place'), [placeName(trace.place.city, language), placeName(trace.place.country, language)].filter(Boolean).join(', ')] : null,
-                  trace.place?.organization || trace.place?.asn ? [t('network.panel.network'), <Carrier key='network' place={trace.place} />] : null,
-                ]}
-              />
-            )
-          : null}
-        <Section title={t('network.panel.route')}>
-          {walk.routes.map(each => (
-            <Chain key={each.map(stop => stop.id).join('>')} onStop={id => actions.pick({ id, kind: 'node' })} stops={stopsOf(each)} />
-          ))}
-        </Section>
+      <PanelHead
+        mark={set ? <SetIcon className={cn(setIcon, 'flex-none')} icon={set.icon} /> : undefined}
+        onClose={close}
+        state={set ? t('rules.count', { count: actions.totals.get(set.id) ?? 0 }) : undefined}
+        title={set?.name ?? t('network.filter.rest')}
+      />
+      <PanelBody rows>
+        <RouteChain {...way(graph.pathOf(route.set))} />
         {conflicts.length > 0
           ? (
-              <Section title={t('network.panel.takenTitle')}>
+              <Part title={t('network.panel.takenTitle')}>
                 {conflicts.map(conflict => (
-                  <p className={cn('px-4 pb-2 text-compact', conflict.full ? 'text-[var(--color-warning-text)]' : 'text-muted-foreground')} key={`${conflict.unit}:${conflict.by}`}>
+                  <p className={cn('px-4 pb-2 text-compact', conflict.full ? toneText.warn : 'text-muted-foreground')} key={`${conflict.unit}:${conflict.by}`}>
                     {t('network.panel.takenNote', {
                       by: model.sets.get(conflict.by)?.name ?? conflict.by,
                       count: conflict.count,
@@ -693,35 +612,41 @@ function RoutePanel({ actions, route, rules }: {
                     })}
                   </p>
                 ))}
-              </Section>
+              </Part>
             )
           : null}
-        {trace ? <p className='px-4 pt-3 text-xs text-[var(--color-text-faint)]'>{t('network.trace.resolver')}</p> : null}
-      </div>
+      </PanelBody>
     </>
   );
 }
 
 /** The one panel of the topology: a pick over a route, beside the sheet on wide screens and below it on phones. */
-export function TopologyPanel({ actions, pick, route, rules }: {
+export function TopologyPanel({ actions, pick, route }: {
   actions: TopologyActions;
+  /** What the graph has: the page lets go of what is gone. */
   pick: TopologyPick | null;
   route: RouteFocus | null;
-  rules: Rules | undefined;
 }) {
+  const { t } = useTranslation();
+  const name = usePlaceName();
+  const { graph, model } = actions;
+  let label: string | undefined;
   let body: ReactNode = null;
-  if (pick?.kind === 'node') body = <PlacePanel actions={actions} id={pick.id} key={pick.id} />;
-  else if (pick?.kind === 'line') body = <LinePanel actions={actions} key={pick.key} lineKey={pick.key} />;
-  else if (route) body = <RoutePanel actions={actions} route={route} rules={rules} />;
+  if (pick?.kind === 'node') {
+    label = name(graph, pick.id);
+    body = <PlacePanel actions={actions} key={pick.id} place={graph.place(pick.id)!} />;
+  } else if (pick?.kind === 'line') {
+    const line = graph.line(pick.key)!;
+    label = `${name(graph, line.unit)} → ${name(graph, line.to)}`;
+    body = <LinePanel actions={actions} line={line} />;
+  } else if (route) {
+    if (route.kind === 'trace') label = route.trace.target;
+    else label = model.sets.get(route.set)?.name ?? t('network.filter.rest');
+    body = <RoutePanel actions={actions} route={route} />;
+  }
   return (
-    <aside
-      className={cn(
-        'absolute z-10 flex cursor-auto flex-col overflow-hidden rounded-[var(--radius-window)] border border-border bg-popover shadow-[var(--shadow-popover)] select-text dark:border-t-[var(--color-border-strong)]',
-        'end-3 top-3 bottom-16 w-90 max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-16 max-sm:h-[46%] max-sm:w-auto',
-      )}
-      data-overlay
-    >
+    <Panel aria-label={label} className='max-h-[calc(100%-76px)] cursor-auto select-text max-sm:bottom-16 max-sm:h-[46%]' data-overlay=''>
       {body}
-    </aside>
+    </Panel>
   );
 }

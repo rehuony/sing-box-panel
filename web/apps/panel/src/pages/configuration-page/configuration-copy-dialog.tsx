@@ -6,8 +6,7 @@ import { Button } from '@shared/components/ui/button';
 import { useDeferredValue, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { ArrowLeftRight, CircleCheck, Copy, Search, Server } from 'lucide-react';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
+import { ArrowLeftRight, CircleCheck, Copy, Server } from 'lucide-react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
@@ -15,6 +14,7 @@ import type { FleetNode } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
+import { SearchField } from '@/components/search-field';
 import { LoadingState } from '@/components/loading-state';
 import { formatLogTimeCompact } from '@/utils/format-time';
 import { useCurrentNode } from '@/stores/current-node.store';
@@ -209,7 +209,7 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
         <span className='max-sm:sr-only'>{t('configuration.copy.action')}</span>
       </Button>
       <Dialog onOpenChange={setOpen} open={open}>
-        <DialogContent className='flex h-[min(44rem,calc(100dvh-2rem))] flex-col overflow-hidden max-sm:gap-4 max-sm:p-4' initialFocus={titleRef} size='workspace'>
+        <DialogContent className='flex h-[min(44rem,calc(100dvh-2rem))] flex-col overflow-hidden max-sm:gap-4 max-sm:[--dialog-inset:1rem]' initialFocus={titleRef} size='workspace'>
           <DialogHeader>
             <DialogTitle className='outline-none' ref={titleRef} tabIndex={-1}>{t('configuration.copy.title')}</DialogTitle>
             <DialogDescription>{t('configuration.copy.description', { name: node.name })}</DialogDescription>
@@ -217,17 +217,9 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
           {/* From 768px the nodes sit beside the difference; below it one select picks the node above it. */}
           <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-4 max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:gap-3'>
             <div className='flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card max-md:hidden'>
-              <InputGroup className='h-10 flex-none rounded-none border-0 border-b bg-transparent has-[[data-slot=input-group-control]:focus-visible]:border-b-primary dark:bg-transparent'>
-                <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
-                <InputGroupInput
-                  aria-label={t('configuration.copy.search')}
-                  autoComplete='off'
-                  onChange={event => setSearch(event.target.value)}
-                  onKeyDown={navigate}
-                  placeholder={t('configuration.copy.search')}
-                  value={search}
-                />
-              </InputGroup>
+              <div className='flex h-10 flex-none items-center border-b px-1'>
+                <SearchField label={t('configuration.copy.search')} onKeyDown={navigate} onValueChange={setSearch} value={search} />
+              </div>
               {list}
             </div>
             <Select<string>

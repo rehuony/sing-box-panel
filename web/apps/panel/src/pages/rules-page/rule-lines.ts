@@ -67,16 +67,28 @@ function listSource(value: string): string | null {
   }
 }
 
+/** A bare value read as one kind. */
+function plainValue(kind: LineKind, text: string): string | null {
+  switch (kind) {
+    case 'domain':
+    case 'domain_suffix': return domain(text);
+    case 'domain_keyword': return keyword(text);
+    case 'ip_cidr': return range(text);
+    case 'list': return listSource(text);
+  }
+}
+
 /**
  * Reads one line of pasted text into a rule line: a classic rule (DOMAIN,
  * DOMAIN-SUFFIX, DOMAIN-KEYWORD, IP-CIDR, RULE-SET, GEOSITE, GEOIP), a list
  * source, a link, an address or range, a domain with a `+.`, `*.` or `.`
  * prefix for its subdomains, or a bare domain, which takes its subdomains
- * too. A YAML list marker and quotes around the line are removed; blank
- * lines and comments read as nothing, and a line that is none of these as
- * null.
+ * too. A line that names no type of its own reads as `plain` when it is
+ * given: a bare value is then that kind or nothing. A YAML list marker and
+ * quotes around the line are removed; blank lines and comments read as
+ * nothing, and a line that is none of these as null.
  */
-export function readLine(raw: string): RuleLine | 'blank' | null {
+export function readLine(raw: string, plain?: LineKind): RuleLine | 'blank' | null {
   let text = raw.trim().replace(/^-\s+/, '');
   if (text.length > 1 && (text[0] === '"' || text[0] === '\'') && text.at(-1) === text[0]) text = text.slice(1, -1).trim();
   if (!text || text.startsWith('#') || text.startsWith('//')) return 'blank';
@@ -103,10 +115,11 @@ export function readLine(raw: string): RuleLine | 'blank' | null {
     return make(kind, kind === 'domain_keyword' ? keyword(prefixed[2]!) : domain(prefixed[2]!));
   }
   if (/^(?:geosite|geoip):/i.test(text) || /^https?:\/\//i.test(text)) return make('list', listSource(text));
-  const address = range(text);
-  if (address) return { kind: 'ip_cidr', value: address };
   const suffix = /^(?:\+|\*)?\.(.+)$/.exec(text);
   if (suffix) return make('domain_suffix', domain(suffix[1]!));
+  if (plain) return make(plain, plainValue(plain, text));
+  const address = range(text);
+  if (address) return { kind: 'ip_cidr', value: address };
   if (text.includes('.')) return make('domain_suffix', domain(text));
   return make('domain_keyword', keyword(text));
 }
@@ -118,12 +131,12 @@ export interface ReadLines {
 }
 
 /** Reads pasted text, one rule line per line; a repeated line is kept once. */
-export function readLines(text: string): ReadLines {
+export function readLines(text: string, plain?: LineKind): ReadLines {
   const lines: RuleLine[] = [];
   const refused: number[] = [];
   const seen = new Set<string>();
   text.split(/\r?\n/).forEach((raw, index) => {
-    const line = readLine(raw);
+    const line = readLine(raw, plain);
     if (line === 'blank') return;
     if (line === null) {
       refused.push(index + 1);
@@ -156,4 +169,42 @@ export function selectLine(view: EditorView | null, line: number) {
   const at = view.state.doc.line(Math.min(line, view.state.doc.lines));
   view.dispatch({ selection: { anchor: at.from, head: at.to }, scrollIntoView: true });
   view.focus();
+}
+
+/** How a line that names no type of its own reads: as its value suggests, or as one kind. */
+export type PlainKind = LineKind | 'auto';
+
+/** One typed line: blank, adding lines, holding only lines the set has, or not readable. */
+export interface TypedLine {
+  /** How many of its values the set or an earlier line already has. */
+  repeats: number;
+  /** The new lines it adds. */
+  lines: RuleLine[];
+  state: 'blank' | 'new' | 'held' | 'unread';
+}
+
+/**
+ * Reads typed text line by line against the lines a set holds. A line with
+ * no comma may hold several values apart by spaces; with lists only, a line
+ * that is not a list does not read.
+ */
+export function readTyped(text: string, plain: PlainKind, held: ReadonlySet<string>, listsOnly = false): TypedLine[] {
+  const seen = new Set(held);
+  return text.split(/\r?\n/).map((raw): TypedLine => {
+    if (readLine(raw) === 'blank') return { state: 'blank', lines: [], repeats: 0 };
+    const lines: RuleLine[] = [];
+    let repeats = 0;
+    for (const part of raw.includes(',') ? [raw] : raw.trim().split(/\s+/)) {
+      const line = readLine(part, plain === 'auto' ? undefined : plain);
+      if (line === null || (line !== 'blank' && listsOnly && line.kind !== 'list')) return { state: 'unread', lines: [], repeats: 0 };
+      if (line === 'blank') continue;
+      if (seen.has(lineKey(line))) {
+        repeats += 1;
+        continue;
+      }
+      seen.add(lineKey(line));
+      lines.push(line);
+    }
+    return { state: lines.length > 0 ? 'new' : 'held', lines, repeats };
+  });
 }

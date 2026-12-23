@@ -16,6 +16,7 @@ import { queries } from '@/api/queries';
 import { fleetTags } from '@/utils/panel-commands';
 import { fleetFigures } from '@/utils/fleet-summary';
 import { useApiClient } from '@/api/api-client-context';
+import { SearchField } from '@/components/search-field';
 import { SelectField } from '@/components/select-field';
 import { useFleetView } from '@/stores/fleet-view.store';
 import { LoadingState } from '@/components/loading-state';
@@ -25,7 +26,7 @@ import { AddNodeAction } from '@/components/enrollment-dialog';
 import { useCommandSession } from '@/stores/command-session.store';
 import { RegionError, RegionState } from '@/components/region-state';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
-import { StripAction, StripDivider, StripSearch, TitleStrip } from '@/components/title-strip';
+import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 
 import { NodePane } from './node-pane';
 import { FleetFigures } from './fleet-figures';
@@ -207,8 +208,9 @@ export function FleetPage({ sectionTabs }: {
       <TitleStrip>
         {/* Filters at the start, then search filling the room between the dividers, then the actions. */}
         {sectionTabs}
-        {/* Below 48rem the tabs keep the first line and the rest the second; no divider starts a line. */}
-        <div className='flex min-w-0 flex-1 items-center gap-2 max-md:basis-full'>
+        {/* Below 48rem the tabs keep the first line and the rest the second, a phone giving the search
+            its own; no divider starts a line. */}
+        <div className='flex min-w-0 flex-1 items-center gap-2 max-md:basis-full max-sm:flex-wrap max-sm:gap-y-1'>
           <StripDivider className='max-md:hidden' />
           <Select<FleetStateFilter>
             items={FILTERS.map(value => ({ value, label: value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`) }))}
@@ -246,8 +248,8 @@ export function FleetPage({ sectionTabs }: {
                 </>
               )
             : null}
-          <StripSearch label={t('fleet.search')} onValueChange={value => setFilter({ search: value })} value={search} />
-          <StripDivider />
+          <SearchField className='max-sm:order-last max-sm:basis-full' label={t('fleet.search')} onValueChange={value => setFilter({ search: value })} value={search} />
+          <StripDivider className='max-sm:hidden' />
           <StripAction
             aria-pressed={selecting}
             icon={<ListChecks aria-hidden='true' data-icon='inline-start' />}

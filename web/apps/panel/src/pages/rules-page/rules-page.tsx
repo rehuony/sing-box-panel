@@ -72,6 +72,8 @@ export function RulesPage() {
   const { loading, matches } = useRuleSetMatches(draft.sets, statuses, visible);
   const [selected, setSelected] = useState<string | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
+  // A blank set opens with its name ready to type.
+  const [naming, setNaming] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'library' | 'import' | null>(null);
   const [textInvalid, setTextInvalid] = useState(false);
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(() => new Set());
@@ -115,18 +117,21 @@ export function RulesPage() {
     if (key === current || !canLeave()) return;
     setSelected(key);
     setFocus(null);
+    setNaming(null);
   }
 
   function found(key: string, entry: Entry | null) {
     if (!canLeave()) return;
     setSelected(key);
     setFocus(value => ({ key, entry: entry && entryKey(entry), token: (value?.token ?? 0) + 1 }));
+    setNaming(null);
   }
 
   function addSets(next: DraftSet[], after?: string) {
     draft.addSets(next, after);
     setSelected(next.at(-1)!.key);
     setFocus(null);
+    setNaming(null);
   }
 
   function addLibrary(picked: { set: LibrarySet; name: string }[]) {
@@ -145,7 +150,9 @@ export function RulesPage() {
 
   function addBlank() {
     if (!canLeave()) return;
-    addSets([{ key: crypto.randomUUID(), id: '', name: freeName(t('rules.newSet'), taken), icon: DEFAULT_RULE_SET_ICON, lines: [] }]);
+    const key = crypto.randomUUID();
+    addSets([{ key, id: '', name: freeName(t('rules.newSet'), taken), icon: DEFAULT_RULE_SET_ICON, lines: [] }]);
+    setNaming(key);
   }
 
   function duplicate(source: DraftSet) {
@@ -206,11 +213,13 @@ export function RulesPage() {
         onDelete={() => remove(set)}
         onDuplicate={() => duplicate(set)}
         onRefresh={source => !refresh.isPending && refresh.mutate([source])}
+        onRenameEnd={() => setNaming(null)}
         onRoute={() => route(set)}
         onTextInvalid={setTextInvalid}
         refreshing={refreshing}
         set={set}
         sets={sets}
+        startRenaming={naming === set.key}
         statuses={statuses}
         takenNames={taken.filter(name => name !== set.name)}
       />
@@ -255,6 +264,7 @@ export function RulesPage() {
               <RuleSetRail
                 count={count}
                 current={current}
+                failed={[...statuses.values()].filter(list => list.last_error).length}
                 lastFetched={lastFetched}
                 listCount={statuses.size}
                 onBlank={addBlank}

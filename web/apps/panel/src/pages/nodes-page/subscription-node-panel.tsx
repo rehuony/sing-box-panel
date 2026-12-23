@@ -15,13 +15,14 @@ import { ApiRequestError } from '@/api/api-client';
 import { compareText } from '@/utils/compare-text';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
+import { SearchField } from '@/components/search-field';
 import { SelectField } from '@/components/select-field';
 import { useSavedOrder } from '@/hooks/use-saved-order';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { describeRequestError } from '@/components/error-notice';
+import { StripAction, StripDivider } from '@/components/title-strip';
 import { SortContext, useDraggedId, useSortWindow } from '@/components/sortable';
-import { StripAction, StripDivider, StripSearch } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { Rail, RailCount, RailHeading, RailItem, RailItemOverlay } from '@/components/rail';
 
@@ -237,7 +238,7 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
             variant='flat'
           />
           <StripDivider className='max-sm:hidden' />
-          <StripSearch className='max-sm:order-last max-sm:basis-full' label={t('subscriptions.pool.search')} onValueChange={setSearch} value={search} />
+          <SearchField className='max-sm:order-last max-sm:basis-full' label={t('subscriptions.pool.search')} onValueChange={setSearch} value={search} />
           <StripDivider />
           <StripAction
             icon={<CirclePlus aria-hidden='true' data-icon='inline-start' />}

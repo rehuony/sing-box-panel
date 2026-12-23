@@ -2,13 +2,12 @@ import { useRef } from 'react';
 import { cn } from '@shared/lib/utils';
 import { CSS } from '@dnd-kit/utilities';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@shared/components/ui/button';
-import { formatDateTime } from '@shared/lib/format-time';
+import { BookOpen, Cloud, FileDown, Plus, RefreshCw } from 'lucide-react';
 import { useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { BookOpen, ChevronDown, FileDown, Plus, RefreshCw } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
+import { formatDateTime, formatShortDateTime } from '@shared/lib/format-time';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 
+import { IconAction } from '@/components/icon-action';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 import { dropSlot, SortContext } from '@/components/sortable';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
@@ -52,11 +51,13 @@ function SetItem({ count, current, onPick, set }: {
 /**
  * The rule sets in the user's own order, each with how many entries it
  * holds; a set drags into another place with the mouse or a held touch, and
- * F2 picks it up. Below them, new sets from the library, blank or from
- * pasted rule text, and the subscribed lists downloaded again now.
+ * F2 picks it up. Below them, how many lists the sets subscribe to and when
+ * they last downloaded, marked while one failed, then updating them now and
+ * a new set, blank, from the library or from pasted rule text.
  */
 export function RuleSetRail({
-  count, current, lastFetched, listCount, onBlank, onImport, onLibrary, onMove, onPick, onRefresh, refreshing, sets,
+  count, current, failed, lastFetched, listCount, onBlank, onImport, onLibrary, onMove, onPick, onRefresh, refreshing,
+  sets,
 }: {
   sets: readonly DraftSet[];
   current: string | null;
@@ -65,6 +66,8 @@ export function RuleSetRail({
   listCount: number;
   /** When the lists were last downloaded. */
   lastFetched: string | undefined;
+  /** The lists whose last download failed. */
+  failed: number;
   refreshing: boolean;
   onPick: (key: string) => void;
   onMove: (from: string, to: string) => void;
@@ -77,20 +80,46 @@ export function RuleSetRail({
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en';
   // A drop must not also pick the set under the pointer.
   const draggedRef = useRef(false);
-  const refreshLabel = listCount === 0
-    ? t('rules.noLists')
-    : lastFetched
+  let refreshLabel = t('rules.noLists');
+  let status = t('rules.listsNone');
+  if (refreshing) {
+    refreshLabel = status = t('rules.refreshing');
+  } else if (listCount > 0) {
+    refreshLabel = lastFetched
       ? t('rules.refreshOf', { count: listCount, time: formatDateTime(lastFetched, locale) })
       : t('rules.refreshNever', { count: listCount });
+    status = lastFetched
+      ? t('rules.listStatus', { count: listCount, time: formatShortDateTime(lastFetched, locale) })
+      : t('rules.listStatusNever', { count: listCount });
+  }
+  const failure = failed > 0 && !refreshing ? t('rules.listsFailed', { count: failed }) : '';
   const bottom = (
     <>
+      <span className='flex min-w-0 flex-1 items-center gap-1.5 ps-1.5 text-xs text-[var(--color-text-faint)] tabular-nums select-none'>
+        {/* The mark takes the icon's place, so the reading keeps its own. */}
+        <span aria-hidden='true' className='flex size-4 flex-none items-center justify-center'>
+          {failure ? <span className='size-1.5 rounded-full bg-[var(--color-warning)]' /> : <Cloud className='size-4' />}
+        </span>
+        <span className='min-w-0 truncate' role='status'>
+          {status}
+          {failure ? <span className='sr-only'>{`, ${failure}`}</span> : null}
+        </span>
+      </span>
+      <IconAction
+        aria-busy={refreshing || undefined}
+        label={failure ? `${failure} · ${refreshLabel}` : refreshLabel}
+        onClick={() => !refreshing && listCount > 0 && onRefresh()}
+        variant='flat'
+      >
+        <RefreshCw aria-hidden='true' className={cn(refreshing && 'motion-safe:animate-spin')} />
+      </IconAction>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button className='data-popup-open:bg-[var(--color-hover)]' size='sm' type='button' variant='flat' />}>
-          <Plus aria-hidden='true' data-icon='inline-start' />
-          {t('rules.new')}
-          <ChevronDown aria-hidden='true' className='text-[var(--color-text-faint)]' data-icon='inline-end' />
+        <DropdownMenuTrigger
+          render={<IconAction className='data-popup-open:bg-[var(--color-hover)] data-popup-open:text-foreground' label={t('rules.new')} variant='flat' />}
+        >
+          <Plus aria-hidden='true' />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='start' className='w-auto min-w-44' side='top'>
+        <DropdownMenuContent align='end' className='w-auto min-w-44' side='top'>
           <DropdownMenuItem onClick={onLibrary}>
             <BookOpen aria-hidden='true' />
             {t('rules.newMenu.library')}
@@ -105,24 +134,6 @@ export function RuleSetRail({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <span className='flex-1' />
-      <Tooltip>
-        <TooltipTrigger
-          render={(
-            <Button
-              aria-busy={refreshing || undefined}
-              onClick={() => !refreshing && listCount > 0 && onRefresh()}
-              size='sm'
-              type='button'
-              variant='flat'
-            />
-          )}
-        >
-          <RefreshCw aria-hidden='true' className={cn(refreshing && 'motion-safe:animate-spin')} data-icon='inline-start' />
-          {t('rules.refresh')}
-        </TooltipTrigger>
-        <TooltipContent>{refreshing ? t('rules.refreshing') : refreshLabel}</TooltipContent>
-      </Tooltip>
     </>
   );
   return (
