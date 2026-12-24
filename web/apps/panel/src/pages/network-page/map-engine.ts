@@ -67,6 +67,8 @@ export interface MapView {
   places: readonly Place[];
   /** Marks are to share or part at this scale. */
   onScale: (k: number) => void;
+  /** The camera scale relative to the whole network fitted into this window. */
+  onZoom: (zoom: number) => void;
   /** A panel is open; one whose content comes later counts as tall as it may get. */
   panel: 'growing' | 'open' | null;
   /** Where each link starts and ends, as longitudes. */
@@ -1120,6 +1122,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
       const to = hold({ ...camera, k: scaled(camera.k) });
       if (Math.abs(to.k - camera.k) + Math.abs(to.y - camera.y) * camera.k > 0.5) glideTo(to);
     }
+    live.current.onZoom(camera.k / first);
     lens = zooming() ? { ...camera } : snapped(camera, size);
     // Lights are placed on the screen, so a view that moved lands them.
     if (litAt && (litAt.k !== camera.k || litAt.x !== camera.x || litAt.y !== camera.y)) {

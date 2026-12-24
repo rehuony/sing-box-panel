@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { Catalog, Plan } from '@/pages/network-page/routing-graph';
 
-import { drawLines, heightOf, labelID, layoutSheet } from '@/pages/network-page/topology-layout';
 import { join, RoutingGraph, setRest, tidyPlan, ungroup, unlink } from '@/pages/network-page/routing-graph';
+import { drawLines, heightOf, keepPlaces, labelID, layoutSheet } from '@/pages/network-page/topology-layout';
 
 const catalog: Catalog = {
   fleet: new Map(['hk', 'jp', 'de', 'us'].map(id => [id, { name: id.toUpperCase() }])),
@@ -61,6 +61,34 @@ describe('routing graph', () => {
     expect(unlink(plan, 'client', 'jp').tables[0]).toEqual({ lines: [{ sets: ['video'], target: 'hk' }], rest: 'direct', unit: 'client' });
     expect(tidyPlan({ groups: [], tables: [{ lines: [{ sets: ['a'], target: 'hk' }, { sets: ['b', 'a'], target: 'hk' }], rest: 'direct', unit: 'us' }] }).tables)
       .toEqual([{ lines: [{ sets: ['a', 'b'], target: 'hk' }], rest: 'direct', unit: 'us' }]);
+  });
+
+  it('keeps a moved direct card independent of its rule and the other direct card', () => {
+    const graph = new RoutingGraph(plan, catalog);
+    const on = graph.onSheet(new Set());
+    const sheet = { cardHeight: () => 60, lines: graph.drawn(on), on };
+    const laid = layoutSheet(sheet);
+    const target = { x: 900, y: 420 };
+    const kept = keepPlaces(new Map(laid).set('jp~direct', target), laid, sheet);
+    expect(kept.get('jp~direct')).toEqual(target);
+    expect(kept.get('hk~direct')).toEqual(laid.get('hk~direct'));
+    expect(kept.get(labelID('jp>jp~direct'))).toEqual(laid.get(labelID('jp>jp~direct')));
+  });
+
+  it('moves the rule along the whole curve when a terminal is dragged', () => {
+    const graph = new RoutingGraph(plan, catalog);
+    const on = graph.onSheet(new Set());
+    const sheet = { cardHeight: () => 52, lines: graph.drawn(on), on };
+    const positions = layoutSheet(sheet);
+    const draw = () => drawLines(sheet, id => positions.get(id)).get('hk>hk~direct')!;
+    const before = draw();
+    const target = positions.get('hk~direct')!;
+    positions.set('hk~direct', { x: target.x - 32, y: target.y - 144 });
+    const after = draw();
+    expect(after.label.x).toBeLessThan(before.label.x);
+    expect(after.label.y).toBeLessThan(before.label.y);
+    expect(after.label.y - before.label.y).toBeGreaterThan(after.end.y - before.end.y);
+    expect(after.d).toMatch(/^M[^A-Z]+C[^A-Z]+$/);
   });
 
   it('lays each hop in its own column with the labels between, and draws every line into its target', () => {

@@ -151,8 +151,8 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
       data-level={level}
       ref={footRef}
     >
-      <div className={cn('flex items-end justify-between gap-2', sheet && 'invisible')}>
-        {upper.length > 0 ? <ViewBar className={cn(barClass, 'gap-4', own && 'gap-3', level === 3 && 'gap-2')} ref={own ? undefined : legendRef}>{upper}</ViewBar> : null}
+      <div className={cn('flex items-end justify-between gap-2 max-sm:flex-wrap-reverse', sheet && 'invisible')}>
+        {upper.length > 0 ? <ViewBar className={cn(barClass, 'gap-4', own && 'shrink-0 gap-3', level === 3 && 'gap-2')} ref={own ? undefined : legendRef}>{upper}</ViewBar> : null}
         <div className='ms-auto flex-none'>{children}</div>
       </div>
       {lower.length > 0

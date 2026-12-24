@@ -6,14 +6,15 @@ import { CLIENT, stubOf } from './routing-graph';
  * A card's width, a stub's size, a label's size, a card's head and a group
  * member's row, and the room after a label's column.
  */
-export const CW = 172;
-export const SW = 76;
-export const SH = 32;
+export const CW = 196;
+export const SW = 108;
+export const SH = 44;
 export const LW = 140;
 export const LH = 28;
-export const HD = 52;
+export const HD = 60;
 export const MR = 26;
-const TAIL = 40;
+const TAIL = 32;
+const FAN = 96;
 
 export const labelID = (key: string) => `l:${key}`;
 export const isLabel = (id: string) => id.startsWith('l:');
@@ -160,7 +161,7 @@ export function layoutSheet(sheet: Sheet): Positions {
     const order = [...feeding].sort((p, q) => y.get(p.a)! - y.get(q.a)!);
     return spread(order.indexOf(segment), feeding.length, h(segment.b), 16);
   };
-  const room = (id: string) => (isLane(id) ? 14 : isLabel(id) ? 12 : stubOf(id) ? 18 : 28);
+  const room = (id: string) => (isLane(id) ? 14 : isLabel(id) ? 12 : stubOf(id) ? 32 : 28);
   const gap = (p: string, q: string) => {
     if (isLabel(p) && isLabel(q) && p.split('>')[0] !== q.split('>')[0]) return 24;
     if (isLane(p) && isLane(q)) return LH + 12;
@@ -274,13 +275,12 @@ export function layoutSheet(sheet: Sheet): Positions {
   columns.forEach((column, index) => {
     const odd = index % 2 === 1;
     const width = odd ? LW : column.some(id => !isLane(id) && !stubOf(id)) ? CW : SW;
-    const fan = odd ? 0 : Math.max(0, ...column.map(id => lines.filter(line => line.unit === id).length));
     for (const id of column) {
       if (isLane(id)) positions.set(id, { x, y: y.get(id)!, w: width });
       else if (isLabel(id)) positions.set(id, { x, y: y.get(id)!, via: via.get(id.slice(2)) });
       else positions.set(id, { x, y: y.get(id)! });
     }
-    x += width + (odd ? TAIL : Math.max(44, 28 + fan * 8));
+    x += width + (odd ? TAIL : FAN);
   });
   return positions;
 }
@@ -302,8 +302,8 @@ function clearSpot(positions: Positions, sheet: Sheet, at: Box, id: string): Box
 /**
  * Keeps where the user put things: what is gone leaves, what is new comes in
  * where the layout would put it or the nearest free spot below, and each
- * card's labels keep their places beside it in its order, its own stubs
- * level with their labels.
+ * card's labels keep their places beside it in its order, preserving the offset
+ * of a direct or reject card from its label.
  */
 export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Positions {
   const positions: Positions = new Map([...kept].filter(([id]) => laid.has(id) && !isLabel(id)));
@@ -317,7 +317,7 @@ export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Posi
     const card = positions.get(unit);
     if (!card) continue;
     const had = lines.map(line => kept.get(labelID(line.key))).filter(each => each !== undefined);
-    const x = had[0]?.x ?? card.x + CW + 60;
+    const x = had[0]?.x ?? card.x + CW + FAN;
     const ys = had.map(each => each.y).sort((a, b) => a - b);
     while (ys.length < lines.length) {
       ys.push(ys.length > 0 ? ys.at(-1)! + LH + 16 : card.y + (sheet.cardHeight(unit) - LH) / 2);
@@ -326,95 +326,61 @@ export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Posi
       const label = labelID(line.key);
       positions.set(label, { ...kept.get(label) ?? laid.get(label), x, y: ys[index]! });
       if (!stubOf(line.to)) return;
-      positions.set(line.to, { x: kept.get(line.to)?.x ?? x + LW + TAIL, y: ys[index]! + (LH - SH) / 2 });
+      const stub = kept.get(line.to);
+      const previous = kept.get(label);
+      positions.set(line.to, stub && previous
+        ? { x: stub.x, y: stub.y + (ys[index]! - previous.y) }
+        : { x: x + LW + TAIL, y: ys[index]! + (LH - SH) / 2 });
     });
   }
   return positions;
 }
 
-interface Run {
-  to: number;
-  x?: number;
-  /** The track the turn takes in its gap. */
-  track?: number;
-  /** From a point to the next stop's start, then along it to `to`. */
-  p: [number, number];
-  q: [number, number];
-}
-
-/**
- * Turns in one gap: going up the highest turns first, going down the lowest,
- * so lines from one card never cross each other.
- */
-function tracks(runs: Run[]) {
-  const laid: { low: number; high: number; track: number }[] = [];
-  let count = 0;
-  const up = runs.filter(run => run.q[1] < run.p[1] - 1).sort((a, b) => a.p[1] - b.p[1]);
-  const down = runs.filter(run => run.q[1] > run.p[1] + 1).sort((a, b) => b.p[1] - a.p[1]);
-  for (const group of [up, down]) {
-    const mine: typeof laid = [];
-    for (const run of group) {
-      const low = Math.min(run.p[1], run.q[1]);
-      const high = Math.max(run.p[1], run.q[1]);
-      const hit = (other: { low: number; high: number }) => other.low < high && other.high > low;
-      let track = 0;
-      for (const other of mine) {
-        if (hit(other)) track = Math.max(track, other.track + 1);
-      }
-      while (laid.some(other => other.track === track && hit(other))) track++;
-      const taken = { low, high, track };
-      mine.push(taken);
-      laid.push(taken);
-      run.track = track;
-      count = Math.max(count, track + 1);
-    }
+export function curveTo([start, from]: [number, number], [x, y]: [number, number]) {
+  const dx = x - start;
+  const rise = Math.abs(y - from);
+  if (dx <= 0 && rise < 72) {
+    const below = Math.max(from, y) + 56;
+    return {
+      d: `C${start + 56} ${from} ${start + 56} ${below} ${start} ${below}H${x}C${x - 56} ${below} ${x - 56} ${y} ${x} ${y}`,
+      x: (start + x) / 2,
+      y: below,
+    };
   }
-  const x0 = runs[0]!.p[0] + 8;
-  const x1 = Math.min(runs[0]!.q[0] - 12, x0 + 80);
-  const step = Math.min(8, (x1 - x0) / Math.max(1, count));
-  for (const run of runs) run.x = (x0 + x1) / 2 + ((run.track ?? 0) - (count - 1) / 2) * step;
-}
-
-/**
- * A run as a path: level, one square turn with round corners on its track,
- * level again; around a target that stands further back.
- */
-function turn({ p, q, x = (p[0] + q[0]) / 2 }: Run): string {
-  const dy = q[1] - p[1];
-  if (q[0] < p[0] + 24) {
-    const middle = Math.abs(dy) > 72 ? (p[1] + q[1]) / 2 : Math.max(p[1], q[1]) + 56;
-    const a = p[0] + 16;
-    const b = q[0] - 22;
-    const u = Math.sign(middle - p[1]) * 8;
-    const v = Math.sign(q[1] - middle) * 8;
-    return `H${a - 8}Q${a} ${p[1]} ${a} ${p[1] + u}V${middle - u}Q${a} ${middle} ${a - 8} ${middle}H${b + 8}Q${b} ${middle} ${b} ${middle + v}V${q[1] - v}Q${b} ${q[1]} ${b + 8} ${q[1]}H${q[0]}`;
-  }
-  if (Math.abs(dy) < 1) return `L${q[0]} ${q[1]}`;
-  const r = Math.max(0, Math.min(8, Math.abs(dy) / 2, x - p[0], q[0] - x));
-  const s = Math.sign(dy) * r;
-  return `H${x - r}Q${x} ${p[1]} ${x} ${p[1] + s}V${q[1] - s}Q${x} ${q[1]} ${x + r} ${q[1]}H${q[0]}`;
+  // Sample the same cubic as the stroke. Bias labels toward the destination
+  // to separate siblings, easing back to the middle for short spans.
+  const reach = Math.min(88, rise * 0.45);
+  const a = start + Math.max(dx * 0.28, reach);
+  const b = x - Math.max(dx * 0.45, reach);
+  const t = 0.5 + Math.min(1, Math.max(0, dx / 240)) / 6;
+  const u = 1 - t;
+  return {
+    d: `C${a} ${from} ${b} ${y} ${x} ${y}`,
+    x: u ** 3 * start + 3 * u * u * t * a + 3 * u * t * t * b + t ** 3 * x,
+    y: from + (y - from) * t * t * (3 - 2 * t),
+  };
 }
 
 export interface Drawn {
   d: string;
+  label: Box;
   /** Where the line meets its target. */
   end: { x: number; y: number };
 }
 
-/**
- * Draws each line level from its card to its label, through its lanes and
- * into its target; it turns only between two columns, each turn on a track
- * of its own.
- */
-export function drawLines(sheet: Sheet, at: (id: string) => Box | undefined): Map<string, Drawn> {
-  interface Course { line: Line; y?: number; target: Box; runs?: Run[]; stops: [number, number, number][] }
+/** A rule follows its curve unless the user is dragging the rule itself. */
+export function drawLines(sheet: Sheet, at: (id: string) => Box | undefined, sorting?: string): Map<string, Drawn> {
+  interface Course { line: Line; y?: number; target: Box; stops: [number, number, number][] }
   const courses: Course[] = [];
   for (const line of sheet.lines) {
     const a = at(line.unit);
     const label = at(labelID(line.key));
     const target = at(line.to);
     if (!a || !label || !target) continue;
-    const stops: [number, number, number][] = [[a.x + CW, a.x + CW, 0], [label.x, label.x + LW, label.y + LH / 2]];
+    const stops: [number, number, number][] = [
+      [a.x + CW, a.x + CW, a.y + sheet.cardHeight(line.unit) / 2],
+      [label.x, label.x + LW, label.y + LH / 2],
+    ];
     for (const lane of label.via ?? []) {
       const box = at(lane);
       if (box?.w === undefined || box.x < stops.at(-1)![1] || box.x + box.w >= target.x) continue;
@@ -434,28 +400,24 @@ export function drawLines(sheet: Sheet, at: (id: string) => Box | undefined): Ma
       into[index]!.y = value;
     });
   }
-  for (const [id, from] of group(course => course.line.unit)) {
-    ports(from.map(course => course.stops[1]![2]), at(id)!.y, sheet.cardHeight(id)).forEach((value, index) => {
-      from[index]!.stops[0]![2] = value;
-    });
-  }
-  const gaps = new Map<string, Run[]>();
-  for (const course of courses) {
-    course.stops.push([course.target.x, course.target.x, course.y!]);
-    course.runs = course.stops.slice(1).map((stop, index): Run => {
-      const from = course.stops[index]!;
-      return { p: [from[1], from[2]], q: [stop[0], stop[2]], to: stop[1] };
-    });
-    for (const run of course.runs) {
-      const key = `${Math.round(run.p[0])}|${Math.round(run.q[0])}`;
-      gaps.set(key, [...gaps.get(key) ?? [], run]);
-    }
-  }
-  for (const runs of gaps.values()) tracks(runs);
   const out = new Map<string, Drawn>();
   for (const course of courses) {
-    const d = `M${course.stops[0]![0]} ${course.stops[0]![2]}${course.runs!.map(run => turn(run) + (run.to > run.q[0] ? `H${run.to}` : '')).join('')}`;
-    out.set(course.line.key, { d, end: { x: course.target.x, y: course.y! } });
+    const { stops, target } = course;
+    const slot = stops[1]!;
+    let label = { x: slot[0], y: slot[2] - LH / 2 };
+    const follow = sorting !== labelID(course.line.key);
+    if (follow) stops.splice(1, 1);
+    stops.push([target.x, target.x, course.y!]);
+    let d = `M${stops[0]![0]} ${stops[0]![2]}`;
+    for (let index = 1; index < stops.length; index++) {
+      const from = stops[index - 1]!;
+      const [left, right, y] = stops[index]!;
+      const curve = curveTo([from[1], from[2]], [left, y]);
+      d += curve.d;
+      if (follow && index === 1) label = { x: curve.x - LW / 2, y: curve.y - LH / 2 };
+      if (right > left) d += `H${right}`;
+    }
+    out.set(course.line.key, { d, end: { x: target.x, y: course.y! }, label });
   }
   return out;
 }

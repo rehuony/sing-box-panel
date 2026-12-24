@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
+import { Tags } from 'lucide-react';
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
-import { House, Tags, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { Network, NetworkPlaces, Routing } from '@/api/api-client';
@@ -21,9 +21,9 @@ import { MapList } from './map-list';
 import { LinkEnd } from './link-parts';
 import { WorldMap } from './world-map';
 import { NetworkPanel } from './network-panel';
+import { Tool, ViewTools } from './view-tools';
 import { useNodeState } from './use-node-state';
 import { linesOf, pairLinks } from './map-lines';
-import { BarDivider, Tool, ViewBar } from './view-tools';
 import { cityOf, sceneAlong, sceneAround, sceneOf, SITE } from './network-model';
 import { citiesOf, gather, placesOf, reachOf, signatureOf, worstFirst } from './map-marks';
 
@@ -66,6 +66,7 @@ export function NetworkMap({
   const language = i18n.language;
   const phone = usePhoneLayout();
   const stateOf = useNodeState();
+  const zoomRef = useRef<HTMLSpanElement>(null);
   const mapRef = useRef<MapControls>(null);
   const footRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -315,6 +316,10 @@ export function NetworkMap({
     names,
     onMove: leave,
     onScale: setScale,
+    onZoom: (zoom) => {
+      const percent = `${Math.round(zoom * 100)}%`;
+      if (zoomRef.current && zoomRef.current.textContent !== percent) zoomRef.current.textContent = percent;
+    },
     panel: focus ? (focus.kind === 'link' ? 'growing' : 'open') : null,
     phone, places, scene, site,
   };
@@ -415,16 +420,9 @@ export function NetworkMap({
         unplaced={waiting ? 0 : unplaced.length}
         unplacedOpen={kept && topic?.kind === 'unplaced'}
       >
-        <ViewBar aria-label={t('network.tools.label')} className='gap-0.5 p-1' role='toolbar'>
+        <ViewTools controls={mapRef} zoomRef={zoomRef}>
           <Tool label={t('network.tools.names')} onClick={() => onNames(!names)} pressed={names}><Tags aria-hidden='true' /></Tool>
-          <BarDivider className='mx-1' />
-          {/* A phone zooms by pinching. */}
-          <span className='contents max-sm:hidden'>
-            <Tool label={t('network.tools.zoomOut')} onClick={() => mapRef.current?.zoomOut()}><ZoomOut aria-hidden='true' /></Tool>
-            <Tool label={t('network.tools.zoomIn')} onClick={() => mapRef.current?.zoomIn()}><ZoomIn aria-hidden='true' /></Tool>
-          </span>
-          <Tool label={t('network.tools.home')} onClick={() => mapRef.current?.home()}><House aria-hidden='true' /></Tool>
-        </ViewBar>
+        </ViewTools>
       </MapFoot>
     </div>
   );

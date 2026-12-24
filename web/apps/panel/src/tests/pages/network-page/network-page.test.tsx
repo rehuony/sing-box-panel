@@ -113,8 +113,57 @@ describe('network page', () => {
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   });
 
-  it('keeps the panel of a line as it is sent elsewhere, and closes it once that is undone', async () => {
+  it('filters unconnected nodes and brings a selection onto the sheet', async () => {
     const user = userEvent.setup();
+    const client = createMockApiClient({
+      getRouting: async () => ({
+        groups: [], tables: [{ lines: [], rest: 'direct', unit: 'client' }],
+        updated_at: '2026-12-01T00:00:00Z',
+      }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    await user.click(await screen.findByRole('button', { name: /^Not connected/ }));
+    const tray = within(await screen.findByRole('dialog', { name: 'Not connected' }));
+    const search = tray.getByRole('searchbox');
+    await user.type(search, 'no-such-node');
+    expect(tray.getByText('No matching nodes')).toBeVisible();
+    await user.clear(search);
+    await user.type(search, testNode.name);
+    await user.click(tray.getByText(testNode.name));
+    expect(await screen.findByRole('complementary')).toHaveTextContent(testNode.name);
+    expect(screen.queryByRole('dialog', { name: 'Not connected' })).not.toBeInTheDocument();
+  });
+
+  it('folds group members independently of opening the routing panel', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient({
+      getRouting: async () => ({
+        groups: [{ id: 'group_far', kind: 'fleet', members: [testNode.id], mode: 'urltest', name: 'Far' }],
+        tables: [{ lines: [], rest: 'group_far', unit: 'client' }],
+        updated_at: '2026-12-01T00:00:00Z',
+      }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const fold = await screen.findByRole('button', { name: 'Collapse Far members' });
+    expect(screen.getByText(testNode.name)).toBeVisible();
+    await user.click(fold);
+    expect(screen.queryByText(testNode.name)).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText(testNode.name)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Far,/ }));
+    expect(await screen.findByRole('complementary')).toBeVisible();
+  });
+
+  function renderSharedDestination(entry = '/network#network-topology') {
     const client = createMockApiClient({
       getRouting: async () => ({
         groups: [], tables: [{ lines: [{ sets: ['ads'], target: testNode.id }], rest: testNode.id, unit: 'client' }],
@@ -125,14 +174,44 @@ describe('network page', () => {
       }),
     });
     render(
-      <TestRouter initialEntries={['/network#network-topology']}>
+      <TestRouter initialEntries={[entry]}>
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
       </TestRouter>,
     );
+  }
+
+  it('opens a rule set directly from Rules and clears its path on Escape', async () => {
+    renderSharedDestination('/network?set=ads#network-topology');
+    expect(await screen.findByRole('complementary', { name: 'Ads' })).toHaveTextContent(testNode.name);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('changes just the default destination from the client panel when a rule shares it', async () => {
+    const user = userEvent.setup();
+    renderSharedDestination();
+    await user.click(await screen.findByRole('button', { name: /^Client, \d+ user/ }));
+    const panel = within(await screen.findByRole('complementary', { name: 'Client' }));
+    await user.click(panel.getByRole('button', { name: `Where other traffic goes: ${testNode.name}` }));
+    await user.type(panel.getByRole('searchbox'), 'reject{ArrowDown}{Enter}');
+    expect(panel.getByRole('button', { name: 'Where other traffic goes: Reject' })).toBeVisible();
+    expect(panel.getByRole('button', { name: `Goes to: ${testNode.name}` })).toBeVisible();
+  });
+
+  it('keeps the panel of a line as it is sent elsewhere, and closes it once that is undone', async () => {
+    const user = userEvent.setup();
+    renderSharedDestination();
     await user.click(await screen.findByRole('button', { name: /Ads/ }));
     const panel = await screen.findByRole('complementary', { name: `Client → ${testNode.name}` });
     await user.click(within(panel).getByRole('button', { name: `Goes to: ${testNode.name}` }));
-    await user.click(await screen.findByRole('menuitemradio', { name: /^Reject/ }));
+    const search = within(panel).getByRole('searchbox');
+    expect(search).toHaveFocus();
+    await user.type(search, 'reject');
+    expect(within(panel).queryByRole('button', { name: /^Direct/ })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}{Escape}');
+    expect(within(panel).getByRole('button', { name: `Goes to: ${testNode.name}` })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await user.click(within(panel).getByRole('button', { name: /^Reject/ }));
     expect(await screen.findByRole('complementary', { name: 'Client → Reject' })).toHaveTextContent('Ads');
 
     fireEvent.keyDown(document.body, { ctrlKey: true, key: 'z' });

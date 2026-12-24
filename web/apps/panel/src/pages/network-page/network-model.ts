@@ -13,6 +13,8 @@ import type {
   SubscriptionToken,
 } from '@/api/api-client';
 
+import type { Walk } from './routing-graph';
+
 import { CLIENT, DIRECT, REJECT } from './routing-graph';
 
 /** A fleet node, or an imported node of the pool. */
@@ -181,8 +183,8 @@ export type Focus
 /** What is open on the topology: a place, or a line, whose panel shows. */
 export type TopologyPick = { kind: 'node'; id: string } | { kind: 'line'; key: string };
 
-/** Where the topology follows traffic: one rule set's, the rest's ('*'), or a traced address's. */
-export type RouteFocus = { kind: 'set'; set: string } | { kind: 'trace'; trace: NetworkTrace };
+/** The same path lights the sheet and supplies the panel's hops. */
+export type RouteFocus = { walk: Walk } & ({ kind: 'set'; set: RuleSet } | { kind: 'trace'; trace: NetworkTrace });
 
 /** The places and links a focus lights up; everything else fades. */
 export interface Scene {

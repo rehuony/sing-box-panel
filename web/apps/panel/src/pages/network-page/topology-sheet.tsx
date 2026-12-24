@@ -2,7 +2,7 @@ import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
-import { ArrowUpRight, Ban, Check, CornerDownRight, Layers2, Users } from 'lucide-react';
+import { ArrowUpRight, Ban, Check, ChevronDown, CornerDownRight, Layers2, Server, Users } from 'lucide-react';
 
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 
@@ -55,6 +55,8 @@ const port = cn(
 /** A card: the place itself, its name, where it is and, for a group, its members. */
 export function Card({
   aim,
+  collapsed,
+  onToggle,
   dim,
   dragging,
   exit,
@@ -70,6 +72,8 @@ export function Card({
   style,
   tabIndex,
 }: {
+  collapsed: boolean;
+  onToggle: () => void;
   aim: boolean;
   dim: boolean;
   dragging: boolean;
@@ -89,15 +93,16 @@ export function Card({
   const { t } = useTranslation();
   const metaOf = usePlaceMeta();
   const name = place.kind === 'client' ? t('network.topology.kind.client') : place.name;
-  const meta = metaOf(model, place);
   const group = place.group;
+  const mode = metaOf(model, place);
+  const meta = group ? t('network.topology.groupTrail', { count: group.members.length, mode }) : mode;
   const kind = place.kind === 'client' || place.kind === 'imported' || group?.kind === 'imported' ? (place.kind === 'client' ? 'client' : 'imported') : null;
   const node = model.nodes.get(place.id);
   const canDraw = routes && (place.kind !== 'fleet' || node?.online !== false);
   return (
     <div
       className={cn(
-        'group/card absolute top-0 left-0 w-43 transition-opacity duration-150 ease-out',
+        'group/card absolute top-0 left-0 w-49 transition-opacity duration-150 ease-out',
         (dim || refused) && 'opacity-30',
         dragging && 'pointer-events-none z-[5]',
       )}
@@ -106,37 +111,64 @@ export function Card({
     >
       <div
         className={cn(
-          'cursor-pointer overflow-hidden rounded-[10px] border border-border bg-popover select-none',
+          'cursor-pointer overflow-hidden rounded-xl border border-border bg-popover select-none has-[:focus-visible]:border-primary!',
+          place.kind === 'client' && 'rounded-full',
           'group-hover/card:border-[var(--color-border-strong)]',
           kind && cn(kindColor[kind], tinted, 'group-hover/card:border-[color-mix(in_oklab,var(--k)_72%,var(--color-border))]'),
-          group && cn('shadow-[0_4px_0_-1px_var(--color-popover),0_4px_0_0_var(--color-border)]', kind && 'shadow-[0_4px_0_-1px_color-mix(in_oklab,var(--k)_9%,var(--color-popover)),0_4px_0_0_color-mix(in_oklab,var(--k)_42%,var(--color-border))]'),
+          group && collapsed && cn('shadow-[0_4px_0_-1px_var(--color-popover),0_4px_0_0_var(--color-border)]', kind && 'shadow-[0_4px_0_-1px_color-mix(in_oklab,var(--k)_9%,var(--color-popover)),0_4px_0_0_color-mix(in_oklab,var(--k)_42%,var(--color-border))]'),
           dragging && 'border-[var(--color-border-strong)] shadow-[var(--shadow-popover)]',
           (pressed || aim) && 'border-primary!',
           aim && 'bg-accent!',
         )}
         onClick={onOpen}
       >
-        <button
-          aria-label={[name, meta].filter(Boolean).join(', ')}
-          aria-pressed={pressed}
-          className='flex h-13 w-full cursor-pointer items-center gap-2.5 px-3 text-start whitespace-nowrap outline-none focus-visible:[&+*]:border-primary'
-          data-card-head={place.id}
-          onKeyDown={onKeyDown}
-          tabIndex={tabIndex}
-          type='button'
-        >
-          <PlaceMark model={model} place={place} />
-          <span className='grid min-w-0 flex-1'>
-            <b className='truncate text-compact/[18px] font-medium' title={name}>{name}</b>
-            <span className='truncate text-xs/4 text-muted-foreground tabular-nums'>{meta}</span>
-          </span>
-          {exit
-            ? <ArrowUpRight aria-label={t('network.topology.exitTip')} className={cn('size-3.5 flex-none text-[var(--k)]', kindColor.direct)} />
-            : null}
-        </button>
-        {group
+        <div className='flex items-center'>
+          <button
+            aria-label={[name, meta].filter(Boolean).join(', ')}
+            aria-pressed={pressed}
+            className={cn('flex h-14.5 min-w-0 flex-1 cursor-pointer items-center gap-2 px-3 text-start whitespace-nowrap outline-none', group && 'pe-0')}
+            data-card-head={place.id}
+            onKeyDown={onKeyDown}
+            tabIndex={tabIndex}
+            type='button'
+          >
+            {place.kind === 'client'
+              ? <span className='grid size-10 flex-none place-items-center rounded-full bg-[color-mix(in_oklab,var(--k)_16%,transparent)]'><Users aria-hidden='true' className='size-5 text-[var(--k)]' /></span>
+              : group
+                ? <Layers2 aria-hidden='true' className='size-5 flex-none text-[var(--k,var(--color-text-secondary))]' />
+                : (
+                    <span className='relative flex-none'>
+                      <Server aria-hidden='true' className='size-5 text-[var(--color-text-secondary)]' />
+                      <Dot className='absolute -right-0.5 -bottom-0.5 ring-2 ring-popover' offline={graphOffline(model, place.id)} />
+                    </span>
+                  )}
+            <span className='grid min-w-0 flex-1'>
+              <b className='truncate text-sm font-semibold' title={name}>{name}</b>
+              <span className='truncate text-xs/4 text-muted-foreground tabular-nums'>{meta}</span>
+            </span>
+            {exit
+              ? <ArrowUpRight aria-label={t('network.topology.exitTip')} className={cn('size-3.5 flex-none text-[var(--k)]', kindColor.direct)} />
+              : null}
+          </button>
+          {group && (
+            <button
+              aria-expanded={!collapsed}
+              aria-label={t(collapsed ? 'network.topology.expandMembers' : 'network.topology.collapseMembers', { name })}
+              className='me-1 grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-[var(--color-hover)] focus-visible:text-primary pointer-coarse:size-11'
+              data-fold
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggle();
+              }}
+              type='button'
+            >
+              <ChevronDown aria-hidden='true' className={cn('size-4', !collapsed && 'rotate-180')} />
+            </button>
+          )}
+        </div>
+        {group && !collapsed
           ? (
-              <div className={cn('py-1 shadow-[inset_0_1px_var(--color-border)]', kind && 'shadow-[inset_0_1px_color-mix(in_oklab,var(--k)_30%,var(--color-border))]')}>
+              <div className={cn('bg-popover py-1 shadow-[inset_0_1px_var(--color-border)]', kind && 'shadow-[inset_0_1px_color-mix(in_oklab,var(--k)_30%,var(--color-border))]')}>
                 {group.members.length > 0
                   ? group.members.map((member, index) => {
                       const first = index === 0 && group.mode === 'select';
@@ -191,7 +223,7 @@ export function LineEnd({ line, x, y }: { line: Line; x: number; y: number }) {
       className={cn(port, 'top-0 left-0 z-[6]')}
       data-line={line.key}
       data-port={line.unit}
-      style={{ transform: `translate(${x}px,${y}px) translate(-50%,-50%)` }}
+      style={{ transform: `translate(${x}px,${y}px)` }}
       title={t('network.topology.endTip')}
     />
   );
@@ -221,36 +253,26 @@ export function LineLabel({
 }) {
   const { t } = useTranslation();
   const sets = line.sets.map(id => model.sets.get(id)).filter(each => each !== undefined);
-  const icon = ruleSetIcon(sets[0]?.icon);
+
   let body: ReactNode;
   if (sets.length > 0) {
     body = (
       <>
-        <icon.Icon aria-hidden='true' className='size-[13px] flex-none text-[var(--color-text-secondary)]' stroke={1.75} />
         <span className='min-w-0 truncate'>{sets.slice(0, 2).map(set => set.name).join(t('common.listSeparator'))}</span>
         {sets.length > 2 ? <span className='-ms-0.5 flex-none text-muted-foreground'>{`+${sets.length - 2}`}</span> : null}
         {line.rest ? <span className='-ms-0.5 flex-none text-muted-foreground'>{`· ${t('network.topology.rest')}`}</span> : null}
       </>
     );
   } else {
-    body = (
-      <>
-        <CornerDownRight aria-hidden='true' className='size-[13px] flex-none text-[var(--color-text-secondary)]' />
-        <span className='min-w-0 truncate text-muted-foreground'>{t(line.count === 1 ? 'network.topology.allTraffic' : 'network.topology.rest')}</span>
-      </>
-    );
+    body = <span className='min-w-0 truncate text-muted-foreground'>{t(line.count === 1 ? 'network.topology.allTraffic' : 'network.topology.restTraffic')}</span>;
   }
   return (
     <button
       aria-label={label}
       aria-pressed={on}
       className={cn(
-        'absolute top-0 left-0 flex h-7 w-35 cursor-pointer touch-none items-center gap-1.5 rounded-full border ps-2.25 pe-2.75 text-xs whitespace-nowrap outline-none',
-        'border-[color-mix(in_oklab,var(--color-map-line)_36%,var(--color-popover))] bg-popover transition-[background-color,border-color] duration-150 ease-out',
-        'hover:border-[var(--color-text-faint)] focus-visible:border-primary [&>*]:transition-opacity [&>*]:duration-150',
-        on && 'border-primary bg-accent hover:border-primary',
-        dim && 'border-[color-mix(in_oklab,var(--color-map-line)_12%,var(--color-map-floor))] bg-[color-mix(in_oklab,var(--color-popover)_35%,var(--color-map-floor))] [&>*]:opacity-35',
-        moving && 'z-[5] cursor-grabbing shadow-[var(--shadow-popover)]',
+        'group/rule absolute top-0 left-0 flex h-7 w-35 cursor-pointer touch-none items-center justify-center text-compact font-medium whitespace-nowrap outline-none',
+        moving && 'z-[5] cursor-grabbing',
       )}
       data-label={line.key}
       data-line={line.key}
@@ -260,8 +282,17 @@ export function LineLabel({
       title={label}
       type='button'
     >
-      {body}
-      {conflict ? <i aria-hidden='true' className='ms-auto size-1.5 flex-none rounded-full bg-[var(--color-warning)]' /> : null}
+      <span className={cn(
+        'flex h-full min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-map-floor)] px-2',
+        'group-hover/rule:bg-accent group-focus-visible/rule:border-primary',
+        on && 'bg-accent text-primary',
+        dim && '[&>*]:opacity-35',
+        moving && 'shadow-[var(--shadow-popover)]',
+      )}
+      >
+        {body}
+        {conflict ? <i aria-hidden='true' className='ms-auto size-1.5 flex-none rounded-full bg-[var(--color-warning)]' /> : null}
+      </span>
     </button>
   );
 }
@@ -281,9 +312,9 @@ export function Stub({ dim, label, line, onClick, style }: {
     <button
       aria-label={label}
       className={cn(
-        'absolute top-0 left-0 flex h-8 w-19 cursor-pointer items-center justify-center gap-1.5 rounded-lg border text-[12.5px] whitespace-nowrap outline-none',
+        'absolute top-0 left-0 flex h-11 w-27 cursor-grab touch-none items-center gap-2 rounded-xl border ps-2 text-compact font-medium whitespace-nowrap outline-none',
         direct ? kindColor.direct : kindColor.reject,
-        'border-[color-mix(in_oklab,var(--k)_45%,var(--color-border))] bg-[color-mix(in_oklab,var(--k)_10%,var(--color-popover))] dark:bg-[color-mix(in_oklab,var(--k)_18%,var(--color-popover))]',
+        'border-[color-mix(in_oklab,var(--k)_28%,var(--color-border))] bg-popover active:z-[5] active:cursor-grabbing active:shadow-[var(--shadow-popover)]',
         'transition-opacity duration-150 ease-out hover:border-[color-mix(in_oklab,var(--k)_75%,var(--color-border))] focus-visible:border-primary',
         dim && 'opacity-30',
       )}
@@ -295,7 +326,9 @@ export function Stub({ dim, label, line, onClick, style }: {
       title={label}
       type='button'
     >
-      <Icon aria-hidden='true' className='size-[13px] text-[var(--k)]' />
+      <span className='grid size-7 flex-none place-items-center rounded-full bg-[color-mix(in_oklab,var(--k)_15%,transparent)]'>
+        <Icon aria-hidden='true' className='size-4 text-[var(--k)]' />
+      </span>
       {t(direct ? 'network.topology.kind.direct' : 'network.topology.kind.reject')}
     </button>
   );
