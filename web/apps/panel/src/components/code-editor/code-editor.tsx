@@ -24,7 +24,8 @@ const languages = { json: () => [json()], yaml: () => [yaml()], plain: () => [] 
  */
 export function CodeEditor({ value, onChange, language, label, disabled = false, extensions, ref }: {
   value: string;
-  onChange: (value: string) => void;
+  /** Without a change handler the document is read-only and still searchable. */
+  onChange?: (value: string) => void;
   language: CodeEditorLanguage;
   /** The editor's accessible name. */
   label: string;
@@ -35,6 +36,7 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
   ref?: Ref<EditorView | null>;
 }) {
   const { i18n } = useTranslation();
+  const readOnly = !onChange;
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorView | null>(null);
   const optionsRef = useRef(new Compartment());
@@ -53,7 +55,7 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
         basicSetup, indentUnit.of('  '), editorTheme,
         optionsRef.current.of([]),
         EditorView.updateListener.of(update => {
-          if (update.docChanged) latestRef.current.onChange(update.state.doc.toString());
+          if (update.docChanged) latestRef.current.onChange?.(update.state.doc.toString());
         }),
       ],
     });
@@ -70,12 +72,12 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
     editorRef.current?.dispatch({ effects: optionsRef.current.reconfigure([
       languages[language](),
       extensions ?? [],
-      EditorState.readOnly.of(disabled),
-      EditorView.editable.of(!disabled),
-      EditorView.contentAttributes.of({ 'aria-label': label, 'aria-disabled': String(disabled) }),
+      EditorState.readOnly.of(disabled || readOnly),
+      EditorView.editable.of(!disabled && !readOnly),
+      EditorView.contentAttributes.of({ 'aria-label': label, 'aria-disabled': String(disabled), ...(readOnly ? { tabindex: '0' } : {}) }),
       EditorState.phrases.of(i18n.language.startsWith('zh') ? chineseEditorPhrases : {}),
     ]) });
-  }, [disabled, extensions, i18n.language, label, language]);
+  }, [disabled, extensions, i18n.language, label, language, readOnly]);
 
   // A value set from outside, such as the default restored, replaces the text without an undo step.
   useLayoutEffect(() => {

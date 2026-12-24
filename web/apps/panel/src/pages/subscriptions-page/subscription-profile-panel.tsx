@@ -1,64 +1,54 @@
-import { cn } from '@shared/lib/utils';
-import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { EditorView } from '@codemirror/view';
 import { useTranslation } from 'react-i18next';
-import { Input } from '@shared/components/ui/input';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useRef, useState } from 'react';
 import { Button } from '@shared/components/ui/button';
-import { Switch } from '@shared/components/ui/switch';
 import { toast } from '@shared/components/ui/toast-manager';
+import { openSearchPanel, search } from '@codemirror/search';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { Copy, Save, TriangleAlert, Undo2 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronUp, Copy, PanelLeft, Route, Search, SlidersHorizontal } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@shared/components/ui/popover';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 
 import type { IssueItem } from '@/components/issue-list';
-import type { SubscriptionClient, SubscriptionPreviewDiagnostic, SubscriptionProfile, SubscriptionProfileSave } from '@/api/api-client';
+import type { SubscriptionClient, SubscriptionPreviewDiagnostic } from '@/api/api-client';
 
-import { queries } from '@/api/queries';
 import { IssueList } from '@/components/issue-list';
-import { IconAction } from '@/components/icon-action';
+import { subscriptionClients } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
-import { remindRestart } from '@/components/status-line';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { ToolbarActions } from '@/components/workspace-toolbar';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import { StripAction, StripDivider } from '@/components/title-strip';
-import { ApiRequestError, subscriptionClients } from '@/api/api-client';
-import { SettingsCard, SettingsField } from '@/components/settings-field';
-import { describeRequestError, toastFailure } from '@/components/error-notice';
+import { describeRequestError } from '@/components/error-notice';
+import { CardToolbar, StripAction, StripDivider } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
+import { CodeEditor, EditorSearchPanel, SearchPanelHost } from '@/components/code-editor';
 
-import { PoolDiagnostics } from './pool-diagnostics';
+import type { DocumentSection } from './subscription-document';
 
-type Field = keyof SubscriptionProfileSave;
-const FIELDS: readonly Field[] = ['name', 'update_hours', 'direct_dns', 'lan_direct', 'block_stun'];
-const HOURS = [6, 12, 24, 72] as const;
-const DNS = ['alidns', 'dnspod', 'system'] as const;
-const dataFace = 'font-[family-name:var(--font-data)]';
+import { SubscriptionOutline } from './subscription-outline';
+import { SubscriptionSettingsDialog } from './subscription-settings-dialog';
+import { documentSections, loon, revealSection, routingSection, trackSection } from './subscription-document';
 
-function writable({ updated_at: _version, ...fields }: SubscriptionProfile): SubscriptionProfileSave {
-  return fields;
-}
+const languages = { 'sing-box': 'json', 'mihomo': 'yaml', 'loon': 'plain' } as const;
 
-function same(field: Field, a: SubscriptionProfileSave, b: SubscriptionProfileSave): boolean {
-  return a[field] === b[field];
-}
-
-/** The nodes a client cannot take, grouped by why, each named with the field that stops it. */
+/** Group omitted nodes by reason and show their protocol alongside the name. */
 function PreviewIssues({ diagnostics }: { diagnostics: SubscriptionPreviewDiagnostic[] }) {
   const { i18n, t } = useTranslation();
   const byReason = new Map<string, IssueItem[]>();
   diagnostics.forEach((item, index) => {
     const reason = item.reason ?? item.code;
-    byReason.set(reason, [...byReason.get(reason) ?? [], {
+    const items = byReason.get(reason) ?? [];
+    items.push({
       key: `${index}`,
-      name: item.node_name ?? item.origin_node_name ?? t('subscriptions.pool.diagnostics.unknownNode'),
-      detail: item.field_path,
-    }]);
+      name: item.node_name ?? t('subscriptions.profile.unknownNode'),
+      detail: item.node_type,
+    });
+    byReason.set(reason, items);
   });
-  const groups = [...byReason].map(([reason, items]) => ({
+  const groups = [...byReason].sort(([, a], [, b]) => b.length - a.length).map(([reason, items]) => ({
     key: reason,
     title: i18n.exists(`subscriptions.issues.${reason}`) ? t(`subscriptions.issues.${reason}`) : t('subscriptions.issues.unknown', { code: reason }),
     items,
@@ -66,11 +56,11 @@ function PreviewIssues({ diagnostics }: { diagnostics: SubscriptionPreviewDiagno
   const label = t('subscriptions.profile.left', { count: diagnostics.length });
   return (
     <Popover>
-      <PopoverTrigger render={<Button aria-label={label} className='flex-none' size='sm' variant='flat' />}>
-        <TriangleAlert aria-hidden='true' className='text-[var(--color-warning)]' data-icon='inline-start' />
-        <span className={cn(dataFace, 'tabular-nums')}>{diagnostics.length}</span>
+      <PopoverTrigger render={<Button className='flex-none text-[var(--color-warning-text)]' size='sm' variant='flat' />}>
+        {label}
+        <ChevronUp aria-hidden='true' data-icon='inline-end' />
       </PopoverTrigger>
-      <PopoverContent align='end' className='max-h-[min(22.5rem,var(--available-height))] w-[min(22.5rem,calc(100vw-2rem),var(--available-width))] gap-0 overflow-hidden p-0'>
+      <PopoverContent align='start' className='max-h-[min(22.5rem,var(--available-height))] w-[min(22.5rem,calc(100vw-2rem),var(--available-width))] gap-0 overflow-hidden p-0' side='top'>
         <PopoverTitle className='sr-only'>{label}</PopoverTitle>
         <ScrollArea><IssueList groups={groups} /></ScrollArea>
       </PopoverContent>
@@ -78,72 +68,60 @@ function PreviewIssues({ diagnostics }: { diagnostics: SubscriptionPreviewDiagno
   );
 }
 
-/**
- * The one subscription configuration every key downloads, beside what a
- * key downloads for each client. The form saves as a whole from the strip;
- * the preview shows the saved configuration, the nodes the client cannot
- * take, and copies the configuration. The fleet nodes that publish nothing
- * show as a warning in the strip, since the entries come from them.
- */
+/** The saved Network client table rendered for the selected subscription client. */
 export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
   active?: boolean;
   toolbarTarget?: HTMLElement | null;
 }) {
   const { t } = useTranslation();
   const client = useApiClient();
-  const cache = useQueryClient();
-  const visible = usePageVisible();
-  const enabled = active && visible;
-  const profile = useQuery({ ...queries.profile(client), enabled });
-  const pool = useQuery({ ...queries.nodes(client), enabled });
-  const [draft, setDraft] = useState<SubscriptionProfileSave | null>(null);
+  const [settings, setSettings] = useState(false);
+  const phone = usePhoneLayout();
+  const [outlineOpen, setOutlineOpen] = useState(true);
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [current, setCurrent] = useState<DocumentSection>();
+  const editorRef = useRef<EditorView | null>(null);
+  const [panel, setPanel] = useState<SearchPanelHost | null>(null);
   const [previewClient, setPreviewClient] = useState<SubscriptionClient>('sing-box');
+  const visible = usePageVisible();
   const preview = useQuery({
     queryKey: ['preview', previewClient],
     queryFn: ({ signal }) => client.previewSubscription(previewClient, signal),
-    enabled,
+    enabled: active && visible,
     staleTime: 5_000,
   });
-  const saved = useMemo(() => profile.data ? writable(profile.data) : null, [profile.data]);
-  const value = draft ?? saved;
-  const changed = new Set(value && saved ? FIELDS.filter(field => !same(field, value, saved)) : []);
+  const content = preview.data?.content;
+  const sections = useMemo(() => content ? documentSections(previewClient, content) : [], [content, previewClient]);
+  const rules = routingSection(previewClient, sections);
+  const extensions = useMemo(() => [
+    EditorView.theme({
+      '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
+      '&.cm-editor .cm-panels.cm-panels-top': { top: '8px' },
+    }),
+    trackSection(sections, setCurrent),
+    search({
+      top: true,
+      literal: true,
+      createPanel: view => new SearchPanelHost(view, setPanel, () => setPanel(null)),
+    }),
+    previewClient === 'loon' ? loon : [],
+  ], [previewClient, sections]);
+  // Inbound diagnostics cover the whole fleet, including nodes outside this client’s routes.
+  const omitted = preview.data?.diagnostics.filter(item => item.collection !== 'inbounds') ?? [];
 
-  const save = useMutation({
-    mutationFn: (next: SubscriptionProfileSave) => client.saveSubscriptionProfile(next, profile.data!.updated_at),
-    onSuccess: (result) => {
-      cache.setQueryData(['profile'], result);
-      setDraft(null);
-      toast.add({ title: t('subscriptions.profile.saved'), type: 'success' });
-      // The entries decide which nodes the network links.
-      void remindRestart({ cache, client, t });
-    },
-    onError: (error) => {
-      if (error instanceof ApiRequestError && error.status === 412) {
-        toast.add({ title: t('subscriptions.profile.stale'), type: 'warning' });
-        void profile.refetch();
-        return;
-      }
-      toastFailure(t('subscriptions.profile.saveFailed'), error);
-    },
-  });
-  const discard = () => setDraft(null);
-  useUnsavedChanges(changed.size > 0, discard, save.isPending);
-
-  function update<K extends Field>(field: K, next: SubscriptionProfileSave[K]) {
-    if (!value || !saved) return;
-    const result = { ...value, [field]: next };
-    setDraft(FIELDS.every(each => same(each, result, saved)) ? null : result);
+  function jump(section: DocumentSection) {
+    setPopoverOpen(false);
+    if (editorRef.current) revealSection(editorRef.current, section);
   }
 
-  function submit() {
-    if (!value || changed.size === 0 || save.isPending) return;
-    if (!value.name.trim()) {
-      document.getElementById('profile-name')?.focus();
-      toast.add({ title: t('subscriptions.profile.nameMissing'), type: 'error' });
-      return;
-    }
-    save.mutate({ ...value, name: value.name.trim() });
-  }
+  const outline = sections.length > 0 && (
+    <SubscriptionOutline
+      client={previewClient}
+      current={current && sections.includes(current) ? current : sections[0]}
+      onJump={jump}
+      sections={sections}
+    />
+  );
 
   async function copyPreview() {
     if (!preview.data) return;
@@ -155,129 +133,99 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
     }
   }
 
-  const diagnostics = pool.data?.diagnostics ?? [];
-  const field = (id: string, name: Field) => ({ id, changed: changed.has(name) });
-
-  let form;
-  if (!value) {
-    form = profile.isPending
-      ? <SubscriptionContentState loading />
-      : <RegionError className='flex-1' error={profile.error} reload={() => void profile.refetch()} title={t('subscriptions.profile.loadFailed')} />;
-  } else {
-    form = (
-      <>
-        <SettingsField {...field('profile-name', 'name')} help={t('subscriptions.profile.nameHelp')} label={t('subscriptions.profile.name')}>
-          <Input autoComplete='off' id='profile-name' maxLength={128} onChange={event => update('name', event.target.value)} spellCheck={false} value={value.name} />
-        </SettingsField>
-        <SettingsField {...field('profile-hours', 'update_hours')} label={t('subscriptions.profile.interval')}>
-          <Select<SubscriptionProfileSave['update_hours']>
-            items={HOURS.map(each => ({ value: each, label: t('subscriptions.profile.hours', { count: each }) }))}
-            onValueChange={next => next && update('update_hours', next)}
-            value={value.update_hours}
-          >
-            <SelectTrigger id='profile-hours'><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {HOURS.map(each => <SelectItem key={each} value={each}>{t('subscriptions.profile.hours', { count: each })}</SelectItem>)}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingsField>
-        <SettingsField {...field('profile-dns', 'direct_dns')} help={t('subscriptions.profile.dnsHelp')} label={t('subscriptions.profile.dns')}>
-          <Select<SubscriptionProfileSave['direct_dns']>
-            items={DNS.map(each => ({ value: each, label: t(`subscriptions.profile.dnsChoice.${each}`) }))}
-            onValueChange={next => next && update('direct_dns', next)}
-            value={value.direct_dns}
-          >
-            <SelectTrigger id='profile-dns'><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {DNS.map(each => <SelectItem key={each} value={each}>{t(`subscriptions.profile.dnsChoice.${each}`)}</SelectItem>)}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingsField>
-        <SettingsField {...field('profile-lan', 'lan_direct')} help={t('subscriptions.profile.lanHelp')} label={t('subscriptions.profile.lan')}>
-          <Switch checked={value.lan_direct} id='profile-lan' onCheckedChange={checked => update('lan_direct', checked)} />
-        </SettingsField>
-        <SettingsField {...field('profile-stun', 'block_stun')} help={t('subscriptions.profile.stunHelp')} label={t('subscriptions.profile.stun')}>
-          <Switch checked={value.block_stun} id='profile-stun' onCheckedChange={checked => update('block_stun', checked)} />
-        </SettingsField>
-      </>
-    );
-  }
-
-  let previewBody;
-  if (preview.data) {
-    previewBody = (
-      <ScrollArea className='min-h-0 flex-1'>
-        <pre className={cn('px-4 py-3 text-compact leading-5 whitespace-pre', dataFace)} tabIndex={0}>{preview.data.content}</pre>
-      </ScrollArea>
-    );
-  } else if (preview.isPending) {
-    previewBody = <SubscriptionContentState loading />;
-  } else {
-    previewBody = <RegionError className='flex-1' error={preview.error} reload={() => void preview.refetch()} title={t('subscriptions.profile.previewFailed')} />;
-  }
-
   return (
-    <div className='flex h-full min-h-0 min-w-0 flex-col'>
+    <section aria-label={t('subscriptions.profile.preview')} className='flex h-full min-w-0 flex-col bg-[var(--color-surface-raised)]'>
       <ToolbarActions active={active} target={toolbarTarget}>
-        <div className='flex w-full min-w-0 flex-1 items-center justify-end gap-2'>
-          {diagnostics.length > 0
-            ? (
-                <>
-                  <PoolDiagnostics diagnostics={diagnostics} publications={pool.data?.node_publications ?? []} />
-                  <StripDivider />
-                </>
-              )
-            : null}
-          <span className='me-auto' />
-          <span className='text-compact whitespace-nowrap text-[var(--color-text-faint)] tabular-nums max-sm:hidden' role='status'>
-            {changed.size > 0 ? t('subscriptions.profile.unsaved', { count: changed.size }) : null}
-          </span>
-          {changed.size > 0
-            ? <StripAction disabled={save.isPending} icon={<Undo2 aria-hidden='true' data-icon='inline-start' />} label={t('subscriptions.profile.discard')} onClick={discard} />
-            : null}
+        <StripAction
+          icon={<SlidersHorizontal aria-hidden='true' data-icon='inline-start' />}
+          label={t('subscriptions.profile.settings')}
+          onClick={() => setSettings(true)}
+        />
+      </ToolbarActions>
+      <CardToolbar className='min-h-11 flex-nowrap border-[var(--color-border-strong)] px-2 max-sm:gap-x-1 max-sm:px-1'>
+        {phone
+          ? (
+              <Popover onOpenChange={setPopoverOpen} open={popoverOpen}>
+                <PopoverTrigger
+                  aria-label={t('subscriptions.profile.outline')}
+                  disabled={!outline}
+                  render={<Button size='icon-sm' variant='flat' />}
+                >
+                  <PanelLeft aria-hidden='true' />
+                </PopoverTrigger>
+                <PopoverContent align='start' className='max-h-[var(--available-height)] w-56 overflow-hidden p-0' finalFocus={() => !editorRef.current?.hasFocus}>
+                  <PopoverTitle className='sr-only'>{t('subscriptions.profile.outline')}</PopoverTitle>
+                  {outline}
+                </PopoverContent>
+              </Popover>
+            )
+          : (
+              <StripAction
+                aria-expanded={outlineOpen && !!outline}
+                className='w-(--control-height-sm) px-0'
+                disabled={!outline}
+                icon={<PanelLeft aria-hidden='true' data-icon='inline-start' />}
+                label={t('subscriptions.profile.outline')}
+                labelClassName='sr-only'
+                onClick={() => setOutlineOpen(open => !open)}
+              />
+            )}
+        <StripDivider className='max-sm:hidden' />
+        <Tabs className='min-w-0' onValueChange={next => setPreviewClient(next as SubscriptionClient)} value={previewClient}>
+          <TabsList aria-label={t('subscriptions.profile.client')} className='max-w-full justify-start overflow-x-auto [scrollbar-width:none]' variant='pill'>
+            {subscriptionClients.map(each => (
+              <TabsTrigger className='flex-none max-[370px]:px-1! max-sm:pointer-coarse:px-1!' key={each} value={each}>{each}</TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <div className='ms-auto flex items-center gap-1 max-sm:gap-0'>
           <StripAction
-            disabled={save.isPending || changed.size === 0}
-            icon={<Save aria-hidden='true' data-icon='inline-start' />}
-            label={t(save.isPending ? 'subscriptions.profile.saving' : 'subscriptions.profile.save')}
-            onClick={submit}
+            disabled={!preview.data}
+            icon={<Search aria-hidden='true' data-icon='inline-start' />}
+            label={t('configuration.advanced.find')}
+            onClick={() => editorRef.current && openSearchPanel(editorRef.current)}
+          />
+          <StripAction
+            className='max-sm:hidden'
+            disabled={!rules}
+            icon={<Route aria-hidden='true' data-icon='inline-start' />}
+            label={t('subscriptions.profile.routing')}
+            onClick={() => rules && jump(rules)}
+          />
+          <StripAction
+            disabled={!preview.data}
+            icon={<Copy aria-hidden='true' data-icon='inline-start' />}
+            label={t('subscriptions.profile.copy')}
+            onClick={() => void copyPreview()}
           />
         </div>
-      </ToolbarActions>
-      {/* Wide: side by side, each scrolling in place. Narrow: one scrolling column, the preview at a fixed height. */}
-      <ScrollArea className='min-h-0 flex-1' contentClassName='lg:h-full'>
-        <div className='grid gap-3 lg:h-full lg:grid-cols-[minmax(0,36rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]'>
-          <ScrollArea className='lg:min-h-0'>
-            <SettingsCard title={t('subscriptions.profile.title')}>{form}</SettingsCard>
-          </ScrollArea>
-          <section
-            aria-label={t('subscriptions.profile.preview')}
-            className='flex h-[28rem] min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)] lg:h-auto'
-          >
-            <div className='flex h-11 flex-none items-center gap-2 border-b ps-4 pe-2'>
-              <h2 className='min-w-0 flex-1 truncate text-sm font-medium'>{t('subscriptions.profile.preview')}</h2>
-              {changed.size > 0 ? <span className='text-xs whitespace-nowrap text-[var(--color-text-faint)] max-sm:hidden'>{t('subscriptions.profile.previewSaved')}</span> : null}
-              {preview.data && preview.data.diagnostics.length > 0
-                ? <PreviewIssues diagnostics={preview.data.diagnostics} />
-                : null}
-              <Tabs onValueChange={next => setPreviewClient(next as SubscriptionClient)} value={previewClient}>
-                <TabsList aria-label={t('subscriptions.profile.client')} className='flex-none' variant='pill'>
-                  {subscriptionClients.map(each => (
-                    <TabsTrigger key={each} value={each}>{each}</TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-              <IconAction label={t('subscriptions.profile.copy')} onClick={() => void copyPreview()}>
-                <Copy aria-hidden='true' />
-              </IconAction>
+      </CardToolbar>
+      {preview.data
+        ? (
+            <div className='flex min-h-0 flex-1'>
+              {!phone && outlineOpen && outline}
+              <div className='min-w-0 flex-1'>
+                <CodeEditor
+                  extensions={extensions}
+                  key={previewClient}
+                  label={previewClient}
+                  language={languages[previewClient]}
+                  ref={editorRef}
+                  value={preview.data.content}
+                />
+              </div>
             </div>
-            {previewBody}
-          </section>
+          )
+        : preview.isPending
+          ? <SubscriptionContentState loading />
+          : <RegionError className='flex-1' error={preview.error} reload={() => void preview.refetch()} title={t('subscriptions.profile.previewFailed')} />}
+      {omitted.length > 0 && (
+        <div className='flex items-center border-t border-[var(--color-border-strong)] px-2 py-1'>
+          <PreviewIssues diagnostics={omitted} />
         </div>
-      </ScrollArea>
-    </div>
+      )}
+      {panel && createPortal(<EditorSearchPanel findOnly host={panel} />, panel.dom)}
+      <SubscriptionSettingsDialog open={settings} onClose={() => setSettings(false)} />
+    </section>
   );
 }

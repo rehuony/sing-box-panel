@@ -356,10 +356,12 @@ and saving again replaces them.
 
 ## Subscription configuration
 
-One configuration shapes every key's subscription: its name, the update interval
-in hours (6, 12, 24 or 72), the DNS server for domains that go direct (AliDNS,
-DNSPod or the system's), whether local and private addresses go direct, and
-whether STUN is blocked so WebRTC cannot reveal the device's address.
+All keys share one subscription configuration. The name sets the download
+filename. The panel suggests a refresh interval of 1, 3, 6, 12, 24, 48 or 72
+hours in the `Profile-Update-Interval` response header. The client decides
+when to refresh. Direct DNS can use AliDNS, DNSPod, Cloudflare, Google or the
+device's resolver. Separate switches send local and private addresses direct
+and block STUN requests. Upgrading keeps the saved choices and their version.
 `GET` and `PUT /subscription/profile` read and replace it at its version, as the
 rules are.
 
@@ -376,11 +378,13 @@ in order and the rest of the traffic; lines after the last one that goes
 elsewhere than the rest are left out. Without a table for the client, everything
 goes direct.
 
-The configuration tab saves from the strip, counting its unsaved changes, and
-shows the saved configuration for each client beside the form, with the nodes
-that client cannot take. `GET /subscription/preview?client=` renders it with the
-placeholder key `KEY` and spends no quota. The fleet nodes that publish nothing,
-or leave out some inbounds, show as a warning in the strip.
+The Configuration tab opens the saved client file for reading. The outline,
+search and routing shortcut locate sections in the file. The list below it
+groups nodes omitted from that client's export by reason.
+`GET /subscription/preview?client=` renders the file with the placeholder key
+`KEY` and spends no quota. The Subscription settings dialog counts unsaved
+changes in its footer. Saving refreshes the preview. Clients receive the
+changes on their next download.
 
 ## Node network
 

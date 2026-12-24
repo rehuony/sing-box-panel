@@ -1,15 +1,17 @@
-import { useState } from 'react';
-import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
+import { lazy, Suspense, useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 
 import { useHashTab } from '@/hooks/use-hash-tab';
 import { StripDivider, TitleStrip } from '@/components/title-strip';
 import { WorkspaceToolbarActions } from '@/components/workspace-toolbar';
+import { SubscriptionContentState } from '@/components/subscription-content-state';
 
 import { useSubscriptionTokens } from './use-subscription-tokens';
 import { SubscriptionTokenPanel } from './subscription-token-panel';
-import { SubscriptionProfilePanel } from './subscription-profile-panel';
+
+const SubscriptionProfilePanel = lazy(() => import('./subscription-profile-panel')
+  .then(module => ({ default: module.SubscriptionProfilePanel })));
 
 const AREAS = ['keys', 'profile'] as const;
 
@@ -34,13 +36,16 @@ export function SubscriptionsPage() {
           <TabsList aria-label={t('subscriptions.tabs.label')} className='max-w-full flex-none justify-start overflow-x-auto [scrollbar-width:none] *:data-[slot=tabs-trigger]:flex-none' variant='pill'>
             {AREAS.map(value => <TabsTrigger key={value} value={value}>{t(`subscriptions.tabs.${value}`)}</TabsTrigger>)}
           </TabsList>
-          <StripDivider className='max-sm:hidden' />
-          <WorkspaceToolbarActions className={area === 'keys' ? 'max-sm:contents' : undefined} ref={setToolbarTarget} />
+          {area === 'keys' && <StripDivider className='max-sm:hidden' />}
+          <WorkspaceToolbarActions className={area === 'keys' ? 'max-sm:contents' : 'min-w-0'} ref={setToolbarTarget} />
         </TitleStrip>
-        {/* The keys share one card; the configuration lays out its own form and preview. */}
-        <div className={cn('flex min-h-0 flex-1 flex-col', area === 'keys' && 'overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]')}>
+        <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
           <TabsContent className='min-h-0 flex-1 overflow-auto' value='keys'><SubscriptionTokenPanel list={tokens} active={area === 'keys'} toolbarTarget={toolbarTarget} /></TabsContent>
-          <TabsContent className='min-h-0 flex-1' value='profile'><SubscriptionProfilePanel active={area === 'profile'} toolbarTarget={toolbarTarget} /></TabsContent>
+          <TabsContent className='min-h-0 flex-1' value='profile'>
+            <Suspense fallback={<SubscriptionContentState loading />}>
+              <SubscriptionProfilePanel active={area === 'profile'} toolbarTarget={toolbarTarget} />
+            </Suspense>
+          </TabsContent>
         </div>
       </Tabs>
     </div>

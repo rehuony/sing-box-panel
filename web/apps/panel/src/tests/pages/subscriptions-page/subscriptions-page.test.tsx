@@ -1,6 +1,8 @@
+import { EditorView } from '@codemirror/view';
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { foldAll, foldedRanges } from '@codemirror/language';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import '@/i18n';
 import { TestRouter } from '@/tests/test-router';
@@ -23,66 +25,101 @@ describe('subscriptionsPage', () => {
     expect(client.getSubscriptionProfile).not.toHaveBeenCalled();
   });
 
+  it('keeps settings captions separate from their controls', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Subscription settings' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(await dialog.findByText('Name'));
+    expect(dialog.getByRole('textbox', { name: 'Name' })).not.toHaveFocus();
+    await user.click(dialog.getByText('Direct DNS'));
+    expect(dialog.getByRole('combobox', { name: 'Direct DNS' })).toHaveAttribute('aria-expanded', 'false');
+    await user.click(dialog.getByText('Block STUN'));
+    expect(dialog.getByRole('switch', { name: 'Block STUN' })).toBeChecked();
+  });
+
   it('saves the changed configuration at the version it was read, and counts the changes until then', async () => {
     const user = userEvent.setup();
     const client = mount();
+    await user.click(await screen.findByRole('button', { name: 'Subscription settings' }));
     const name = await screen.findByRole('textbox', { name: 'Name' });
     await user.clear(name);
     await user.type(name, 'Travel');
+    await user.click(screen.getByRole('combobox', { name: 'Update interval' }));
+    await user.click(await screen.findByRole('option', { name: '3 hours' }));
+    await user.click(screen.getByRole('combobox', { name: 'Direct DNS' }));
+    await user.click(await screen.findByRole('option', { name: 'Cloudflare' }));
     await user.click(screen.getByRole('switch', { name: 'Block STUN' }));
-    expect(screen.getByRole('status')).toHaveTextContent('2 unsaved changes');
+    expect(screen.getByRole('status')).toHaveTextContent('4 unsaved changes');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     const { updated_at: version, ...saved } = testSubscriptionProfile;
-    await waitFor(() => expect(client.saveSubscriptionProfile).toHaveBeenCalledWith({ ...saved, name: 'Travel', block_stun: false }, version));
-    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
+    await waitFor(() => expect(client.saveSubscriptionProfile).toHaveBeenCalledWith({
+      ...saved, name: 'Travel', update_hours: 3, direct_dns: 'cloudflare', block_stun: false,
+    }, version));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(client.previewSubscription).toHaveBeenCalledTimes(2);
   });
 
-  it('previews what each client downloads and names the nodes it cannot use', async () => {
+  it('reveals client routing rules inside folded read-only files and lists incompatible nodes', async () => {
     const user = userEvent.setup();
+    const files = {
+      'sing-box': JSON.stringify({ dns: { rules: [] }, route: { rules: [{ action: 'reject' }] } }, null, 2),
+      'mihomo': 'dns:\n  enable: true\nrules:\n  - MATCH,DIRECT\n',
+      'loon': '[General]\ndisable-stun = true\n[Remote Rule]\nhttps://example.com,policy=DIRECT\n[Rule]\nFINAL,DIRECT\n',
+    };
     const client = mount(createMockApiClient({
       previewSubscription: vi.fn(async (target: 'sing-box' | 'mihomo' | 'loon') => ({
         client: target,
         media_type: 'text/plain',
-        content: `# ${target}`,
+        content: files[target],
         node_count: 1,
         diagnostics: target === 'loon'
-          ? [{ collection: 'outbounds' as const, item_index: 0, code: 'node_unsupported', format: target, node_name: 'hk-01', reason: 'unsupported_protocol' }]
-          : [],
+          ? [{ collection: 'outbounds' as const, item_index: 0, code: 'unsupported_tls', format: target, node_name: 'hk-01', node_type: 'vless', reason: 'unsupported_tls_option' }]
+          : [{ collection: 'inbounds' as const, item_index: -1, code: 'applied_revision_unavailable', format: target }],
       })),
     }));
     const preview = await screen.findByRole('region', { name: 'Preview' });
-    expect(await within(preview).findByText('# sing-box')).toBeVisible();
-    await user.click(within(preview).getByRole('tab', { name: 'loon' }));
-    expect(await within(preview).findByText('# loon')).toBeVisible();
+    for (const [target, key] of [['sing-box', '"rules":'], ['mihomo', 'rules:'], ['loon', '[Rule]']] as const) {
+      await user.click(screen.getByRole('tab', { name: target }));
+      const reader = await within(preview).findByRole('textbox', { name: target });
+      if (target !== 'loon') expect(screen.queryByRole('button', { name: /omitted/ })).not.toBeInTheDocument();
+      expect(reader).toHaveAttribute('aria-readonly', 'true');
+      const view = EditorView.findFromDOM(reader)!;
+      expect(view.state.doc.toString()).toBe(files[target]);
+      const outline = screen.getByRole('navigation', { name: 'Outline' });
+      if (target === 'sing-box') {
+        await user.click(within(outline).getByRole('button', { name: 'dns.rules' }));
+        expect(view.state.selection.main.from).toBe(files[target].indexOf(key));
+        const toggle = screen.getByRole('button', { name: 'Outline' });
+        await user.click(toggle);
+        expect(outline).not.toBeInTheDocument();
+        await user.click(toggle);
+        expect(screen.getByRole('button', { name: 'dns.rules' })).toHaveAttribute('aria-current', 'location');
+      }
+      act(() => {
+        foldAll(view);
+      });
+      expect(foldedRanges(view.state).size).toBeGreaterThan(0);
+      await user.click(screen.getByRole('button', { name: 'Routing rules' }));
+      expect(view.state.selection.main.from).toBe(files[target].lastIndexOf(key));
+      const heading = { 'sing-box': 'route.rules', 'mihomo': 'rules', 'loon': 'Rule' }[target];
+      expect(screen.getByRole('button', { name: heading })).toHaveAttribute('aria-current', 'location');
+      expect(view.dom.textContent).toContain(target === 'sing-box' ? 'reject' : 'DIRECT');
+    }
+    expect(client.listSubscriptionNodes).not.toHaveBeenCalled();
+    expect(client.getSubscriptionProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Find' }));
+    expect(screen.getByRole('textbox', { name: 'Find' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Toggle replace' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
     expect(client.previewSubscription).toHaveBeenLastCalledWith('loon', expect.any(AbortSignal));
-    await user.click(within(preview).getByRole('button', { name: '1 node this client cannot use' }));
+    await user.click(screen.getByRole('button', { name: '1 node omitted' }));
     expect(await screen.findByText('hk-01')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'TLS option not supported' })).getByText('vless')).toBeVisible();
   });
 
   it('builds the public subscription link under the document base, for a client when one is named', () => {
     expect(buildPublicSubscriptionURL('a/b', undefined, 'https://panel.example/base/')).toBe('https://panel.example/base/sub/a%2Fb');
     expect(buildPublicSubscriptionURL('key', 'mihomo', 'https://panel.example/base/')).toBe('https://panel.example/base/sub/key?client=mihomo');
-  });
-
-  it('groups unpublished fleet nodes by cause, each opening its configuration', async () => {
-    const user = userEvent.setup();
-    const nodes = { items: [], node_publications: [] };
-    mount(createMockApiClient({ listSubscriptionNodes: vi.fn().mockResolvedValue({ ...nodes, diagnostics: [
-      { node_id: 'node_edge', collection: 'inbounds', item_index: -1, code: 'applied_revision_unavailable' },
-      { node_id: 'node_edge', collection: 'inbounds', item_index: 2, code: 'unpublishable_inbound' },
-      { node_id: 'node_other', collection: 'inbounds', item_index: 2, code: 'unpublishable_inbound' },
-    ] }) }));
-    await user.click(await screen.findByRole('button', { name: 'Fleet nodes not fully published: 3' }));
-    const issues = await screen.findByRole('dialog', { name: 'Not published from the fleet' });
-    // The bigger group opens first, the place its rows share said once in its heading.
-    const unpublishable = within(issues).getByRole('button', { name: /^Inbound not publishable/ });
-    expect(unpublishable).toHaveAttribute('aria-expanded', 'true');
-    expect(unpublishable).toHaveTextContent('inbounds[2]');
-    expect(await within(issues).findByRole('link', { name: 'edge' })).toHaveAttribute('href', '/nodes/node_edge/configuration');
-    expect(within(issues).getByRole('link', { name: 'node_other' })).toBeVisible();
-    await user.click(within(issues).getByRole('button', { name: /^Running configuration unavailable/ }));
-    expect(unpublishable).toHaveAttribute('aria-expanded', 'false');
-    expect(within(issues).queryByRole('link', { name: 'node_other' })).not.toBeInTheDocument();
-    expect(within(issues).getByRole('link', { name: 'edge' })).toBeVisible();
   });
 });

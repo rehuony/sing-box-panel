@@ -30,7 +30,7 @@ export const editorTheme = [
   }),
   syntaxHighlighting(HighlightStyle.define([
     { tag: tags.propertyName, color: 'var(--color-syntax-property)' },
-    { tag: tags.string, color: 'var(--color-syntax-string)' },
+    { tag: [tags.string, tags.content], color: 'var(--color-syntax-string)' },
     { tag: tags.number, color: 'var(--color-syntax-number)' },
     { tag: [tags.bool, tags.null, tags.keyword], color: 'var(--color-syntax-keyword)' },
     { tag: tags.comment, color: 'var(--color-text-faint)' },

@@ -1,3 +1,4 @@
+import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
@@ -7,7 +8,7 @@ import { closeSearchPanel, findNext, findPrevious, getSearchQuery, replaceAll, r
 
 import type { SearchPanelHost } from './search-panel-host';
 
-export function EditorSearchPanel({ host }: { host: SearchPanelHost }) {
+export function EditorSearchPanel({ host, findOnly = false }: { host: SearchPanelHost; findOnly?: boolean }) {
   const { t } = useTranslation();
   const state = useSyncExternalStore(host.subscribe, host.getSnapshot);
   const query = getSearchQuery(state);
@@ -39,17 +40,19 @@ export function EditorSearchPanel({ host }: { host: SearchPanelHost }) {
   }
 
   return (
-    <section className='grid grid-cols-[var(--control-height-xs)_minmax(0,1fr)] gap-1 rounded-[var(--radius-control)] border bg-card p-1 font-sans text-xs text-foreground' data-slot='editor-search' aria-label={t('configuration.advanced.search')} onKeyDown={event => {
+    <section className='grid grid-cols-[var(--control-height-xs)_minmax(0,1fr)] gap-1 rounded-[var(--radius-control)] border bg-card p-1 font-sans text-xs text-foreground' data-slot='editor-search' aria-label={t(findOnly ? 'configuration.advanced.find' : 'configuration.advanced.search')} onKeyDown={event => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         closeSearchPanel(host.view);
       }
     }}>
-      <Button className='row-start-1 mt-0.5 self-start' size='icon-xs' variant='ghost' type='button' aria-label={t('configuration.advanced.toggleReplace')} aria-expanded={showReplace} onClick={() => setShowReplace(!showReplace)}>
-        {showReplace ? <ChevronDown /> : <ChevronRight />}
-      </Button>
-      <div className='col-start-2 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 pointer-coarse:grid-cols-1 @max-[420px]:grid-cols-1'>
+      {!findOnly && (
+        <Button className='row-start-1 mt-0.5 self-start' size='icon-xs' variant='ghost' type='button' aria-label={t('configuration.advanced.toggleReplace')} aria-expanded={showReplace} onClick={() => setShowReplace(!showReplace)}>
+          {showReplace ? <ChevronDown /> : <ChevronRight />}
+        </Button>
+      )}
+      <div className={cn(findOnly ? 'col-span-2' : 'col-start-2', 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 pointer-coarse:grid-cols-1 @max-[420px]:grid-cols-1')}>
         <div className='flex min-w-0 items-center rounded-[var(--radius-control)] border border-transparent px-0.5 transition-colors not-focus-within:hover:border-border focus-within:border-[var(--color-border-strong)] focus-within:bg-[var(--color-field)] *:aria-pressed:bg-accent *:aria-pressed:text-foreground [&>input]:h-[calc(var(--control-height-sm)-2px)] [&>input]:min-h-0 [&>input]:w-0 [&>input]:flex-1 [&>input]:rounded-none [&>input]:border-0 [&>input]:bg-transparent [&>input]:p-1 [&>input]:text-sm [&>input]:shadow-none [&>input]:outline-none dark:[&>input]:bg-transparent'>
           <Input ref={inputRef} main-field='true' aria-label={t('configuration.advanced.find')} placeholder={t('configuration.advanced.find')} aria-invalid={invalid} autoComplete='off' spellCheck={false} value={query.search} onChange={event => update({ search: event.target.value })} onKeyDown={event => {
             if (event.key === 'Enter') {

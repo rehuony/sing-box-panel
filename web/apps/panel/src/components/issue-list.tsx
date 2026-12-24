@@ -1,16 +1,13 @@
 import { cn } from '@shared/lib/utils';
 import { useId, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 
 /** One place an issue is about. */
 export interface IssueItem {
   key: string;
-  /** Where the issue is fixed. */
-  to?: string;
   /** The node it is about. */
   name: string;
-  /** Where in the node, such as an inbound tag or a field. */
+  /** The node’s protocol, shared by the group when all its nodes use it. */
   detail?: string;
 }
 
@@ -23,28 +20,12 @@ export interface IssueGroup {
 
 /** A heading's band: the hover wash made opaque over the popover, so rows scrolling under it never show through. */
 const band = 'bg-[color-mix(in_oklab,var(--foreground)_5%,var(--popover))] hover:bg-[color-mix(in_oklab,var(--foreground)_9%,var(--popover))]';
-const row = 'grid h-7.5 min-w-0 grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-2 rounded-[var(--radius-control)] px-2 text-compact';
 
 function IssueRow({ item, showDetail }: { item: IssueItem; showDetail: boolean }) {
-  const body = (
-    <>
-      <span className='min-w-0 truncate'>{item.name}</span>
-      <span className='font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)]'>{showDetail ? item.detail : null}</span>
-    </>
-  );
   return (
-    <li>
-      {item.to
-        ? (
-            <Link
-              className={cn(row, 'group/issue outline-none transition-colors duration-[var(--dur-micro)] ease-out hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)]')}
-              to={item.to}
-            >
-              {body}
-              <ArrowUpRight aria-hidden='true' className='invisible size-3.5 text-muted-foreground group-hover/issue:visible group-focus-visible/issue:visible' />
-            </Link>
-          )
-        : <div className={row}>{body}</div>}
+    <li className='flex h-7.5 min-w-0 items-center justify-between gap-2 px-2 text-compact'>
+      <span className='min-w-0 truncate'>{item.name}</span>
+      {showDetail && <span className='font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)]'>{item.detail}</span>}
     </li>
   );
 }
@@ -54,8 +35,7 @@ function IssueRow({ item, showDetail }: { item: IssueItem; showDetail: boolean }
  * scrolls without padding. A group's heading holds its cause, with the
  * detail its items share, and their count, on an opaque band that stays
  * pinned while the open group's items scroll under it; the items hang from
- * a guide under the chevron, each the node it is about, opening where the
- * issue is fixed, with its own detail only where the group's differ.
+ * a guide under the chevron, showing individual protocols only when they differ.
  */
 export function IssueList({ groups }: { groups: IssueGroup[] }) {
   const id = useId();
@@ -72,6 +52,7 @@ export function IssueList({ groups }: { groups: IssueGroup[] }) {
             <button
               aria-controls={panel}
               aria-expanded={expanded}
+              aria-label={[group.title, shared, group.items.length].filter(Boolean).join(', ')}
               className={cn(
                 'sticky top-0 z-1 grid h-10 w-full cursor-pointer grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-2 border-b ps-3 pe-3.5 text-left outline-none transition-colors duration-[var(--dur-micro)] ease-out focus-visible:bg-[var(--color-hover)]',
                 band,

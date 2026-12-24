@@ -41,6 +41,10 @@ var directDNS = map[string]struct {
 		[]string{"223.5.5.5", "223.6.6.6"}, []string{"https://223.5.5.5/dns-query", "https://223.6.6.6/dns-query"}},
 	"dnspod": {map[string]any{"type": "https", "tag": "dns-direct", "server": "1.12.12.12"},
 		[]string{"119.29.29.29", "182.254.116.116"}, []string{"https://1.12.12.12/dns-query", "https://120.53.53.53/dns-query"}},
+	"cloudflare": {map[string]any{"type": "https", "tag": "dns-direct", "server": "1.1.1.1"},
+		[]string{"1.1.1.1", "1.0.0.1"}, []string{"https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"}},
+	"google": {map[string]any{"type": "https", "tag": "dns-direct", "server": "8.8.8.8"},
+		[]string{"8.8.8.8", "8.8.4.4"}, []string{"https://8.8.8.8/dns-query", "https://8.8.4.4/dns-query"}},
 	"system": {map[string]any{"type": "local", "tag": "dns-direct"}, []string{"system"}, nil},
 }
 

@@ -130,6 +130,39 @@ func TestRulesRoutingAndProfileHTTPStrictnessAndCAS(t *testing.T) {
 	}
 }
 
+func TestSubscriptionProfileChoicesReachClientDownloads(t *testing.T) {
+	_, services, handler := newSubscriptionHTTPServices(t, "")
+	node := createSourceNodes(t, services, "nodes", "socks5://a.example:1080#A\n")[0]
+	routeClient(t, services, nil, node)
+	key, err := services.Subscriptions.CreateSubscriptionToken(t.Context(), subscription.CreateSubscriptionTokenRequest{Label: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/subscription/profile"
+	for _, choice := range []struct{ hours, dns, primary, secondary string }{
+		{"1", "cloudflare", "1.1.1.1", "1.0.0.1"},
+		{"3", "google", "8.8.8.8", "8.8.4.4"},
+		{"48", "cloudflare", "1.1.1.1", "1.0.0.1"},
+	} {
+		read := authenticatedRequest(t, handler, http.MethodGet, path, "", "")
+		body := `{"name":"Home","update_hours":` + choice.hours + `,"direct_dns":"` + choice.dns + `","lan_direct":true,"block_stun":false}`
+		saved := authenticatedRequest(t, handler, http.MethodPut, path, body, read.Header().Get("ETag"))
+		if saved.Code != http.StatusOK {
+			t.Fatalf("save %s: %d %s", body, saved.Code, saved.Body.String())
+		}
+		for client, want := range map[string]string{
+			"sing-box": `"server": "` + choice.primary + `"`,
+			"mihomo":   "direct-nameserver:\n    - https://" + choice.primary + "/dns-query\n    - https://" + choice.secondary + "/dns-query",
+			"loon":     "dns-server = " + choice.primary + "," + choice.secondary,
+		} {
+			res := publicSubscriptionRequest(handler, "/sub/"+key.Token+"?client="+client)
+			if res.Code != http.StatusOK || res.Header().Get("Profile-Update-Interval") != choice.hours || !strings.Contains(res.Body.String(), want) {
+				t.Errorf("%s did not receive %s hours and %s DNS: status %d, interval %q", client, choice.hours, choice.dns, res.Code, res.Header().Get("Profile-Update-Interval"))
+			}
+		}
+	}
+}
+
 // TestPreviewMatchesDeliveryForLoon previews what a key downloads, names
 // the node a client cannot take, and keeps it out of the public response.
 func TestPreviewMatchesDeliveryForLoon(t *testing.T) {

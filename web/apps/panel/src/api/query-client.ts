@@ -57,6 +57,7 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   updateSubscriptionSource: sourceChange,
   deleteSubscriptionSource: sourceChange,
   refreshSubscriptionSource: sourceChange,
+  saveRouting: ['preview'],
   saveRules: ['rules', 'preview', 'network'],
   saveSubscriptionProfile: ['profile', 'preview', 'network'],
   updateNetworkInbound: ['network'],

@@ -17,8 +17,7 @@ type SubscriptionProfile struct {
 	Name string `json:"name"`
 	// UpdateHours is how often clients download the subscription again.
 	UpdateHours int `json:"update_hours"`
-	// DirectDNS resolves the domains clients reach directly: alidns,
-	// dnspod or system.
+	// DirectDNS names the resolver for domains clients reach directly.
 	DirectDNS string `json:"direct_dns"`
 	// LANDirect keeps local and private addresses direct.
 	LANDirect bool `json:"lan_direct"`
@@ -52,7 +51,9 @@ func (application *Service) SaveSubscriptionProfile(ctx context.Context, request
 	if !validRuleSetName(request.Name) {
 		return SubscriptionProfile{}, policyError("name", "invalid_value")
 	}
-	if request.UpdateHours != 6 && request.UpdateHours != 12 && request.UpdateHours != 24 && request.UpdateHours != 72 {
+	switch request.UpdateHours {
+	case 1, 3, 6, 12, 24, 48, 72:
+	default:
 		return SubscriptionProfile{}, policyError("update_hours", "invalid_value")
 	}
 	if _, known := directDNS[request.DirectDNS]; !known {
