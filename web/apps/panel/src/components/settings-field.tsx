@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 
 import { useId } from 'react';
 import { cn } from '@shared/lib/utils';
+import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Field, FieldGroup, FieldLabel } from '@shared/components/ui/field';
 
 import { InfoTooltip } from '@/components/info-tooltip';
@@ -11,7 +12,7 @@ import { InfoTooltip } from '@/components/info-tooltip';
  * optional mark and actions at the end, then rows divided by hairlines on a
  * narrower label column.
  */
-export function SettingsCard({ title, mark, actions, footer, danger, fill, children }: {
+export function SettingsCard({ title, mark, actions, footer, danger, picker, children }: {
   title: string;
   mark?: ReactNode;
   actions?: ReactNode;
@@ -19,40 +20,45 @@ export function SettingsCard({ title, mark, actions, footer, danger, fill, child
   footer?: ReactNode;
   /** Rows of destructive actions, bordered in danger. */
   danger?: boolean;
-  /** Takes the rest of its column's height, for a last row that grows to fill it. */
-  fill?: boolean;
+  /** Beside a section rail, the picker replaces the heading on narrow screens. */
+  picker?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
+  const fields = (
+    <FieldGroup className='gap-0 divide-y [--settings-label:9.5rem] *:data-[slot=field]:min-h-14 *:data-[slot=field]:px-4 *:data-[slot=field]:py-2'>
+      {children}
+    </FieldGroup>
+  );
   return (
     <section
       aria-labelledby={id}
       className={cn(
-        'min-w-0 rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]',
+        'min-w-0',
+        picker ? 'flex min-h-0 flex-col' : 'rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]',
         danger && 'border-[var(--color-danger-border)]',
-        fill && 'flex flex-1 flex-col',
       )}
     >
-      <CardTitleBar id={id} title={title}>
+      <CardTitleBar id={id} picker={picker} title={title}>
         {mark}
         {actions}
       </CardTitleBar>
-      <FieldGroup className={cn(
-        'gap-0 divide-y [--settings-label:9.5rem] *:data-[slot=field]:min-h-14 *:data-[slot=field]:px-4 *:data-[slot=field]:py-2',
-        fill && 'min-h-0 flex-1',
-      )}
-      >
-        {children}
-      </FieldGroup>
+      {picker ? <ScrollArea className='flex-1'>{fields}</ScrollArea> : fields}
       {footer ? <div className='flex min-h-14 items-center gap-3 border-t px-4 py-2'>{footer}</div> : null}
     </section>
   );
 }
 
-function CardTitleBar({ id, title, children }: { id: string; title: string; children?: ReactNode }) {
+function CardTitleBar({ id, title, picker, children }: {
+  id: string;
+  title: string;
+  picker?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <div className='flex h-11 items-center gap-2 border-b ps-4 pe-2'>
-      <h2 className='min-w-0 flex-1 truncate text-sm font-medium' id={id}>{title}</h2>
+    <div className='flex min-h-11 flex-none items-center gap-2 border-b ps-4 pe-2'>
+      <h2 className={cn('min-w-0 flex-1 truncate text-sm font-medium', picker && '@max-3xl/settings:sr-only')} id={id}>{title}</h2>
+      {picker}
       {children}
     </div>
   );

@@ -243,7 +243,7 @@ function PanelUpdateHint() {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Link aria-label={label} className={cn('inline-flex h-(--control-height-xs) flex-none items-center gap-1.5 rounded-[var(--radius-control)] px-2 whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]', tone)} to='/settings' />}
+        render={<Link aria-label={label} className={cn('inline-flex h-(--control-height-xs) flex-none items-center gap-1.5 rounded-[var(--radius-control)] px-2 whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]', tone)} to='/settings#panel-updates' />}
       >
         {update.state === 'updating' || update.state === 'restarting' ? <Spinner className='size-3.5' /> : null}
         <span aria-hidden='true'>{text}</span>

@@ -3,7 +3,6 @@ import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
 import { Slider } from '@shared/components/ui/slider';
 import { RotateCcw, Save, Undo2 } from 'lucide-react';
-import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { ToggleGroup, ToggleGroupItem } from '@shared/components/ui/toggle-group';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
@@ -20,6 +19,7 @@ import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip'
 
 import { PanelBackupSettings } from './panel-backup-settings';
 import { PanelUpdateSettings } from './panel-update-settings';
+import { useSettingsNavigation } from './settings-navigation';
 import { AppearanceColorPicker } from './appearance-color-picker';
 import { usePanelSettingsDraft } from './use-panel-settings-draft';
 
@@ -76,6 +76,7 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
     appearance,
     submit,
   } = usePanelSettingsDraft(initial);
+  const { section, reveal, rail, picker } = useSettingsNavigation(changed, invalidField);
   const input = (id: string) => ({ id, invalid: invalidField === id });
   const field = (id: string) => ({ ...input(id), changed: changed.has(id) });
   const days = t('panelSettings.days');
@@ -86,7 +87,10 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
     return t('panelSettings.backupScheduleHours', { count: hours });
   };
   return (
-    <form className='flex min-h-0 flex-1 flex-col gap-[var(--workspace-content-gap)]' noValidate onSubmit={submit}>
+    <form className='flex min-h-0 flex-1 flex-col gap-[var(--workspace-content-gap)]' noValidate onSubmit={event => {
+      event.preventDefault();
+      void submit(reveal);
+    }}>
       <TitleStrip>
         <h1 className='me-auto min-w-0 truncate text-sm font-medium'>{t('panelSettings.title')}</h1>
         <span className='text-compact text-[var(--color-text-faint)] tabular-nums' role='status'>
@@ -100,14 +104,15 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
           disabled={saving || !dirty}
           icon={<Save aria-hidden='true' data-icon='inline-start' />}
           label={t(saving ? 'panelSettings.saving' : 'panelSettings.save')}
-          onClick={() => void submit()}
+          type='submit'
         />
       </TitleStrip>
-      <ScrollArea className='@container/settings min-h-0 min-w-0 flex-1'>
-        {/* Configuration on the left and administration on the right, so both columns end together. */}
-        <div className='grid gap-3 @5xl/settings:grid-cols-2'>
-          <div className='flex min-w-0 flex-col gap-3'>
+      <div className='@container/settings min-h-0 flex-1 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
+        <div className='grid h-full grid-cols-[16rem_minmax(0,1fr)] @max-3xl/settings:grid-cols-1'>
+          {rail}
+          {section === 'service' && (
             <SettingsCard
+              picker={picker}
               mark={(
                 <span className={initial.restart_required
                   ? 'me-2 rounded-[var(--radius-pill)] border border-[var(--color-warning-border)] bg-[var(--color-warning-soft)] px-1.5 text-2xs leading-4 whitespace-nowrap text-[var(--color-warning-text)]'
@@ -136,8 +141,11 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
                 <Input aria-invalid={invalidField === 'data-dir' || undefined} autoComplete='off' id='data-dir' required spellCheck={false} value={service.data_dir} onChange={e => updateService('data_dir', e.target.value)} />
               </SettingsField>
             </SettingsCard>
+          )}
 
+          {section === 'interface' && (
             <SettingsCard
+              picker={picker}
               actions={(
                 <IconAction label={t('panelSettings.reset')} onClick={() => appearance({ color: DEFAULT_APPEARANCE.color, radius: DEFAULT_APPEARANCE.radius })} size='icon-xs'>
                   <RotateCcw aria-hidden='true' />
@@ -196,8 +204,10 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
                 </Select>
               </SettingsField>
             </SettingsCard>
+          )}
 
-            <SettingsCard title={t('panelSettings.retention')}>
+          {section === 'retention' && (
+            <SettingsCard picker={picker} title={t('panelSettings.retention')}>
               <SettingsField {...field('sample-retention')} label={t('panelSettings.sampleRetention')}>
                 <UnitInput {...input('sample-retention')} max={366} min={1} unit={days} value={service.sample_retention_days} onChange={value => updateService('sample_retention_days', value)} />
               </SettingsField>
@@ -214,32 +224,44 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
                 <UnitInput {...input('core-log-size')} max={1024} min={1} unit='MiB' value={service.core_log_max_file_size_mib ?? 32} onChange={value => updateService('core_log_max_file_size_mib', value)} />
               </SettingsField>
             </SettingsCard>
-          </div>
+          )}
 
-          <div className='flex min-w-0 flex-col gap-3'>
-            <SettingsCard title={t('panelSettings.account')}>
+          {section === 'account' && (
+            <SettingsCard picker={picker} title={t('panelSettings.account')}>
               <SettingsField {...field('admin-email')} label={t('panelSettings.adminEmail')}>
                 <Input aria-invalid={invalidField === 'admin-email' || undefined} autoComplete='username' id='admin-email' inputMode='email' type='text' value={email} onChange={e => setEmail(e.target.value)} />
               </SettingsField>
               <SettingsField {...field('new-password')} help={t('panelSettings.passwordHelp')} invalid={!passwordValid} label={t('panelSettings.password')}>
-                {passwordOpen
-                  ? (
-                      <div className='flex items-center gap-2'>
-                        <Input aria-describedby={!passwordValid ? 'password-error' : undefined} aria-invalid={!passwordValid || undefined} autoComplete='new-password' autoFocus className='min-w-0 flex-1' id='new-password' type='password' value={password} onChange={e => setPassword(e.target.value)} />
-                        <Button onClick={closePassword} size='sm' type='button' variant='ghost'>{t('common.cancel')}</Button>
-                      </div>
-                    )
-                  : (
-                      <div className='flex items-center gap-2'>
-                        <span aria-hidden='true' className='min-w-0 flex-1 truncate font-[family-name:var(--font-data)] text-[var(--color-text-faint)]'>••••••••••••</span>
-                        <Button onClick={openPassword} size='sm' type='button' variant='outline'>{t('panelSettings.changePassword')}</Button>
-                      </div>
-                    )}
+                <InputGroup>
+                  {passwordOpen
+                    ? (
+                        <InputGroupInput
+                          aria-describedby={!passwordValid ? 'password-error' : undefined}
+                          aria-invalid={!passwordValid || undefined}
+                          autoComplete='new-password'
+                          autoFocus
+                          className='font-[family-name:var(--font-data)] text-base placeholder:font-sans placeholder:text-sm md:text-base'
+                          id='new-password'
+                          placeholder={t('panelSettings.newPassword')}
+                          type='password'
+                          value={password}
+                          onChange={e => setPassword(e.target.value)}
+                        />
+                      )
+                    : <span aria-hidden='true' className='min-w-0 flex-1 truncate px-3 font-[family-name:var(--font-data)] text-base text-[var(--color-text-faint)] select-none'>••••••••••••</span>}
+                  <InputGroupAddon align='inline-end'>
+                    <InputGroupButton className='h-(--control-height-xs)' onClick={passwordOpen ? closePassword : openPassword}>
+                      {passwordOpen ? t('common.cancel') : t('panelSettings.changePassword')}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
                 {newPasswordError && <span className='sr-only' id='password-error'>{t(newPasswordError)}</span>}
               </SettingsField>
             </SettingsCard>
+          )}
 
-            <PanelUpdateSettings>
+          {section === 'updates' && (
+            <PanelUpdateSettings picker={picker}>
               <SettingsField {...field('github-token')} help={t('panelSettings.githubHelp')} label={t('panelSettings.github')}>
                 {/* One field like its neighbours: a stored token reads as the password's dots,
                     and Remove sits inside the field's end. */}
@@ -275,8 +297,10 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
                 <UnitInput {...input('catalog-refresh-interval')} max={720} min={1} unit={t('panelSettings.hours')} value={service.catalog_refresh_interval_hours} onChange={value => updateService('catalog_refresh_interval_hours', value)} />
               </SettingsField>
             </PanelUpdateSettings>
+          )}
 
-            <PanelBackupSettings>
+          {section === 'backup' && (
+            <PanelBackupSettings picker={picker}>
               <SettingsField {...field('backup-interval')} label={t('panelSettings.backupSchedule')}>
                 <Select value={String(service.backup_interval_hours ?? 24)} onValueChange={(value) => {
                   if (value !== null) updateService('backup_interval_hours', Number(value));
@@ -295,9 +319,9 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
                 <UnitInput {...input('backup-keep')} max={100} min={1} unit={t('panelSettings.backupKeepUnit')} value={service.backup_keep ?? 7} onChange={value => updateService('backup_keep', value)} />
               </SettingsField>
             </PanelBackupSettings>
-          </div>
+          )}
         </div>
-      </ScrollArea>
+      </div>
     </form>
   );
 }
@@ -305,8 +329,6 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
 export function PanelSettingsPage() {
   const { t } = useTranslation();
   const { view, error, reload } = usePanelSettings();
-  // Size containment keeps the cards out of the workspace's height, so the
-  // title strip stays in place and the cards scroll in their own region.
   return (
     <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-3 [contain:size]'>
       {error

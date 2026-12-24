@@ -486,6 +486,7 @@ describe('application routes', () => {
       }),
     });
     renderRoutes('/settings', client);
+    await user.click(await screen.findByRole('button', { name: 'Administrator' }));
     const email = nextEmail ?? 'admin@example.com';
     const password = nextPassword ?? 'current-password-123';
     const emailInput = await screen.findByLabelText('Email');

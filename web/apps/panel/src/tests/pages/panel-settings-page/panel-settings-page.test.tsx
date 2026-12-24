@@ -51,7 +51,7 @@ describe('panel settings', () => {
   it('loads and saves server defaults independently of the persisted sidebar choice', async () => {
     window.localStorage.setItem('sing-box-panel.theme', 'dark');
     const user = userEvent.setup();
-    const client = setup();
+    const client = setup(undefined, '/settings#panel-interface');
     const theme = await screen.findByRole('combobox', { name: 'Theme' });
     expect(theme).toHaveTextContent('System');
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
@@ -81,12 +81,14 @@ describe('panel settings', () => {
 
   it('resets appearance without replacing the traffic draft, and reverts every change', async () => {
     const user = userEvent.setup();
-    setup();
+    setup(undefined, '/settings#panel-retention');
     fireEvent.change(await screen.findByRole('spinbutton', { name: 'Traffic metrics' }), { target: { value: '30' } });
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Corner radius' }), { target: { value: '24' } });
     expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reset defaults' }));
     expect(screen.getByRole('spinbutton', { name: 'Corner radius' })).toHaveValue(12);
+    await user.click(screen.getByRole('button', { name: /Data retention/ }));
     expect(screen.getByRole('spinbutton', { name: 'Traffic metrics' })).toHaveValue(30);
     expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Revert changes' }));
@@ -100,7 +102,7 @@ describe('panel settings', () => {
     const client = createMockApiClient();
     const view = await client.getPanelSettings();
     vi.mocked(client.getPanelSettings).mockResolvedValue({ ...view, github_token_configured: true });
-    setup(client);
+    setup(client, '/settings#panel-updates');
     const github = await screen.findByLabelText('GitHub Token', { selector: 'input' });
     expect(github.getAttribute('placeholder')).toMatch(/^•+$/);
     expect(github).toHaveValue('');
@@ -147,16 +149,21 @@ describe('panel settings', () => {
         categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys', 'history'], counts },
       { name: 'sing-box-panel-20261126-211400-manual.tar.gz', kind: 'manual', created_at: '2026-11-26T21:14:00Z', size: 4096, encrypted: true,
         categories: ['rule_sets', 'keys'], counts },
+      { name: 'sing-box-panel-20261125-030000-scheduled.tar.gz', kind: 'scheduled', created_at: '2026-11-25T03:00:00Z', size: 1024, encrypted: false,
+        categories: [], counts },
     ] });
     vi.mocked(client.createPanelBackup).mockResolvedValue({
       name: 'sing-box-panel-20261127-100000-manual.tar.gz', kind: 'manual', created_at: '2026-11-27T10:00:00Z', size: 4096, encrypted: true,
       categories: ['settings', 'nodes', 'subscriptions', 'rule_sets', 'keys'], counts,
     });
-    setup(client);
-    expect(await screen.findByText('2 backups')).toBeVisible();
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
-    expect(screen.getByRole('img', { name: 'Encrypted' })).toBeVisible();
-    expect(screen.getByText('Manual · Rules, Keys')).toBeVisible();
+    setup(client, '/settings#panel-backup');
+    expect(await screen.findByText('3 backups')).toBeVisible();
+    const backups = within(screen.getByRole('table', { name: 'Backups here' }));
+    const manual = within(backups.getByRole('row', { name: /Manual/ }));
+    expect(manual.getByRole('img', { name: 'Encrypted' })).toBeVisible();
+    expect(manual.getByRole('cell', { name: 'Rules, Keys' })).toBeVisible();
+    expect(backups.getByRole('cell', { name: 'All categories' })).toBeVisible();
+    expect(backups.getByRole('cell', { name: 'Cannot read manifest' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Back up now' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('checkbox', { name: 'Traffic and runtime records' })).toBeChecked();
@@ -204,7 +211,7 @@ describe('panel settings', () => {
       },
     }));
     vi.mocked(client.applyPanelRestore).mockResolvedValue({ started_at: '2026-11-27T09:00:00Z', before: { ...backup, kind: 'pre_restore' }, restarting: false });
-    setup(client);
+    setup(client, '/settings#panel-backup');
     await user.click(await screen.findByRole('button', { name: /^More actions for the / }));
     await user.click(await screen.findByRole('menuitem', { name: 'Restore…' }));
     const dialog = await screen.findByRole('dialog');
@@ -227,7 +234,7 @@ describe('panel settings', () => {
 
   it('confirms leaving unsaved settings and retains a saved appearance', async () => {
     const user = userEvent.setup();
-    const client = setup();
+    const client = setup(undefined, '/settings#panel-interface');
     await user.click(await screen.findByRole('button', { name: 'Blue' }));
     const radius = screen.getByRole('spinbutton', { name: 'Corner radius' });
     expect(radius).toHaveValue(12);
@@ -239,6 +246,7 @@ describe('panel settings', () => {
     await waitFor(() => expect(document.documentElement.style.getPropertyValue('--appearance-color')).toBe('#6D4ED1'));
     expect(client.savePanelSettings).not.toHaveBeenCalled();
     await user.click(screen.getByRole('link', { name: 'Open settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Appearance' }));
     await user.click(await screen.findByRole('button', { name: 'Green' }));
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(client.savePanelSettings).toHaveBeenCalledWith(expect.objectContaining({
@@ -255,7 +263,7 @@ describe('panel settings', () => {
     const user = userEvent.setup();
     const client = createMockApiClient();
     client.savePanelSettings.mockRejectedValue(new ApiRequestError('Settings changed', { status: 412, code: 'panel_settings_conflict' }));
-    setup(client);
+    setup(client, '/settings#panel-account');
     const emailInput = await screen.findByLabelText('Email');
     await user.clear(emailInput);
     await user.type(emailInput, email);
@@ -276,6 +284,7 @@ describe('panel settings', () => {
     await user.click(screen.getByRole('link', { name: 'Leave settings' }));
     await user.click(screen.getByRole('button', { name: 'Discard changes' }));
     await user.click(screen.getByRole('link', { name: 'Open settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Administrator' }));
     expect(await screen.findByLabelText('Email')).toHaveValue('admin@example.com');
     expect(screen.queryByLabelText('Password', { selector: 'input' })).not.toBeInTheDocument();
   });
@@ -284,11 +293,13 @@ describe('panel settings', () => {
     ['Password', 'short', 'new-password'],
   ])('locates an invalid %s when saving', async (label, value, id) => {
     const user = userEvent.setup();
-    const client = setup();
+    const client = setup(undefined, '/settings#panel-account');
     if (id === 'new-password') await user.click(await screen.findByRole('button', { name: 'Change password' }));
     const input = await screen.findByLabelText(label, { selector: 'input' });
     fireEvent.change(input, { target: { value } });
-    await user.click(screen.getByLabelText('Traffic metrics'));
+    await user.click(screen.getByRole('button', { name: 'Data retention' }));
+    expect(screen.getByRole('spinbutton', { name: 'Traffic metrics' })).toBeVisible();
+    expect(input).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(document.getElementById(id)).toHaveFocus());
     expect(client.savePanelSettings).not.toHaveBeenCalled();

@@ -42,7 +42,7 @@ function updateLine(status: SystemUpdate, t: ReturnType<typeof useTranslation>['
  * checks; only a supported one is offered the update, and its help says why.
  * The settings that fetch releases follow as rows of their own.
  */
-export function PanelUpdateSettings({ children }: { children: ReactNode }) {
+export function PanelUpdateSettings({ children, picker }: { children: ReactNode; picker: ReactNode }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en';
   const client = useApiClient();
@@ -66,7 +66,7 @@ export function PanelUpdateSettings({ children }: { children: ReactNode }) {
   const unsupported = value?.supported === false;
   const checked = value?.checked_at;
   return (
-    <SettingsCard title={t('panelSettings.updates')}>
+    <SettingsCard picker={picker} title={t('panelSettings.updates')}>
       <SettingsField id='panel-version' label={t('panelSettings.currentVersion')}>
         <output className='flex min-h-10 items-center font-[family-name:var(--font-data)] text-sm' id='panel-version'>{value?.current_version ?? '—'}</output>
       </SettingsField>
