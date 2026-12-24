@@ -28,7 +28,7 @@ it('lists every key unpaged, and moves one with the keyboard to save the keys\' 
       const index = Array.from(this.parentElement!.children).indexOf(this);
       return DOMRect.fromRect({ x: 0, y: index * 44, width: 640, height: 44 });
     }
-    if (this.classList.contains('cursor-grabbing')) return DOMRect.fromRect({ x: 0, y: 0, width: 320, height: 44 });
+    if (this.classList.contains('cursor-grabbing')) return DOMRect.fromRect({ x: 0, y: 0, width: 640, height: 44 });
     return originalRect.call(this);
   });
   render(<TestRouter><ApiClientProvider client={client}><SubscriptionTokenPanel /></ApiClientProvider></TestRouter>);
@@ -53,6 +53,27 @@ it('lists every key unpaged, and moves one with the keyboard to save the keys\' 
 beforeEach(() => {
   feedback.mockClear();
   window.history.replaceState(null, '', '/subscriptions');
+});
+
+it('filters keys by name or last address, keeping sorting for the full list', async () => {
+  const user = userEvent.setup();
+  const keys = [
+    { ...testSubscriptionTokens[0], id: 'a', label: 'Phone', last_address: '198.51.100.23' },
+    { ...testSubscriptionTokens[0], id: 'b', label: 'Laptop' },
+  ];
+  const client = createMockApiClient({ listSubscriptionTokens: async () => ({ items: keys }) });
+  render(<TestRouter><ApiClientProvider client={client}><SubscriptionTokenPanel /></ApiClientProvider></TestRouter>);
+  const search = screen.getByRole('searchbox');
+  await screen.findByText('Laptop');
+  await user.type(search, '100.23');
+  expect(screen.queryByText('Laptop')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reorder Phone' })).toBeDisabled();
+  await user.clear(search);
+  await user.type(search, 'LAP');
+  expect(screen.getByText('Laptop')).toBeVisible();
+  expect(screen.queryByText('Phone')).not.toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('button', { name: 'Reorder Phone' })).toBeEnabled();
 });
 
 it('reuses pending and completed list requests across tab switches', async () => {
@@ -96,8 +117,8 @@ it('retries a failed list when returning and refreshes after a mutation', async 
   await user.click(screen.getByRole('tab', { name: 'Keys' }));
   await screen.findByText(testSubscriptionTokens[0].label);
   expect(client.listSubscriptionTokens).toHaveBeenCalledTimes(2);
-  const toggle = screen.getByRole('button', { name: 'Disable' });
-  await user.click(toggle);
+  await user.click(screen.getByRole('button', { name: `More for ${testSubscriptionTokens[0].label}` }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Disable' }));
   await waitFor(() => expect(client.listSubscriptionTokens).toHaveBeenCalledTimes(3));
   await user.click(screen.getByRole('tab', { name: 'Configuration' }));
   await user.click(screen.getByRole('tab', { name: 'Keys' }));
@@ -189,12 +210,12 @@ it('shows the key name and quota without a legacy description, inspect or revoke
   // Rotating and deleting wait in the row's menu.
   expect(screen.queryByRole('button', { name: 'Rotate' })).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole('button', { name: `More for ${key.label}` }));
-  expect(await screen.findByRole('menuitem', { name: 'Rotate' })).toBeVisible();
-  expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+  expect(await screen.findByRole('menuitem', { name: 'Rotate key' })).toBeVisible();
+  expect(screen.getByRole('menuitem', { name: 'Delete key' })).toBeVisible();
   expect(client.getSubscriptionToken).not.toHaveBeenCalled();
 });
 
-it('disables and enables the selected key directly from its row', async () => {
+it('disables and enables the selected key from its row menu', async () => {
   const user = userEvent.setup();
   let key = testSubscriptionTokens[0];
   const client = createMockApiClient({
@@ -206,12 +227,15 @@ it('disables and enables the selected key directly from its row', async () => {
   });
   render(<TestRouter><ApiClientProvider client={client}><SubscriptionTokenPanel /></ApiClientProvider></TestRouter>);
   const label = key.label;
-  await user.click(await screen.findByRole('button', { name: 'Disable' }));
+  const more = await screen.findByRole('button', { name: `More for ${label}` });
+  await user.click(more);
+  await user.click(await screen.findByRole('menuitem', { name: 'Disable' }));
   expect(client.setSubscriptionTokenEnabled).toHaveBeenCalledWith(key.id, false);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   // Each toast names what happened to which key.
   await waitFor(() => expect(feedback).toHaveBeenLastCalledWith({ title: `Key “${label}” disabled`, type: 'success' }));
-  const enable = await screen.findByRole('button', { name: 'Enable' });
+  await user.click(more);
+  const enable = await screen.findByRole('menuitem', { name: 'Enable' });
   await waitFor(() => expect(enable).toBeEnabled());
   await user.click(enable);
   expect(client.setSubscriptionTokenEnabled).toHaveBeenLastCalledWith(key.id, true);
@@ -226,7 +250,7 @@ it.each([true, false])('rotates an enabled=%s key after confirmation and shows t
   });
   render(<TestRouter><ApiClientProvider client={client}><SubscriptionTokenPanel /></ApiClientProvider></TestRouter>);
   await user.click(await screen.findByRole('button', { name: `More for ${key.label}` }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Rotate' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Rotate key' }));
   const confirmation = screen.getByRole('dialog', { name: 'Rotate key' });
   expect(confirmation).toHaveTextContent(testSubscriptionTokens[0].label);
   expect(client.rotateSubscriptionToken).not.toHaveBeenCalled();
@@ -254,13 +278,14 @@ it('deletes the selected revoked key, with cancellation and retry after failure'
   expect(within(row).queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
   const more = within(row).getByRole('button', { name: 'More for Unused' });
   await user.click(more);
-  expect(screen.queryByRole('menuitem', { name: 'Rotate' })).not.toBeInTheDocument();
-  await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+  expect(screen.queryByRole('menuitem', { name: /Enable|Disable/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('menuitem', { name: 'Rotate key' })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete key' }));
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(client.deleteSubscriptionToken).not.toHaveBeenCalled();
   await user.click(more);
-  await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete key' }));
   const confirmation = screen.getByRole('dialog', { name: 'Delete key' });
   expect(confirmation).toHaveTextContent('Unused');
   await user.click(within(confirmation).getByRole('button', { name: 'Delete' }));
@@ -320,7 +345,7 @@ it('copies a key\'s link from its row', async () => {
   const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const client = createMockApiClient();
   render(<TestRouter><ApiClientProvider client={client}><SubscriptionTokenPanel /></ApiClientProvider></TestRouter>);
-  await user.click(await screen.findByRole('button', { name: `Copy the link of ${testSubscriptionTokens[0].label}` }));
+  await user.click(await screen.findByRole('button', { name: `Copy the auto-detect link for ${testSubscriptionTokens[0].label}` }));
   await waitFor(() => expect(write).toHaveBeenCalledWith(link('sample-subscription-token')));
   expect(feedback).toHaveBeenCalledWith(expect.objectContaining({ title: 'Link copied', type: 'success' }));
 });

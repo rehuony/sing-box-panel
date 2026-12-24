@@ -35,7 +35,7 @@ export function SubscriptionsPage() {
             {AREAS.map(value => <TabsTrigger key={value} value={value}>{t(`subscriptions.tabs.${value}`)}</TabsTrigger>)}
           </TabsList>
           <StripDivider className='max-sm:hidden' />
-          <WorkspaceToolbarActions ref={setToolbarTarget} />
+          <WorkspaceToolbarActions className={area === 'keys' ? 'max-sm:contents' : undefined} ref={setToolbarTarget} />
         </TitleStrip>
         {/* The keys share one card; the configuration lays out its own form and preview. */}
         <div className={cn('flex min-h-0 flex-1 flex-col', area === 'keys' && 'overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]')}>

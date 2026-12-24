@@ -22,7 +22,7 @@ export function SortGrip({ activatorRef, attributes, className, disabled, label,
       {...listeners}
       aria-label={label}
       className={cn(
-        'flex size-7 flex-none cursor-grab touch-none items-center justify-center rounded-[var(--radius-control)] text-[var(--color-text-faint)] outline-none hover:text-foreground focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] disabled:cursor-default disabled:hover:text-[var(--color-text-faint)]',
+        'flex size-7 flex-none enabled:cursor-grab! enabled:active:cursor-grabbing! touch-none items-center justify-center rounded-[var(--radius-control)] text-[var(--color-text-faint)] outline-none hover:text-foreground focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] disabled:hover:text-[var(--color-text-faint)]',
         className,
       )}
       disabled={disabled}

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
 import { EM_DASH } from '@shared/lib/telemetry-format';
+import { dateTimeFormat } from '@shared/lib/format-time';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -11,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
-import { Check, CirclePlus, Copy, KeyRound, Link2, MoreHorizontal, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, CirclePlus, Copy, GripVertical, KeyRound, Link2, MoreHorizontal, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFields, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 
@@ -21,13 +22,14 @@ import { IconAction } from '@/components/icon-action';
 import { subscriptionClients } from '@/api/api-client';
 import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
+import { SearchField } from '@/components/search-field';
 import { DateTimeField } from '@/components/date-time-field';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
+import { SortableTableHead, SortableTableRow, SortContext } from '@/components/sortable';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
-import { SortableTableHead, SortableTableRow, SortContext, SortOverlay } from '@/components/sortable';
 
 import type { useSubscriptionTokens } from './use-subscription-tokens';
 
@@ -51,7 +53,12 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
   const { t, i18n } = useTranslation();
   const client = useApiClient();
   const { error, items, loading, move, refresh } = list;
-  const sortItems = items.map(key => ({ id: key.id, label: key.label }));
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const visible = query
+    ? items.filter(key => key.label.toLowerCase().includes(query) || key.last_address?.toLowerCase().includes(query))
+    : items;
+  const sortItems = visible.map(key => ({ id: key.id, label: key.label }));
   const [creating, setCreating] = useState(false);
   const [label, setLabel] = useState('');
   const [expiry, setExpiry] = useState<Expiry>('never');
@@ -103,7 +110,8 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
       : { label: t('subscriptions.token.state.expired'), tone: 'text-[var(--color-warning-text)]' };
   }
   function formatTime(value: string) {
-    return new Date(value).toLocaleString(i18n.resolvedLanguage, { dateStyle: 'medium', timeStyle: 'short' });
+    // Fixed-width local timestamps keep the three dates aligned, including the expiry time.
+    return dateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
   }
   function formatDate(value?: string) {
     return value ? formatTime(value) : t('subscriptions.keys.unlimited');
@@ -220,17 +228,117 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
     }
   }
 
+  // The floating row keeps the table's column widths, including the columns hidden on narrow screens.
+  const header = (
+    <TableHeader>
+      <TableRow className='[&>th:nth-child(2)]:ps-1'>
+        <SortableTableHead />
+        <TableHead>{t('subscriptions.common.name')}</TableHead>
+        <TableHead className='w-24 sm:w-32'>{t('subscriptions.common.state')}</TableHead>
+        <TableHead className='w-[max(10rem,17%)] max-lg:hidden'>{t('subscriptions.keys.address')}</TableHead>
+        <TableHead className='w-[max(10.5rem,18%)] max-[720px]:hidden'>{t('subscriptions.keys.lastUsed')}</TableHead>
+        <TableHead className='w-[max(10.5rem,17%)] max-[880px]:hidden'>{t('subscriptions.keys.expiry')}</TableHead>
+        <TableHead className='w-28 text-end max-sm:hidden'>{t('subscriptions.keys.downloads')}</TableHead>
+        <TableHead className='w-26 max-sm:w-23'><span className='sr-only'>{t('subscriptions.common.actions')}</span></TableHead>
+      </TableRow>
+    </TableHeader>
+  );
+
+  function keyCells(key: SubscriptionToken) {
+    const state = keyState(key);
+    const lastUsed = key.last_used_at ? formatTime(key.last_used_at) : EM_DASH;
+    const expires = formatDate(key.expires_at);
+    const revoked = Boolean(key.revoked_at);
+    return (
+      <>
+        <TableCell>
+          <button
+            aria-haspopup='dialog'
+            className='block w-full cursor-pointer truncate text-start font-medium outline-none'
+            data-row-title=''
+            onClick={() => void reveal(key)}
+            title={key.label}
+            type='button'
+          >
+            {key.label}
+          </button>
+        </TableCell>
+        <TableCell>
+          <span className={cn('inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap', state.tone)}>
+            <span aria-hidden='true' className='size-1.5 flex-none rounded-full bg-current' />
+            {state.label}
+          </span>
+        </TableCell>
+        <TableCell className='max-lg:hidden' kind='data' title={key.last_address}>{key.last_address ?? EM_DASH}</TableCell>
+        <TableCell className='max-[720px]:hidden' kind='data' title={lastUsed}>{lastUsed}</TableCell>
+        <TableCell
+          className={cn('max-[880px]:hidden', !key.expires_at && 'font-[family-name:var(--font-body)] text-sm')}
+          kind='data'
+          title={expires}
+        >
+          {expires}
+        </TableCell>
+        <TableCell className='max-sm:hidden' kind='number'>{usage(key)}</TableCell>
+        <TableCell kind='actions'>
+          {/* A revoked key can only be deleted. */}
+          {revoked
+            ? null
+            : (
+                <IconAction disabled={busy || loading} label={t('subscriptions.keys.copyLink', { name: key.label })} onClick={() => void copyLink(key)}>
+                  <Link2 aria-hidden='true' />
+                </IconAction>
+              )}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(
+                <IconAction
+                  className='data-popup-open:bg-[var(--color-hover)] data-popup-open:text-foreground'
+                  label={t('subscriptions.keys.more', { name: key.label })}
+                />
+              )}
+            >
+              <MoreHorizontal aria-hidden='true' />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end' className='w-auto min-w-40'>
+              {!revoked && (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem disabled={busy || loading} onClick={() => void run('toggle', key)}>
+                      {key.enabled ? <PowerOff aria-hidden='true' /> : <Power aria-hidden='true' />}
+                      {t(key.enabled ? 'subscriptions.common.disable' : 'subscriptions.common.enable')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setConfirmation({ action: 'rotate', key })}>
+                      <RefreshCw aria-hidden='true' />
+                      {t('subscriptions.token.action.rotate.title')}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={() => setConfirmation({ action: 'delete', key })} variant='destructive'>
+                  <Trash2 aria-hidden='true' />
+                  {t('subscriptions.token.action.delete.title')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </TableCell>
+      </>
+    );
+  }
+
   return (
     <section className='min-h-full min-w-0 flex h-full min-h-0 flex-col' aria-label={t('subscriptions.tabs.keys')}>
       <ToolbarActions active={active} target={toolbarTarget}>
-        <div className='flex min-w-0 flex-1 items-center justify-end gap-2'>
-          <StripAction
-            disabled={busy}
-            icon={<CirclePlus aria-hidden='true' data-icon='inline-start' />}
-            label={t('subscriptions.keys.create')}
-            onClick={() => setCreating(true)}
-          />
-        </div>
+        <SearchField className='max-sm:order-last max-sm:basis-full' label={t('subscriptions.keys.search')} onValueChange={setSearch} value={search} />
+        <StripAction
+          className='ms-auto'
+          disabled={busy}
+          icon={<CirclePlus aria-hidden='true' data-icon='inline-start' />}
+          label={t('subscriptions.keys.create')}
+          onClick={() => setCreating(true)}
+        />
       </ToolbarActions>
       {error ? <ErrorNotice error={error} title={t('subscriptions.token.loadFailed')} /> : null}
       {/*
@@ -238,21 +346,8 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
         downloads end the readings and its actions end the row; a phone keeps the name, state and actions.
       */}
       <ScrollArea aria-busy={loading} className='min-h-0 flex-1' contentClassName='flex flex-col'>
-        <Table className='sm:min-w-236 md:min-w-276'>
-          <TableHeader>
-            <TableRow className='[&>th:nth-child(2)]:ps-1'>
-              <SortableTableHead />
-              <TableHead className='sm:w-56'>{t('subscriptions.common.name')}</TableHead>
-              <TableHead className='w-24 sm:w-28'>{t('subscriptions.common.state')}</TableHead>
-              <TableHead className='w-28 max-sm:hidden'>{t('subscriptions.keys.client')}</TableHead>
-              <TableHead className='w-40 max-md:hidden'>{t('subscriptions.keys.address')}</TableHead>
-              <TableHead className='w-48 max-sm:hidden'>{t('subscriptions.keys.lastUsed')}</TableHead>
-              <TableHead className='w-48 max-sm:hidden'>{t('subscriptions.keys.expiry')}</TableHead>
-              <TableHead className='w-28 text-end max-sm:hidden'>{t('subscriptions.keys.downloads')}</TableHead>
-              {/* As wide as the cores list's actions, so the icons keep apart from the downloads. */}
-              <TableHead className='w-36 max-sm:w-32'><span className='sr-only'>{t('subscriptions.common.actions')}</span></TableHead>
-            </TableRow>
-          </TableHeader>
+        <Table>
+          {header}
           <TableBody>
             <SortContext
               ended={t('common.orderUpdated')}
@@ -260,119 +355,47 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
               items={sortItems}
               onMove={move}
               renderOverlay={(id) => {
-                const dragged = items.find(each => each.id === id);
-                return dragged ? <SortOverlay detail={keyState(dragged).label} name={dragged.label} /> : null;
+                const dragged = visible.find(each => each.id === id);
+                if (!dragged) return null;
+                return (
+                  <Table aria-hidden='true' className='cursor-grabbing rounded-[var(--radius-control)] border-separate border-spacing-0 bg-popover shadow-[var(--shadow-panel)] [&>thead]:collapse' inert>
+                    {header}
+                    <TableBody>
+                      <TableRow className='border-0 [&>td:nth-child(2)]:ps-1'>
+                        <TableCell className='ps-3 pe-0 max-sm:ps-2 max-sm:pe-0'>
+                          <GripVertical className='mx-1.5 size-4 text-[var(--color-text-faint)]' />
+                        </TableCell>
+                        {keyCells(dragged)}
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                );
               }}
               strategy={verticalListSortingStrategy}
             >
-              {items.map((key) => {
-                const state = keyState(key);
-                const lastUsed = key.last_used_at ? formatTime(key.last_used_at) : EM_DASH;
-                const expires = formatDate(key.expires_at);
-                const revoked = Boolean(key.revoked_at);
-                return (
-                  <SortableTableRow
-                    id={key.id}
-                    interactive
-                    key={key.id}
-                    label={key.label}
-                    sortable
-                    onClick={(event) => {
+              {visible.map(key => (
+                <SortableTableRow
+                  id={key.id}
+                  interactive
+                  key={key.id}
+                  label={key.label}
+                  sortable={!query}
+                  onClick={(event) => {
                     // The row opens the key's details; its buttons and their floating layers do their own work.
-                      const target = event.target as Element;
-                      if (event.currentTarget.contains(target) && !target.closest('button')) void reveal(key);
-                    }}
-                  >
-                    <TableCell>
-                      <button
-                        aria-haspopup='dialog'
-                        className='block w-full cursor-pointer truncate text-start font-medium outline-none'
-                        data-row-title=''
-                        onClick={() => void reveal(key)}
-                        title={key.label}
-                        type='button'
-                      >
-                        {key.label}
-                      </button>
-                    </TableCell>
-                    <TableCell>
-                      <span className={cn('inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap', state.tone)}>
-                        <span aria-hidden='true' className='size-1.5 flex-none rounded-full bg-current' />
-                        {state.label}
-                      </span>
-                    </TableCell>
-                    <TableCell className='max-sm:hidden' kind='data'>{key.last_client ?? EM_DASH}</TableCell>
-                    <TableCell className='max-md:hidden' kind='data' title={key.last_address}>{key.last_address ?? EM_DASH}</TableCell>
-                    <TableCell className='max-sm:hidden' kind='data' title={lastUsed}>{lastUsed}</TableCell>
-                    <TableCell
-                      className={cn('max-sm:hidden', !key.expires_at && 'font-[family-name:var(--font-body)] text-sm')}
-                      kind='data'
-                      title={expires}
-                    >
-                      {expires}
-                    </TableCell>
-                    <TableCell className='max-sm:hidden' kind='number'>{usage(key)}</TableCell>
-                    <TableCell kind='actions'>
-                      {/* A revoked key can only be deleted. */}
-                      {revoked
-                        ? null
-                        : (
-                            <IconAction disabled={busy || loading} label={t('subscriptions.keys.copyLink', { name: key.label })} onClick={() => void copyLink(key)}>
-                              <Link2 aria-hidden='true' />
-                            </IconAction>
-                          )}
-                      {revoked
-                        ? null
-                        : (
-                            <IconAction
-                              disabled={busy || loading}
-                              label={t(key.enabled ? 'subscriptions.common.disable' : 'subscriptions.common.enable')}
-                              onClick={() => void run('toggle', key)}
-                            >
-                              {key.enabled ? <PowerOff aria-hidden='true' /> : <Power aria-hidden='true' />}
-                            </IconAction>
-                          )}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={(
-                            <IconAction
-                              className='data-popup-open:bg-[var(--color-hover)] data-popup-open:text-foreground'
-                              label={t('subscriptions.keys.more', { name: key.label })}
-                            />
-                          )}
-                        >
-                          <MoreHorizontal aria-hidden='true' />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align='end' className='w-auto min-w-40'>
-                          <DropdownMenuGroup>
-                            {revoked
-                              ? null
-                              : (
-                                  <DropdownMenuItem onClick={() => setConfirmation({ action: 'rotate', key })}>
-                                    <RefreshCw aria-hidden='true' />
-                                    {t('subscriptions.token.action.rotate.name')}
-                                  </DropdownMenuItem>
-                                )}
-                          </DropdownMenuGroup>
-                          {revoked ? null : <DropdownMenuSeparator />}
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem onClick={() => setConfirmation({ action: 'delete', key })} variant='destructive'>
-                              <Trash2 aria-hidden='true' />
-                              {t('subscriptions.token.action.delete.name')}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </SortableTableRow>
-                );
-              })}
+                    const target = event.target as Element;
+                    if (event.currentTarget.contains(target) && !target.closest('button')) void reveal(key);
+                  }}
+                >
+                  {keyCells(key)}
+                </SortableTableRow>
+              ))}
             </SortContext>
           </TableBody>
         </Table>
         {items.length === 0 && (loading
           ? <SubscriptionContentState loading />
           : !error && <SubscriptionContentState kind='keys' title={t('subscriptions.keys.empty')} />)}
+        {items.length > 0 && visible.length === 0 && <SubscriptionContentState kind='search' title={t('subscriptions.keys.noMatches')} />}
       </ScrollArea>
 
       <Dialog open={creating} onOpenChange={open => {
@@ -484,7 +507,7 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
           operationRef.current++;
         }
       }}>
-        <DialogContent>
+        <DialogContent size={issued?.kind === 'viewed' ? 'wide' : 'default'}>
           {issued
             ? (
                 <IssuedKey
@@ -592,24 +615,31 @@ function IssuedKey({ issued, state, copied, onCopy, onDone, formatDate, formatTi
           </DialogTitle>
           <DialogDescription className='sr-only'>{t('subscriptions.keys.key')}</DialogDescription>
         </DialogHeader>
-        <Tabs onValueChange={value => setLinkClient(value as SubscriptionClient | '')} value={linkClient}>
-          <TabsList aria-label={t('subscriptions.keys.linkClient')} className='w-full' variant='default'>
-            <TabsTrigger value=''>{t('subscriptions.keys.anyClient')}</TabsTrigger>
-            {subscriptionClients.map(value => (
-              <TabsTrigger key={value} value={value}>{value}</TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        {secret}
-        <div className='flex items-start gap-4 max-[520px]:flex-col'>
+        <div className='grid min-w-0 gap-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6 max-sm:[&>svg]:justify-self-center'>
+          <div className='flex min-w-0 flex-col justify-between gap-3'>
+            <span className='text-compact font-medium text-muted-foreground'>{t('subscriptions.keys.link')}</span>
+            <Tabs onValueChange={value => setLinkClient(value as SubscriptionClient | '')} value={linkClient}>
+              <TabsList
+                aria-label={t('subscriptions.keys.linkClient')}
+                className='h-(--control-height) w-full *:data-[slot=tabs-trigger]:px-1! *:data-[slot=tabs-trigger]:text-compact max-sm:*:data-[slot=tabs-trigger]:text-xs'
+                variant='pill'
+              >
+                <TabsTrigger value=''>{t('subscriptions.keys.anyClient')}</TabsTrigger>
+                {subscriptionClients.map(value => (
+                  <TabsTrigger key={value} value={value}>{value}</TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            {secret}
+          </div>
           <QRCode label={t('subscriptions.keys.qrCode')} value={link} />
-          <dl className='grid min-w-0 flex-1 grid-cols-1 gap-y-3.5'>
-            <KeyFact data label={t('subscriptions.keys.createdAt')} value={formatTime(key.created_at)} />
-            <KeyFact data label={t('subscriptions.keys.lastUsed')} value={key.last_used_at ? formatTime(key.last_used_at) : EM_DASH} />
-            <KeyFact data={Boolean(key.expires_at)} label={t('subscriptions.keys.expiry')} value={formatDate(key.expires_at)} />
-            <KeyFact data label={t('subscriptions.keys.downloads')} value={usage(key)} />
-          </dl>
         </div>
+        <dl className='grid min-w-0 grid-cols-2 justify-between gap-4 border-t pt-4 sm:grid-cols-[repeat(4,minmax(0,max-content))]'>
+          <KeyFact data label={t('subscriptions.keys.createdAt')} value={formatTime(key.created_at)} />
+          <KeyFact data label={t('subscriptions.keys.lastUsed')} value={key.last_used_at ? formatTime(key.last_used_at) : EM_DASH} />
+          <KeyFact data={Boolean(key.expires_at)} label={t('subscriptions.keys.expiry')} value={formatDate(key.expires_at)} />
+          <KeyFact data label={t('subscriptions.keys.downloads')} value={usage(key)} />
+        </dl>
       </>
     );
   }
