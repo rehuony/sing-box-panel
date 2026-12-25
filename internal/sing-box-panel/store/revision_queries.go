@@ -32,6 +32,12 @@ func (s *Store) GetCanonicalRevision(
 	)
 }
 
+// NodeRevision reads a revision only within its owning node.
+func (s *Store) NodeRevision(ctx context.Context, nodeID, revisionID string) (CanonicalRevision, error) {
+	return getCanonicalRevision(s.db.QueryRowContext(ctx, `SELECT `+canonicalRevisionColumns+`
+		FROM canonical_revisions WHERE node_id = ? AND id = ?`, nodeID, revisionID))
+}
+
 func getCanonicalRevision(row *sql.Row) (CanonicalRevision, error) {
 	revision, err := scanCanonicalRevision(row)
 	if errors.Is(err, sql.ErrNoRows) {

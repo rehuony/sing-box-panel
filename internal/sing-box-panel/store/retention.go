@@ -80,6 +80,8 @@ func (s *Store) PruneCanonicalRevisions(ctx context.Context, keep int) (int64, e
 			   AND NOT EXISTS (SELECT 1 FROM node_configurations AS file
 				WHERE file.canonical_revision_id = ranked.id OR file.head_revision_id = ranked.id)
 			   AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.id = ranked.node_id AND nodes.applied_revision_id = ranked.id)
+			   AND NOT EXISTS (SELECT 1 FROM nodes n JOIN canonical_revisions applied ON applied.id = n.applied_revision_id
+				WHERE n.id = ranked.node_id AND applied.node_id = n.id AND applied.parent_id = ranked.id)
 			 LIMIT ?)`,
 		keep)
 }

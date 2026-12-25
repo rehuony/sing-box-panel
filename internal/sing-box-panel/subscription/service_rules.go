@@ -60,6 +60,7 @@ func (application *Service) SaveRules(ctx context.Context, request SaveRulesRequ
 		return Rules{}, err
 	}
 	application.RequestRuleListRefresh()
+	application.RequestNetworkSync()
 	return application.Rules(ctx)
 }
 
@@ -174,7 +175,10 @@ func (application *Service) refreshRuleList(ctx context.Context, source string) 
 		}
 		return err
 	}
-	_, err = application.database.SaveRuleListContent(ctx, source, encodeRuleList(lines), len(lines), at, at.Add(ruleListRefresh))
+	changed, err := application.database.SaveRuleListContent(ctx, source, encodeRuleList(lines), len(lines), at, at.Add(ruleListRefresh))
+	if err == nil && changed {
+		application.RequestNetworkSync()
+	}
 	return err
 }
 

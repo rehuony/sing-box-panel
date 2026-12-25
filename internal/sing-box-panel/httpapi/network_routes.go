@@ -13,11 +13,11 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/subscription"
 )
 
-// networkView is the network with the fleet nodes that run a revision other
-// than the one the panel would send them now.
 type networkView struct {
 	subscription.Network
-	RestartRequired []string `json:"restart_required"`
+	Syncing    bool              `json:"syncing"`
+	SyncFailed bool              `json:"sync_failed"`
+	Pending    map[string]string `json:"pending"`
 }
 
 func (handler *Handler) getNetwork(w http.ResponseWriter, request *http.Request) {
@@ -29,12 +29,8 @@ func (handler *Handler) getNetwork(w http.ResponseWriter, request *http.Request)
 		writeSubscriptionProblem(w, request, "network_read_failed", err)
 		return
 	}
-	pending, err := handler.services.Configs.RestartRequired(request.Context())
-	if err != nil {
-		writeSubscriptionProblem(w, request, "network_read_failed", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, networkView{Network: network, RestartRequired: pending})
+	syncing, failed, pending := handler.services.NetworkStatus()
+	writeJSON(w, http.StatusOK, networkView{Network: network, Syncing: syncing, SyncFailed: failed, Pending: pending})
 }
 
 func (handler *Handler) updateNetworkInbound(w http.ResponseWriter, request *http.Request, nodeID string) {

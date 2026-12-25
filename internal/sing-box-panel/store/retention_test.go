@@ -29,15 +29,15 @@ func TestRetentionKeepsWhatIsInUse(t *testing.T) {
 		}
 		revisions = append(revisions, revision)
 	}
-	if _, err := database.db.ExecContext(ctx, `UPDATE nodes SET applied_revision_id = ? WHERE id = ?`, revisions[0].ID, testNodeID); err != nil {
+	if _, err := database.db.ExecContext(ctx, `UPDATE nodes SET applied_revision_id = ? WHERE id = ?`, revisions[1].ID, testNodeID); err != nil {
 		t.Fatal(err)
 	}
-	if deleted, err := database.PruneCanonicalRevisions(ctx, 2); err != nil || deleted != 2 {
-		t.Fatalf("pruned revisions = %d, %v; want the two unused older ones", deleted, err)
+	if deleted, err := database.PruneCanonicalRevisions(ctx, 2); err != nil || deleted != 1 {
+		t.Fatalf("pruned revisions = %d, %v; keep the applied revision and its network base", deleted, err)
 	}
 	for index, revision := range revisions {
 		_, err := database.GetCanonicalRevision(ctx, revision.ID)
-		if kept := index == 0 || index >= 3; kept != (err == nil) {
+		if kept := index <= 1 || index >= 3; kept != (err == nil) {
 			t.Fatalf("revision %d kept = %t (%v)", index+1, err == nil, err)
 		}
 	}

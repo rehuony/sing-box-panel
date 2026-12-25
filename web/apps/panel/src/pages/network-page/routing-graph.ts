@@ -145,7 +145,7 @@ export class RoutingGraph {
   /** Whether a place routes traffic: the client, a fleet node in no group, a group of fleet nodes. */
   routes(id: string): boolean {
     const place = this.place(id);
-    return place !== undefined && (place.kind === 'client' || place.kind === 'fleet' || place.group?.kind === 'fleet');
+    return place !== undefined && (place.kind === 'client' || place.kind === 'fleet' || (place.group?.kind === 'fleet' && (place.group.members.length > 0 || this.tables.has(id))));
   }
 
   table(unit: string): RoutingTable {
@@ -173,7 +173,7 @@ export class RoutingGraph {
     out.forEach((line, index) => {
       line.index = index;
       line.count = out.length;
-      line.quiet = unit !== CLIENT && out.length === 1 && line.sets.length === 0 && line.target === DIRECT;
+      line.quiet = out.length === 1 && line.sets.length === 0 && line.target === DIRECT;
     });
     this.lineCache.set(unit, out);
     return out;
@@ -223,21 +223,6 @@ export class RoutingGraph {
     return false;
   }
 
-  /** The places traffic from the client can reach. */
-  used(): Set<string> {
-    const seen = new Set([CLIENT]);
-    const stack = [CLIENT];
-    while (stack.length > 0) {
-      for (const next of this.next(stack.pop()!)) {
-        if (!seen.has(next)) {
-          seen.add(next);
-          stack.push(next);
-        }
-      }
-    }
-    return seen;
-  }
-
   acyclic(): boolean {
     return this.places().every(place => this.next(place.id)
       .every(next => next !== place.id && !this.reaches(next, place.id)));
@@ -252,24 +237,28 @@ export class RoutingGraph {
     return this.reaches(to, from) ? 'loop' : '';
   }
 
-  /**
-   * On the sheet: the client, what it reaches, what has a line, and what the
-   * user brought out; the rest waits in the tray.
-   */
+  /** Saved routes and explicitly placed cards, including standalone rules to built-in exits. */
   onSheet(keep: ReadonlySet<string>): Set<string> {
-    const used = this.used();
-    const lined = new Set<string>();
+    const visible = new Set(keep);
     for (const line of this.allLines()) {
-      if (stubOf(line.to) || line.quiet) continue;
-      lined.add(line.unit).add(line.to);
+      if (line.quiet) continue;
+      visible.add(line.unit);
+      if (!stubOf(line.to)) visible.add(line.to);
     }
-    return new Set(this.places().filter(place => place.kind === 'client' || used.has(place.id) || keep.has(place.id) || lined.has(place.id)).map(place => place.id));
+    return new Set(this.places().filter(place => visible.has(place.id)).map(place => place.id));
   }
 
-  /** The lines drawn: not an exit's, from a place on the sheet to a stub or another place on it. */
-  drawn(on: ReadonlySet<string>): Line[] {
+  /** A table that only goes direct is implicit unless the user draws it. */
+  drawn(on: ReadonlySet<string>, explicit?: ReadonlySet<string>): Line[] {
     return this.allLines()
-      .filter(line => !line.quiet && on.has(line.unit) && (stubOf(line.to) !== null || on.has(line.to)));
+      .filter(line => (!line.quiet || explicit?.has(line.to)) && on.has(line.unit)
+        && (stubOf(line.to) !== null || on.has(line.to)));
+  }
+
+  /** An empty group can take either kind until it has routing of its own. */
+  accepts(group: RoutingGroup, node: Place): boolean {
+    return (node.kind === 'fleet' || node.kind === 'imported')
+      && (group.kind === node.kind || (group.members.length === 0 && !this.tables.has(group.id)));
   }
 
   /** Where one set's traffic goes; a set a place does not name follows its rest. */
@@ -361,7 +350,9 @@ function swap(plan: Plan, from: string, to: string) {
 /** Sends where the rest of a unit's traffic goes. */
 export function setRest(plan: Plan, unit: string, target: string): Plan {
   const next = copy(plan);
-  tableIn(next, unit).rest = target;
+  const table = tableIn(next, unit);
+  if (table.rest === target) return plan;
+  table.rest = target;
   return tidyPlan(next);
 }
 
@@ -369,8 +360,9 @@ export function setRest(plan: Plan, unit: string, target: string): Plan {
 export function routeSet(plan: Plan, unit: string, set: string, target: string): Plan {
   const next = copy(plan);
   const table = tableIn(next, unit);
-  for (const line of table.lines) line.sets = line.sets.filter(each => each !== set);
   const line = table.lines.find(each => each.target === target);
+  if (line?.sets.includes(set)) return plan;
+  for (const each of table.lines) each.sets = each.sets.filter(value => value !== set);
   if (line) line.sets.push(set);
   else table.lines.push({ target, sets: [set] });
   return tidyPlan(next);
@@ -395,12 +387,12 @@ export function moveLine(plan: Plan, unit: string, from: string, to: string): Pl
   return tidyPlan(next);
 }
 
-/** Without its line a unit's sets follow its rest, and the rest, when it went there, goes out directly. */
+/** Removing a default exit must not silently turn it into a direct route. */
 export function unlink(plan: Plan, unit: string, target: string): Plan {
   const next = copy(plan);
   const table = tableIn(next, unit);
   table.lines = table.lines.filter(line => line.target !== target);
-  if (table.rest === target) table.rest = DIRECT;
+  if (table.rest === target) table.rest = target === REJECT || target === DIRECT ? DIRECT : REJECT;
   return tidyPlan(next);
 }
 
@@ -484,10 +476,7 @@ export function ungroup(plan: Plan, group: string): { plan: Plan; first: string 
     else next.tables = next.tables.filter(each => each !== own);
   } else {
     next.tables = next.tables.filter(each => each !== own);
-    for (const table of next.tables) {
-      table.lines = table.lines.filter(line => line.target !== group);
-      if (table.rest === group) table.rest = DIRECT;
-    }
+    swap(next, group, REJECT);
   }
   return { plan: tidyPlan(next), first: first ?? null };
 }

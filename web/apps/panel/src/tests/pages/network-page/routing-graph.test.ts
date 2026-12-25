@@ -22,6 +22,34 @@ const plan: Plan = {
 };
 
 describe('routing graph', () => {
+  it('keeps default direct traffic off the canvas until connected and preserves the dropped exit position', () => {
+    const graph = new RoutingGraph({ groups: [], tables: [] }, catalog);
+    const keep = new Set<string>();
+    const sheet = () => {
+      const on = graph.onSheet(keep);
+      return { cardHeight: () => 60, lines: graph.drawn(on, keep), on };
+    };
+    expect(layoutSheet(sheet()).size).toBe(0);
+    keep.add('client');
+    const positions = layoutSheet(sheet());
+    expect([...positions.keys()]).toEqual(['client']);
+
+    // The newly bound exit has a drop position but no previous rule label.
+    const dropped = { x: 625, y: 180 };
+    keep.add('client~direct');
+    positions.set('client~direct', dropped);
+    const connected = sheet();
+    const placed = keepPlaces(positions, layoutSheet(connected), connected);
+    expect(placed.get('client~direct')).toEqual(dropped);
+  });
+
+  it('restores a standalone fleet node whose only destination is reject', () => {
+    const graph = new RoutingGraph({ groups: [], tables: [{ unit: 'hk', lines: [], rest: 'reject' }] }, catalog);
+    const on = graph.onSheet(new Set());
+    expect([...on]).toEqual(['hk']);
+    expect(graph.drawn(on).map(line => line.to)).toEqual(['hk~reject']);
+  });
+
   it('reads one line for each place a unit sends traffic, follows sets along them and refuses loops', () => {
     const graph = new RoutingGraph(plan, catalog);
     expect(graph.lines('client').map(line => [line.to, line.sets, line.rest])).toEqual([['hk', ['video'], false], ['jp', [], true]]);
@@ -58,7 +86,7 @@ describe('routing graph', () => {
 
   it('sends a removed line\'s sets the rest\'s way, and drops tables that send everything direct', () => {
     expect(unlink(plan, 'hk', 'sn_ai').tables.map(table => table.unit)).toEqual(['client', 'jp']);
-    expect(unlink(plan, 'client', 'jp').tables[0]).toEqual({ lines: [{ sets: ['video'], target: 'hk' }], rest: 'direct', unit: 'client' });
+    expect(unlink(plan, 'client', 'jp').tables[0]).toEqual({ lines: [{ sets: ['video'], target: 'hk' }], rest: 'reject', unit: 'client' });
     expect(tidyPlan({ groups: [], tables: [{ lines: [{ sets: ['a'], target: 'hk' }, { sets: ['b', 'a'], target: 'hk' }], rest: 'direct', unit: 'us' }] }).tables)
       .toEqual([{ lines: [{ sets: ['a', 'b'], target: 'hk' }], rest: 'direct', unit: 'us' }]);
   });

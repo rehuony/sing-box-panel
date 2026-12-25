@@ -334,7 +334,10 @@ checks, superseded intents and concurrent edits cannot replace the live process.
 Start remains idempotent for unchanged configuration and the same running
 identity. A changed configuration cannot implicitly restart an already running
 core: use Restart. Restart always performs a real stop/start transition after
-preflight. A save alone never stops, starts or reloads a service. Runtime status
+preflight. Saving a manual file alone never changes the running service.
+[Network saves](subscriptions-and-observability.md#node-network) can restart an
+affected running core using the manual base of its applied revision. The panel
+retains that base during revision cleanup. Runtime status
 returns `loaded_canonical_revision_id` only for a verified live process; the UI
 compares this identity with the file's effective revision to distinguish loaded
 and restart-required states.

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
@@ -29,12 +30,14 @@ const (
 // node to a node its table sends traffic to, and the network inbounds of the
 // fleet nodes links reach.
 type Network struct {
-	Links    []NetworkLink        `json:"links"`
-	Inbounds []NetworkInboundView `json:"inbounds"`
+	RestartRequired []string             `json:"restart_required"`
+	Eligible        []string             `json:"eligible_nodes"`
+	Links           []NetworkLink        `json:"links"`
+	Inbounds        []NetworkInboundView `json:"inbounds"`
 }
 
 // NetworkLink is a fleet node's way to a fleet or imported node. Problem
-// names why the node has none: its traffic for that node leaves at the node.
+// names why the node has none: traffic for that node is rejected.
 type NetworkLink struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
@@ -60,25 +63,31 @@ type UpdateNetworkInboundRequest struct {
 	ServerName string `json:"server_name"`
 }
 
-// Network reads the network, adding the network inbound each node other
-// nodes send traffic to needs.
+// Network reads the routing without allocating identities or loading rule bodies.
 func (application *Service) Network(ctx context.Context) (Network, error) {
-	input, err := application.networkInput(ctx)
+	state, err := application.database.LoadNetworkState(ctx, false)
 	if err != nil {
 		return Network{}, err
 	}
-	inbounds, err := application.networkInbounds(ctx, input)
+	input, err := newNetworkInput(state)
 	if err != nil {
 		return Network{}, err
 	}
-	network := Network{Links: []NetworkLink{}, Inbounds: []NetworkInboundView{}}
-	for _, link := range input.links() {
+	network := Network{RestartRequired: []string{}, Eligible: []string{}, Links: []NetworkLink{}, Inbounds: []NetworkInboundView{}}
+	for _, node := range input.nodes {
+		if node.SavedRevisionID != "" && node.AppliedRevisionID != "" && node.SavedRevisionID != node.AppliedRevisionID && node.SavedRevisionID != node.AppliedParentID {
+			network.RestartRequired = append(network.RestartRequired, node.ID)
+		}
+		if input.router.fleet[node.ID] {
+			network.Eligible = append(network.Eligible, node.ID)
+		}
+	}
+	for _, link := range input.links {
 		network.Links = append(network.Links, NetworkLink(link))
 	}
-	targets := input.linkTargets()
-	for _, inbound := range inbounds {
+	for _, inbound := range state.Inbounds {
 		network.Inbounds = append(network.Inbounds, NetworkInboundView{NodeID: inbound.NodeID, Host: input.hosts[inbound.NodeID],
-			Port: inbound.Port, ServerName: inbound.ServerName, InUse: targets[inbound.NodeID]})
+			Port: inbound.Port, ServerName: inbound.ServerName, InUse: input.targets[inbound.NodeID]})
 	}
 	return network, nil
 }
@@ -91,10 +100,24 @@ func (application *Service) UpdateNetworkInbound(ctx context.Context, nodeID str
 	if !validRuleDomain(request.ServerName) || !validHost(request.ServerName) {
 		return NetworkInboundView{}, policyError("server_name", "invalid_value")
 	}
+	current, err := application.database.NetworkInbound(ctx, nodeID)
+	if err != nil {
+		return NetworkInboundView{}, err
+	}
+	if current.Port != request.Port {
+		taken, err := application.listenPorts(ctx, nodeID)
+		if err != nil {
+			return NetworkInboundView{}, err
+		}
+		if taken[request.Port] {
+			return NetworkInboundView{}, policyError("port", "invalid_value")
+		}
+	}
 	updated, err := application.database.UpdateNetworkInbound(ctx, nodeID, request.Port, request.ServerName)
 	if err != nil {
 		return NetworkInboundView{}, err
 	}
+	application.RequestNetworkSync()
 	network, err := application.Network(ctx)
 	if err != nil {
 		return NetworkInboundView{}, err
@@ -113,23 +136,110 @@ func validHost(value string) bool {
 	return err == nil
 }
 
-// ComposeNetwork returns a fleet node's configuration document with what
-// the network adds to it, canonical, and the same document when it adds
-// nothing.
+// RequestNetworkSync coalesces changes without blocking a save or a node session.
+func (application *Service) RequestNetworkSync() {
+	select {
+	case application.networkChanges <- struct{}{}:
+	default:
+	}
+}
+
+func (application *Service) NetworkChanges() <-chan struct{} { return application.networkChanges }
+
+// NetworkPlan is immutable. One rollout shares the routing, rule lists and link identities.
+type NetworkPlan struct {
+	input    networkInput
+	inbounds map[string]store.NetworkInbound
+}
+
+func (application *Service) NetworkPlan(ctx context.Context) (*NetworkPlan, error) {
+	state, err := application.database.LoadNetworkState(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	input, err := newNetworkInput(state)
+	if err != nil {
+		return nil, err
+	}
+	plan := &NetworkPlan{input: input, inbounds: make(map[string]store.NetworkInbound, len(state.Inbounds))}
+	for _, inbound := range state.Inbounds {
+		plan.inbounds[inbound.NodeID] = inbound
+	}
+	return plan, nil
+}
+
+// Batches groups independent nodes, receivers before senders. Saving
+// routing rejects cycles. A former participant may still need its overlay
+// removed, even when the new graph has no edges.
+func (plan *NetworkPlan) Batches() [][]store.NetworkNode {
+	input := plan.input
+	next := make(map[string][]string)
+	for _, link := range input.links {
+		if input.targets[link.To] {
+			next[link.From] = append(next[link.From], link.To)
+		}
+	}
+	levels := make(map[string]int)
+	var level func(string) int
+	level = func(id string) int {
+		if index, ok := levels[id]; ok {
+			return index
+		}
+		index := 0
+		for _, target := range next[id] {
+			index = max(index, level(target)+1)
+		}
+		levels[id] = index
+		return index
+	}
+	var batches [][]store.NetworkNode
+	for _, node := range input.nodes {
+		if node.AppliedRevisionID == "" {
+			continue
+		}
+		if !plan.managed(node.ID) && (node.AppliedParentID == "" || node.AppliedRevisionID == node.SavedRevisionID) {
+			continue
+		}
+		index := level(node.ID)
+		for len(batches) <= index {
+			batches = append(batches, nil)
+		}
+		batches[index] = append(batches[index], node)
+	}
+	return batches
+}
+
+func (plan *NetworkPlan) managed(nodeID string) bool {
+	table := plan.input.table(nodeID)
+	return plan.input.targets[nodeID] || len(table.Lines) != 0 || table.Rest != TargetDirect
+}
+
 func (application *Service) ComposeNetwork(ctx context.Context, nodeID string, document []byte) ([]byte, error) {
-	input, err := application.networkInput(ctx)
+	plan, err := application.NetworkPlan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	inbounds, err := application.networkInbounds(ctx, input)
+	return plan.Compose(nodeID, document)
+}
+
+// Select tags from this exact base, never the pool of the previous running revision.
+// The selected core checks version-specific support before installing the candidate.
+func (plan *NetworkPlan) Compose(nodeID string, document []byte) ([]byte, error) {
+	input := plan.input
+	if !plan.managed(nodeID) {
+		return composeNetwork(document, networkOverlay{})
+	}
+	result, err := convertInbounds(input.versions[nodeID], InboundRequest{PublicHost: input.hosts[nodeID], FinalStartupJSON: document})
 	if err != nil {
 		return nil, err
 	}
-	byNode := make(map[string]store.NetworkInbound, len(inbounds))
-	for _, inbound := range inbounds {
-		byNode[inbound.NodeID] = inbound
+	var tags []string
+	for _, item := range result.Nodes {
+		if !slices.Contains(tags, item.OriginTag) {
+			tags = append(tags, item.OriginTag)
+		}
 	}
-	return composeNetwork(document, input.overlay(nodeID, byNode))
+	return composeNetwork(document, input.overlay(nodeID, tags, plan.inbounds))
 }
 
 // StripNetwork removes the network's part from a configuration a node runs.
@@ -145,35 +255,20 @@ func (application *Service) networkInput(ctx context.Context) (networkInput, err
 	return newNetworkInput(state)
 }
 
-// networkInbounds reads every network inbound after adding one to each
-// node other nodes send traffic to that has none.
-func (application *Service) networkInbounds(ctx context.Context, input networkInput) ([]store.NetworkInbound, error) {
-	inbounds, err := application.database.NetworkInbounds(ctx)
-	if err != nil {
-		return nil, err
+// reserveInbounds prepares only the new identities. A failed routing CAS never persists them.
+func (application *Service) reserveInbounds(ctx context.Context, targets map[string]bool, existing []store.NetworkInbound) ([]store.NetworkInbound, error) {
+	var reserved []store.NetworkInbound
+	for _, inbound := range existing {
+		delete(targets, inbound.NodeID)
 	}
-	held := map[string]bool{}
-	for _, inbound := range inbounds {
-		held[inbound.NodeID] = true
-	}
-	added := false
-	for node := range input.linkTargets() {
-		if held[node] {
-			continue
-		}
+	for node := range targets {
 		candidate, err := application.newNetworkInbound(ctx, node)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := application.database.AddNetworkInbound(ctx, candidate); err != nil {
-			return nil, err
-		}
-		added = true
+		reserved = append(reserved, candidate)
 	}
-	if !added {
-		return inbounds, nil
-	}
-	return application.database.NetworkInbounds(ctx)
+	return reserved, nil
 }
 
 // newNetworkInbound draws a network inbound for node: a port its own
@@ -188,7 +283,10 @@ func (application *Service) newNetworkInbound(ctx context.Context, node string) 
 		return store.NetworkInbound{}, err
 	}
 	port := networkPortFirst + int(binary.BigEndian.Uint16(random[:2]))%networkPortCount
-	for taken[port] {
+	for scanned := 0; taken[port]; scanned++ {
+		if scanned >= networkPortCount {
+			return store.NetworkInbound{}, policyError("port", "invalid_value")
+		}
 		port = networkPortFirst + (port-networkPortFirst+1)%networkPortCount
 	}
 	key, err := ecdh.X25519().GenerateKey(randomReader(application.random))
@@ -209,25 +307,43 @@ func (application *Service) newNetworkInbound(ctx context.Context, node string) 
 	}, nil
 }
 
-// listenPorts returns the ports a node's saved configuration listens on.
+// Check both bases: automatic updates use the running revision and the
+// next manual restart uses the saved file. Neither may reuse a proxy port.
 func (application *Service) listenPorts(ctx context.Context, node string) (map[int]bool, error) {
 	taken := map[int]bool{}
 	file, err := application.database.ConfigurationFile(ctx, node)
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := configuration.Parse([]byte(file.Content))
-	if err != nil {
-		return taken, nil
-	}
-	inbounds, _ := parsed.Configuration()["inbounds"].([]any)
-	for _, value := range inbounds {
-		object, _ := value.(map[string]any)
-		if port, ok := object["listen_port"].(json.Number); ok {
-			if number, err := port.Int64(); err == nil {
-				taken[int(number)] = true
+	collect := func(document []byte) {
+		parsed, err := configuration.Parse(document)
+		if err != nil {
+			return // A draft may still be incomplete.
+		}
+		inbounds, _ := parsed.Configuration()["inbounds"].([]any)
+		for _, value := range inbounds {
+			object, _ := value.(map[string]any)
+			if object["tag"] == networkInboundTag {
+				continue
+			}
+			if port, ok := object["listen_port"].(json.Number); ok {
+				if number, err := port.Int64(); err == nil {
+					taken[int(number)] = true
+				}
 			}
 		}
+	}
+	collect([]byte(file.Content))
+	record, err := application.database.Node(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	if id := record.Report.Applied.RevisionID; id != "" && id != file.CanonicalRevisionID {
+		applied, err := application.database.NodeRevision(ctx, node, id)
+		if err != nil {
+			return nil, err
+		}
+		collect(applied.Document)
 	}
 	return taken, nil
 }

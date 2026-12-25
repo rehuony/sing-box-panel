@@ -388,7 +388,14 @@ changes on their next download.
 
 ## Node network
 
-The routing makes one network of the fleet. The client, each fleet node outside
+A managed node enters Network only after it reports an applied configuration
+whose revision and digest match the panel, with a publishable manual proxy
+inbound and a public host or reported IP. A management connection or a private
+inter-node listener alone does not qualify. The same condition governs the
+map, topology, groups, trace and client subscriptions. Imported nodes are
+terminal exits and work even without a managed node.
+
+The client, each eligible fleet node outside
 a group and each group of fleet nodes has a table: lines tried top to bottom,
 each sending the traffic its rule sets match to one place, and where the rest
 goes. A place is `direct`, which leaves where the traffic is by that place's own
@@ -407,20 +414,23 @@ may send traffic back to its unit through others, which answers 422 with
 `routing_loop`. Tables that send everything direct are dropped. A set or node
 that is gone lets the routing go of it as it is read: a member leaves its group,
 a group without members and a table whose unit is gone go, and traffic for a
-place that is gone is rejected, or goes direct when it is the rest, so it never
-takes another node.
+place that is gone is rejected. This includes a missing default destination.
+If the last exit disappears, a key can still download the resulting rejection
+policy. A fresh panel with an empty pool and no such policy still returns 503.
 
 Each fleet node another fleet node sends traffic to gets a network inbound:
 VLESS with Reality and the `xtls-rprx-vision` flow, on a port from 20000 to
 59999 that its own configuration does not use, borrowing the TLS handshake of
-`www.microsoft.com`, with its own key pair, short ID and user. It is made the
-first time the network is read or a configuration is sent, and it keeps its port
-and identity after no node sends traffic to it. Other nodes reach it at the
+`www.microsoft.com`, with its own key pair, short ID and user. Saving the first link
+reserves its identity in the routing transaction. Reads never allocate
+listeners. It keeps its port and identity when unused. Other nodes reach it at the
 node's public host, or at its reported public IP without one. A link has no way
 when the fleet node it goes to has neither (`address_unavailable`), sing-box
 cannot dial the imported node (`protocol_unsupported`), or the imported node
 dials through a node of its source the pool does not hold
-(`detour_unavailable`); that traffic leaves at the node, as `direct` does.
+(`detour_unavailable`). The panel refuses new invalid links. If a saved
+destination becomes unusable and has no usable group member, that traffic
+is rejected.
 
 The panel sends a fleet node its saved configuration with the network's part
 added: the network inbound when another node sends traffic to it, an outbound
@@ -432,15 +442,26 @@ pool node's own outbound with the detours of its source, and WireGuard nodes
 cannot be reached; a group is a selector of its members that takes the first, or
 a URL test of them. Traffic a line sends direct follows the configuration's own
 routing, and no later line takes its sets. Every tag the network adds starts with
-`sbp:`, which a saved configuration may not use. A configuration with the
-network's part is its own revision, derived from the saved one and recorded when
-it is sent; the configuration file names it as `effective_revision_id`. A node
-runs it from its next restart: nothing restarts on its own, and saving the
-rules, the routing or a node's address or network inbound offers to restart the
-nodes that run an older configuration.
+`sbp:`, which a saved configuration may not use. The panel keeps the editable file and the effective running
+revision separate. The file's `effective_revision_id` describes the next
+manual start or restart.
 
-`GET /network` answers each link from a fleet node, with why it has no way when
-it has none, the network inbounds and the nodes to restart.
+Saving Network, changing a referenced rule, downloading changed list content
+or changing the pool or a link queues a fresh plan. One pass shares the input
+snapshot and expanded rule sets. The panel replaces only the network portion
+on the applied manual base and compares the resulting revision ID. It checks
+and restarts changed running sing-box cores, receivers before senders, with
+up to four independent operations at once. An unpublished edit stays in the
+editor. A client-only edit changes the next subscription download. It needs
+no core restart.
+
+`GET /network` reports `eligible_nodes`, links, inbounds and manual edits
+waiting for restart (`restart_required`). `syncing` and `sync_failed` describe
+automatic application. `pending` maps node IDs to `offline`, `stopped` or
+`failed`. Reconnecting rechecks pending work. Stopped cores stay stopped and
+take the new routing on their next manual start. A failed application is
+recorded in the panel log. Saving routing confirms persistence, and each
+node confirms its own running revision separately.
 `PUT /network/inbounds/{nodeId}` moves an inbound to another port or handshake
 site. A node's settings show its network inbound once it has one.
 
@@ -452,24 +473,37 @@ the rest where the rest went; backups and exceptions are dropped.
 
 ### Topology
 
-The network window's topology draws the routing. The client, each fleet node,
-imported node and group the routing reaches, or that has a line, is a card, in
-columns by hops from the client; each table draws one line to each place it
-sends traffic to, its label naming the sets it carries or the rest, and direct
-and reject stand beside the unit they belong to. Nodes nothing reaches wait in a
-tray to be brought out. A line is drawn by dragging from a card's edge to
-another card, which asks for the sets it takes, or onto empty floor, which
-offers direct, reject, a new group or a node from the tray; dragging a line's
-end moves it, dragging a label reorders its unit's lines, and dragging a card
-onto another groups them. A card opens its panel with its lines in order, their
-targets and where the rest goes, what comes in, and a group's mode and members;
-a line opens with its target, its place in the order and its sets. A set that
-shares entries with a set on an earlier line of the same unit, which goes
-elsewhere, is marked with how many of its entries the earlier one takes. The
-strip follows one set's way, and the search traces a domain or address, or
-finds a node or group by name. Edits stay a draft, with undo and redo, saved at
-once with their count; when the routing changed elsewhere the draft stays and
-saving again replaces it.
+The topology opens on the saved routes, arranged by hop from the client. With
+no routes the sheet starts empty and traffic goes direct. The node library on
+the left separates cards on the canvas from those available to add. Within
+each section, servers mark managed nodes and globes mark imported exits.
+Direct, reject and new group actions sit below the search. On a phone the
+library opens on demand. Drag a card onto the sheet or tap its name to place
+it. Picking a node or group already on the sheet locates it. The library
+header shows sync progress and pending work. Open it to see why a change
+has not applied and locate any affected card or group on the sheet. Card
+positions stay in the Network window across map and topology switches. Placing
+or moving a card alone leaves the routing unchanged.
+
+Drag from a card's output to a destination, or tap the output and then the
+destination. Choose a rule set or the rest of the traffic to finish the line.
+Each source has its own direct and reject exits. Sets going to the same
+destination share a line. Drag its end to change the destination or its label
+to change the order in which the source tries its lines. A card's panel shows
+its details, incoming traffic and outgoing lines in match order. A line opens
+with its sets, destination and order. When a set shares entries with one on
+an earlier line to another destination, the panel counts the entries the
+earlier line takes.
+
+Create a group in the library and add members in its panel or drop nodes of
+one kind onto it. Dropping one node onto another of its kind on the sheet
+also creates a group. A group needs at least one member before saving.
+
+The strip's search traces a domain or address or finds a node or group by
+name. Opening a set from Rules follows its path. Routing and group edits
+share a draft with undo and redo. **Save and apply** commits them together and
+queues the network update. If the routing changed elsewhere the draft stays
+and saving again replaces the newer routing.
 
 ### Places, traces and link measurements
 

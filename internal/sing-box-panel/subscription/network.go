@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
@@ -66,16 +67,15 @@ type networkLink struct {
 
 // networkInput is everything the network derives from, read at one point.
 type networkInput struct {
-	sets    map[string]RuleSet
-	lists   map[string][]RuleLine
+	// Build an inline rule set once even when several nodes use it.
+	inline  map[string]func() []any
+	links   []networkLink
 	routing Routing
 	router  router
 	// nodes holds the fleet nodes in name order.
-	nodes []store.NetworkNode
-	// inbounds holds the tags of each fleet node's inbounds the pool
-	// publishes; hosts the host each fleet node is reached at, empty when
-	// none is known.
-	inbounds map[string][]string
+	nodes    []store.NetworkNode
+	targets  map[string]bool
+	versions map[string]string
 	hosts    map[string]string
 	// imported holds the pool's imported nodes by ID.
 	imported map[string]store.SubscriptionPoolNode
@@ -92,26 +92,33 @@ func newNetworkInput(state store.PublicSubscriptionState) (networkInput, error) 
 	if err != nil {
 		return networkInput{}, err
 	}
-	input := networkInput{sets: map[string]RuleSet{}, lists: decodeRuleLists(state.Lists), routing: routing,
-		router: newRouter(routing.document(), world), nodes: state.Nodes, inbounds: map[string][]string{},
-		hosts: map[string]string{}, imported: map[string]store.SubscriptionPoolNode{}}
-	for _, set := range rules.Sets {
-		input.sets[set.ID] = set
+	return buildNetworkInput(state, rules.Sets, routing, world), nil
+}
+
+func buildNetworkInput(state store.PublicSubscriptionState, sets []RuleSet, routing Routing, world routingWorld) networkInput {
+	input := networkInput{
+		routing: routing, router: newRouter(routing.document(), world), nodes: state.Nodes,
+		versions: map[string]string{}, hosts: map[string]string{}, imported: map[string]store.SubscriptionPoolNode{},
+		inline: make(map[string]func() []any, len(sets)),
+	}
+	lists := sync.OnceValue(func() map[string][]RuleLine { return decodeRuleLists(state.Lists) })
+	for _, set := range sets {
+		input.inline[set.ID] = sync.OnceValue(func() []any {
+			return singBoxHeadlessRules(setMatches(set, lists()))
+		})
 	}
 	for _, node := range state.Nodes {
 		input.hosts[node.ID] = networkHost(node)
+		input.versions[node.ID] = node.CoreVersion
 	}
 	for _, node := range state.Pool {
-		switch {
-		case node.SourceID != "":
+		if node.SourceID != "" {
 			input.imported[node.ID] = node
-		case node.NodeID != "":
-			if tag := inboundTag(node.OriginKey); !slices.Contains(input.inbounds[node.NodeID], tag) {
-				input.inbounds[node.NodeID] = append(input.inbounds[node.NodeID], tag)
-			}
 		}
 	}
-	return input, nil
+	input.links = input.buildLinks()
+	input.targets = input.linkTargets()
+	return input
 }
 
 // networkHost is the host a fleet node is reached at: its public host, or
@@ -131,9 +138,9 @@ func (input networkInput) table(node string) RoutingTable {
 	return input.router.table(input.router.unitOf(node))
 }
 
-// links returns each fleet node's links, in fleet order: one to every node
+// buildLinks returns each fleet node's links, in fleet order: one to every node
 // its table sends traffic to, a group standing for its members.
-func (input networkInput) links() []networkLink {
+func (input networkInput) buildLinks() []networkLink {
 	links := []networkLink{}
 	for _, node := range input.nodes {
 		seen := map[string]bool{}
@@ -200,7 +207,7 @@ func (input networkInput) importedChain(id string) ([]store.SubscriptionPoolNode
 // a link.
 func (input networkInput) linkTargets() map[string]bool {
 	targets := map[string]bool{}
-	for _, link := range input.links() {
+	for _, link := range input.links {
 		if _, fleet := input.hosts[link.To]; fleet && link.Problem == "" {
 			targets[link.To] = true
 		}
@@ -223,20 +230,21 @@ func (overlay networkOverlay) empty() bool {
 
 // overlay builds what node takes: its network inbound when another node
 // sends traffic to it, and its table's routing of what reaches it on its
-// published inbounds and its network inbound. A line to a place the node
-// has no way to leaves at the node, like one that goes direct: the node's
-// own routing takes it. inbounds holds the network inbound of every link
-// target.
-func (input networkInput) overlay(node string, inbounds map[string]store.NetworkInbound) networkOverlay {
+// manual inbounds and its network inbound. An unavailable destination
+// rejects, even for the default route.
+func (input networkInput) overlay(node string, tags []string, inbounds map[string]store.NetworkInbound) networkOverlay {
 	var overlay networkOverlay
-	if inbound, found := inbounds[node]; found && input.linkTargets()[node] {
+	if len(tags) == 0 {
+		return overlay
+	}
+	if inbound, found := inbounds[node]; found && input.targets[node] {
 		overlay.inbounds = append(overlay.inbounds, networkInboundValue(inbound))
 	}
 	table := input.table(node)
 	// The network inbound's tag is always named: it marks every rule as the
 	// network's, and names no inbound where the node has none.
-	tags := append(slices.Clone(input.inbounds[node]), networkInboundTag)
-	setTags := map[string]string{}
+	tags = append(tags, networkInboundTag)
+	var sets []any
 	outbounds := map[string]bool{}
 	// direct holds the sets of earlier lines that leave at the node: their
 	// traffic follows the node's own routing, so no later line may take it.
@@ -262,14 +270,15 @@ func (input networkInput) overlay(node string, inbounds map[string]store.Network
 		case TargetReject:
 			return "", true
 		}
-		return input.outboundTag(target, node, outbounds, inbounds, &overlay)
+		return input.outboundTag(target, node, outbounds, inbounds, &overlay), true
 	}
 	for _, line := range table.Lines {
 		matched := []string{}
 		for _, id := range line.Sets {
-			if len(setMatches(input.sets[id], input.lists)) > 0 {
-				setTags[id] = networkTagPrefix + "set:" + id
-				matched = append(matched, setTags[id])
+			if rules := input.inline[id](); len(rules) > 0 {
+				tag := networkTagPrefix + "set:" + id
+				matched = append(matched, tag)
+				sets = append(sets, map[string]any{"type": "inline", "tag": tag, "rules": rules})
 			}
 		}
 		if len(matched) == 0 {
@@ -288,49 +297,33 @@ func (input networkInput) overlay(node string, inbounds map[string]store.Network
 		return overlay
 	}
 	overlay.rules = append([]any{map[string]any{"inbound": tags, "action": "sniff"}}, rules...)
-	for _, set := range input.routedSets(table) {
-		if tag, found := setTags[set.ID]; found {
-			overlay.ruleSets = append(overlay.ruleSets, map[string]any{"type": "inline", "tag": tag,
-				"rules": singBoxHeadlessRules(setMatches(set, input.lists))})
-		}
-	}
+	overlay.ruleSets = sets
 	return overlay
-}
-
-// routedSets are the sets table names, in its order.
-func (input networkInput) routedSets(table RoutingTable) []RuleSet {
-	sets := []RuleSet{}
-	for _, line := range table.Lines {
-		for _, id := range line.Sets {
-			sets = append(sets, input.sets[id])
-		}
-	}
-	return sets
 }
 
 // outboundTag adds the outbound from node to target, once, and returns its
 // tag: a group's tag names a selector of its members, which takes the first
-// one, or a URL test of them. It reports false when node has no way there.
-func (input networkInput) outboundTag(target, node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) (string, bool) {
+// one, or a URL test of them. An empty tag means reject.
+func (input networkInput) outboundTag(target, node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) string {
 	group, isGroup := input.router.groups[target]
 	if !isGroup {
 		return input.nodeOutbound(target, added, inbounds, overlay)
 	}
 	tag := networkTagPrefix + target
 	if added[target] {
-		return tag, true
+		return tag
 	}
 	members := []string{}
 	for _, member := range group.Members {
 		if member == node {
 			continue
 		}
-		if memberTag, ok := input.nodeOutbound(member, added, inbounds, overlay); ok {
+		if memberTag := input.nodeOutbound(member, added, inbounds, overlay); memberTag != "" {
 			members = append(members, memberTag)
 		}
 	}
 	if len(members) == 0 {
-		return "", false
+		return ""
 	}
 	added[target] = true
 	value := map[string]any{"type": "selector", "tag": tag, "outbounds": members, "default": members[0]}
@@ -339,20 +332,20 @@ func (input networkInput) outboundTag(target, node string, added map[string]bool
 			"interval": fmt.Sprintf("%ds", defaultHealthCheck.interval), "tolerance": defaultHealthCheck.tolerance}
 	}
 	overlay.outbounds = append(overlay.outbounds, value)
-	return tag, true
+	return tag
 }
 
 // nodeOutbound adds the outbound that leaves at node, once, and returns its
 // tag.
-func (input networkInput) nodeOutbound(node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) (string, bool) {
+func (input networkInput) nodeOutbound(node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) string {
 	tag := networkTagPrefix + node
 	if added[node] {
-		return tag, true
+		return tag
 	}
 	if host, fleet := input.hosts[node]; fleet {
 		inbound, found := inbounds[node]
 		if !found || host == "" {
-			return "", false
+			return ""
 		}
 		added[node] = true
 		overlay.outbounds = append(overlay.outbounds, map[string]any{
@@ -361,11 +354,11 @@ func (input networkInput) nodeOutbound(node string, added map[string]bool, inbou
 				"utls":    map[string]any{"enabled": true, "fingerprint": networkFingerprint},
 				"reality": map[string]any{"enabled": true, "public_key": inbound.PublicKey, "short_id": inbound.ShortID}},
 		})
-		return tag, true
+		return tag
 	}
 	chain, problem := input.importedChain(node)
 	if problem != "" {
-		return "", false
+		return ""
 	}
 	for index, link := range chain {
 		if added[link.ID] {
@@ -373,7 +366,7 @@ func (input networkInput) nodeOutbound(node string, added map[string]bool, inbou
 		}
 		value, err := DecodeDocumentObject(link.Outbound)
 		if err != nil {
-			return "", false
+			return ""
 		}
 		value["tag"] = networkTagPrefix + link.ID
 		delete(value, "detour")
@@ -383,7 +376,7 @@ func (input networkInput) nodeOutbound(node string, added map[string]bool, inbou
 		added[link.ID] = true
 		overlay.outbounds = append(overlay.outbounds, value)
 	}
-	return tag, true
+	return tag
 }
 
 // networkInboundValue is the inbound through which other nodes reach a

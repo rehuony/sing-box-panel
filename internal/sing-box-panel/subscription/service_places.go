@@ -77,10 +77,6 @@ func (application *Service) NetworkPlaces(ctx context.Context) (NetworkPlaces, e
 	if err != nil {
 		return NetworkPlaces{}, err
 	}
-	nodes, err := application.database.NetworkNodes(ctx)
-	if err != nil {
-		return NetworkPlaces{}, err
-	}
 	tokens, err := application.database.ListSubscriptionTokens(ctx)
 	if err != nil {
 		return NetworkPlaces{}, err
@@ -89,7 +85,10 @@ func (application *Service) NetworkPlaces(ctx context.Context) (NetworkPlaces, e
 	if application.locator != nil {
 		places.Geo = application.locator.Status()
 	}
-	for _, node := range nodes {
+	for _, node := range input.nodes {
+		if !input.router.fleet[node.ID] {
+			continue
+		}
 		host := node.ReportedPublicIP
 		if _, err := netip.ParseAddr(host); err != nil {
 			host = node.PublicHost
@@ -195,6 +194,12 @@ func (input networkInput) trace(matches []RuleMatch) []NetworkTraceStep {
 				}
 			}
 		}
+		if unit != UnitClient {
+			members := input.router.members(step.Target)
+			if len(members) > 0 && !slices.ContainsFunc(members, func(id string) bool { return input.unreachable(id) == "" }) {
+				step.Target = TargetReject
+			}
+		}
 		steps = append(steps, step)
 		if !input.router.routes(step.Target) {
 			break
@@ -221,7 +226,7 @@ func (application *Service) LinkRoute(ctx context.Context, entry, exit string, b
 	if err != nil {
 		return "", "", err
 	}
-	if !slices.ContainsFunc(input.links(), func(link networkLink) bool { return link.From == entry && link.To == exit }) {
+	if !slices.ContainsFunc(input.links, func(link networkLink) bool { return link.From == entry && link.To == exit }) {
 		return "", "", ErrLinkNotFound
 	}
 	exitHost, fleetExit := input.hosts[exit]

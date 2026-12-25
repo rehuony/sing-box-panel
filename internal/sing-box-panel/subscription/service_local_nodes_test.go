@@ -68,7 +68,7 @@ func TestEachNodePublishesItsAppliedInboundsAtItsOwnHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{
-		Groups: []RoutingGroup{{ID: "group_fleet", Name: "Fleet", Kind: GroupFleet, Mode: GroupURLTest, Members: []string{override, reported, hostless}}},
+		Groups: []RoutingGroup{{ID: "group_fleet", Name: "Fleet", Kind: GroupFleet, Mode: GroupURLTest, Members: []string{override, reported}}},
 		Tables: []RoutingTable{{Unit: UnitClient, Lines: []RoutingLine{}, Rest: "group_fleet"}}, ExpectedUpdatedAt: routing.UpdatedAt,
 	}); err != nil {
 		t.Fatal(err)

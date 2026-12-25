@@ -40,7 +40,8 @@ type Service struct {
 	// loop serves.
 	poolRequests chan struct{}
 	// listRequests holds the one pending RequestRuleListRefresh.
-	listRequests chan struct{}
+	listRequests   chan struct{}
+	networkChanges chan struct{}
 	// renders keeps recent renderings.
 	renders renderCache
 }
@@ -48,7 +49,7 @@ type Service struct {
 func New(database *store.Store, panelSettings *settings.Service, records *telemetry.Service, options Options) *Service {
 	service := &Service{
 		database: database, settings: panelSettings, telemetry: records,
-		refreshSlots: make(chan struct{}, 3), poolRequests: make(chan struct{}, 1), listRequests: make(chan struct{}, 1), now: time.Now, random: rand.Read,
+		refreshSlots: make(chan struct{}, 3), poolRequests: make(chan struct{}, 1), listRequests: make(chan struct{}, 1), networkChanges: make(chan struct{}, 1), now: time.Now, random: rand.Read,
 	}
 	if options.Now != nil {
 		service.now = options.Now

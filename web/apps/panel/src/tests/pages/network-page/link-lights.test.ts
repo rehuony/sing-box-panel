@@ -10,6 +10,10 @@ import { testMetrics, testNode } from '@/tests/api/mock-api-client';
 const network: Network = {
   inbounds: [],
   links: ['de', 'us', 'jp'].map(exit => ({ from: 'hk', to: exit })),
+  eligible_nodes: [testNode.id],
+  pending: {},
+  syncing: false,
+  sync_failed: false,
   restart_required: [],
 };
 

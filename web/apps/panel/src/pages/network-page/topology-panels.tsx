@@ -287,7 +287,7 @@ function GroupName({ actions, id, name }: { actions: TopologyActions; id: string
   );
 }
 
-/** A place: its lines in the order they are tried, what comes in, and for a group, its members. */
+/** A place's details and members, followed by incoming traffic and outgoing lines in match order. */
 function PlacePanel({ actions, choose, place }: {
   actions: TopologyActions;
   choose: (choice: Choice) => void;
@@ -318,7 +318,7 @@ function PlacePanel({ actions, choose, place }: {
         : (
             <PanelHead
               actions={group ? <DeleteAction label={t('network.panel.ungroup')} onClick={() => actions.ungroup(id)} /> : null}
-              mark={<PlaceMark model={model} place={place} />}
+              mark={<PlaceMark place={place} />}
               onClose={close}
               state={group ? t('network.topology.kind.group') : users}
               title={group
@@ -495,7 +495,7 @@ function LinePanel({ actions, choose, line }: {
   const reaches = (set: string) => line.unit === CLIENT || graph.pathOf(set).places.has(line.unit);
   const falls = [...model.sets.values()].filter(set => !named.has(set.id) && reaches(set.id));
   const problems = links.filter(link => link.problem);
-  const removable = line.sets.length > 0 || line.target !== DIRECT;
+  const removable = line.quiet || line.sets.length > 0 || line.target !== DIRECT;
   const end = stubOf(line.to)?.end;
   const group = graph.group(line.to);
   const close = () => actions.pick(null);

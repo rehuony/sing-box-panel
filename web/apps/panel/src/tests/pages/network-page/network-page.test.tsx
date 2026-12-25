@@ -10,12 +10,17 @@ import { deferred } from '@/tests/deferred';
 import { TestRouter } from '@/tests/test-router';
 import { ApiClientProvider } from '@/api/api-client-context';
 import { NetworkPage } from '@/pages/network-page/network-page';
-import { createMockApiClient, testNode } from '@/tests/api/mock-api-client';
+import { createMockApiClient, testNetwork, testNode } from '@/tests/api/mock-api-client';
 
 const key = {
   active: true, body_response_count: 0, bytes_served: 0, created_at: '2026-12-01T00:00:00Z',
   enabled: true, id: 'k', label: 'Phone', successful_request_count: 0,
 };
+
+const remoteExit = {
+  id: 'sn_exit', display_name: 'Remote exit', origin_name: 'Exit', protocol: 'vless',
+  origin: { kind: 'source', source_id: 'sub_1' }, updated_at: '2026-12-01T00:00:00Z',
+} as const;
 
 describe('network page', () => {
   it('shows the map once its places and keys are read, and Escape closes its panel wherever the keyboard is', async () => {
@@ -113,29 +118,166 @@ describe('network page', () => {
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   });
 
-  it('filters unconnected nodes and brings a selection onto the sheet', async () => {
+  it('shows why a stopped core is pending only when the library sync details open', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({
-      getRouting: async () => ({
-        groups: [], tables: [{ lines: [], rest: 'direct', unit: 'client' }],
-        updated_at: '2026-12-01T00:00:00Z',
-      }),
+      getNetwork: async () => ({ ...testNetwork, pending: { [testNode.id]: 'stopped' }, restart_required: [testNode.id] }),
     });
     render(
       <TestRouter initialEntries={['/network#network-topology']}>
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
       </TestRouter>,
     );
-    await user.click(await screen.findByRole('button', { name: /^Not connected/ }));
-    const tray = within(await screen.findByRole('dialog', { name: 'Not connected' }));
-    const search = tray.getByRole('searchbox');
+    const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    const reason = 'Stopped. Changes apply on startup.';
+    expect(screen.getByRole('button', { name: 'Save and apply' })).toBeVisible();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    await user.click(library.getByRole('button', { name: 'Sync details' }));
+    const details = within(await screen.findByRole('dialog', { name: 'Sync details' }));
+    expect(details.getByText(testNode.name)).toBeVisible();
+    expect(details.getByText(reason)).toBeVisible();
+    expect(details.queryByRole('button', { name: new RegExp(testNode.name) })).not.toBeInTheDocument();
+  });
+
+  it('hides nodes without a published inbound and explains how to add one', async () => {
+    const client = createMockApiClient({
+      getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    expect(await screen.findByText(/Publish a proxy inbound/)).toBeVisible();
+    expect(screen.queryByText(testNode.name)).not.toBeInTheDocument();
+  });
+
+  it('routes a rule set from a manually placed client to an imported exit without a managed node', async () => {
+    const user = userEvent.setup();
+    const version = '2026-12-01T00:00:00Z';
+    const client = createMockApiClient({
+      getFleetStatus: async () => ({ items: [] }),
+      getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
+      getRouting: async () => ({
+        groups: [], tables: [{ lines: [], rest: 'direct', unit: 'client' }], updated_at: version,
+      }),
+      listSubscriptionNodes: async () => ({ items: [remoteExit], node_publications: [], diagnostics: [] }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    await user.click(library.getByRole('button', { name: 'Add Client to canvas' }));
+    await user.click(await library.findByRole('button', { name: 'Add Remote exit to canvas' }));
+    const canvas = within(screen.getByRole('group', { name: 'Nodes in the network' }));
+    expect(canvas.queryByRole('button', { name: 'Connect from Remote exit' })).not.toBeInTheDocument();
+    await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
+    await user.click(canvas.getByRole('button', { name: /^Remote exit/ }));
+    const rule = await screen.findByRole('menuitem', { name: /^Streaming/ });
+    expect(screen.queryByText('1 change')).not.toBeInTheDocument();
+    await user.click(rule);
+    expect(screen.getByText('1 change')).toBeVisible();
+    expect(client.saveRouting).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith({
+      groups: [],
+      tables: [{ unit: 'client', lines: [{ sets: ['rule_set_streaming'], target: 'sn_exit' }], rest: 'direct' }],
+    }, version));
+  });
+
+  it('keeps a loose terminal across views and binds it to a source only after choosing traffic', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient({
+      getRouting: async () => ({ groups: [], tables: [], updated_at: '2026-12-01T00:00:00Z' }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Add Client to canvas' }));
+    await user.click(screen.getByRole('button', { name: 'Add Reject to canvas' }));
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    await user.click(screen.getByRole('tab', { name: 'Topology' }));
+    const canvas = within(await screen.findByRole('group', { name: 'Nodes in the network' }));
+    await user.click(canvas.getByRole('button', { name: 'Reject' }));
+    await user.keyboard('{Escape}');
+    expect(canvas.getByRole('button', { name: 'Remove Reject from canvas' })).toBeVisible();
+    expect(screen.queryByText('1 change')).not.toBeInTheDocument();
+    await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
+    await user.click(canvas.getByRole('button', { name: 'Reject' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^All traffic/ }));
+    expect(canvas.queryByRole('button', { name: 'Remove Reject from canvas' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 change')).toBeVisible();
+    expect(client.saveRouting).not.toHaveBeenCalled();
+  });
+
+  it('lists matching managed nodes before imports and moves an added exit to On canvas', async () => {
+    const user = userEvent.setup();
+    const imported = { ...remoteExit, display_name: `A-${testNode.name}` };
+    const client = createMockApiClient({
+      listSubscriptionNodes: async () => ({ items: [imported], node_publications: [], diagnostics: [] }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    const section = (name: string) => within(library.getByRole('heading', { name }).closest('section')!);
+    const addExit = `Add ${imported.display_name} to canvas`;
+    await user.type(library.getByRole('searchbox'), testNode.name);
+    await section('Available').findByRole('button', { name: addExit });
+    await user.keyboard('{ArrowDown}');
+    expect(section('Available').getByRole('button', { name: `Add ${testNode.name} to canvas` })).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(section('On canvas').getByRole('button', { name: `Locate ${imported.display_name}` })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: `Remove ${imported.display_name} from canvas` }));
+    expect(section('Available').getByRole('button', { name: addExit })).toBeVisible();
+  });
+
+  it('keeps the library filter and locates a placed node after reopening the library', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    const search = library.getByRole('searchbox');
     await user.type(search, 'no-such-node');
-    expect(tray.getByText('No matching nodes')).toBeVisible();
+    expect(library.getByText('No matching nodes')).toBeVisible();
     await user.clear(search);
     await user.type(search, testNode.name);
-    await user.click(tray.getByText(testNode.name));
+    await user.click(library.getByRole('button', { name: `Add ${testNode.name} to canvas` }));
+    await user.click(library.getByRole('button', { name: 'Hide node library' }));
+    await user.click(screen.getByRole('button', { name: 'Show node library' }));
+    expect(library.getByRole('searchbox')).toHaveValue(testNode.name);
+    await user.click(library.getByRole('button', { name: `Locate ${testNode.name}` }));
     expect(await screen.findByRole('complementary')).toHaveTextContent(testNode.name);
-    expect(screen.queryByRole('dialog', { name: 'Not connected' })).not.toBeInTheDocument();
+  });
+
+  it('keeps an empty group created in the library in the draft until it has members', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'New group' }));
+    const group = await screen.findByRole('complementary', { name: 'Group 1' });
+    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    expect(client.saveRouting).not.toHaveBeenCalled();
+    await user.click(within(group).getByRole('button', { name: 'Add member' }));
+    await user.click(await screen.findByRole('menuitem', { name: new RegExp(`^${testNode.name}`) }));
+    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith(expect.objectContaining({
+      groups: [expect.objectContaining({ kind: 'fleet', members: [testNode.id] })],
+    }), expect.any(String)));
   });
 
   it('folds group members independently of opening the routing panel', async () => {

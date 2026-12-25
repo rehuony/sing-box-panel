@@ -96,6 +96,8 @@ type Options struct {
 	// public host. It runs within the node's session, so it returns at once
 	// and leaves the work it starts to run apart.
 	PublicationChanged func(context.Context)
+	// Connected schedules pending network changes when a session becomes ready.
+	Connected func()
 }
 
 // Service manages the panel's nodes.
@@ -114,6 +116,7 @@ type Service struct {
 	probes   probes
 	// published is Options.PublicationChanged.
 	published func(context.Context)
+	connected func()
 
 	viewersMu    sync.Mutex
 	viewers      map[string]int
@@ -144,7 +147,7 @@ func New(database *store.Store, panelSettings *settings.Service, records *teleme
 		database: database, settings: panelSettings, records: records, configs: configs, cores: cores, releases: options.Releases, build: options.Build,
 		now: time.Now, random: rand.Read, sessions: sessions{byNode: map[string]*session{}},
 		viewers: map[string]int{}, metricsFeeds: map[string]*telemetry.Feed[MetricsStreamSnapshot]{},
-		published: options.PublicationChanged,
+		published: options.PublicationChanged, connected: options.Connected,
 	}
 	if options.Now != nil {
 		service.now = options.Now
@@ -278,6 +281,7 @@ func (service *Service) RenameNode(ctx context.Context, id, name string) (result
 	if err != nil {
 		return Node{}, err
 	}
+	service.publicationChanged(ctx)
 	return service.view(record), nil
 }
 
@@ -292,6 +296,7 @@ func (service *Service) DeleteNode(ctx context.Context, id string) (err error) {
 	}
 	service.sessions.close(id, errNodeRemoved)
 	service.records.ForgetNode(id)
+	service.publicationChanged(ctx)
 	return nil
 }
 

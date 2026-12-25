@@ -6,7 +6,7 @@ import type { Line, Place, RoutingGraph } from './routing-graph';
 import { cityOf } from './network-model';
 import { CLIENT, DIRECT, REJECT, stubOf } from './routing-graph';
 
-/** The colour each kind of place takes, set where a card, a stub or a legend swatch reads it. */
+/** The colour each kind of place takes, set where a card, a stub or a library row reads it. */
 export const kindColor = {
   client: '[--k:var(--color-network-user)]',
   direct: '[--k:var(--color-node-direct)]',

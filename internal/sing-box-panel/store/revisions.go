@@ -110,6 +110,9 @@ func (s *Store) SaveComposedRevision(ctx context.Context, nodeID, parentID strin
 	err = s.WithTx(ctx, func(tx *sql.Tx) error {
 		existing, err := getCanonicalRevision(tx.QueryRowContext(ctx, `SELECT `+canonicalRevisionColumns+` FROM canonical_revisions WHERE id = ?`, prepared.ID))
 		if err == nil {
+			if existing.ParentID != parentID || existing.SHA256 != prepared.SHA256 {
+				return errors.New("composed revision identity conflict")
+			}
 			saved = existing
 			return nil
 		}

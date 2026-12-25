@@ -241,7 +241,16 @@ func serve(ctx context.Context, settingsPath string, build buildinfo.Info, asset
 	defer func() { stopGeo(); <-geoDone }()
 	subscriptionContext, stopSubscriptions := context.WithCancel(ctx)
 	subscriptionDone := startSubscriptionRefresh(subscriptionContext, services.Subscriptions, records)
-	defer func() { stopSubscriptions(); <-subscriptionDone }()
+	networkDone := make(chan struct{})
+	go func() {
+		defer close(networkDone)
+		services.RunNetworkSync(subscriptionContext)
+	}()
+	defer func() {
+		stopSubscriptions()
+		<-subscriptionDone
+		<-networkDone
+	}()
 	catalogContext, stopCatalog := context.WithCancel(ctx)
 	catalogDone := startCatalogRefresh(catalogContext, catalogRefreshServices{cores: services.Cores, settings: services.Settings})
 	defer func() { stopCatalog(); <-catalogDone }()

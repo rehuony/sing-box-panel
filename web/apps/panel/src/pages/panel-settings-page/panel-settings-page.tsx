@@ -87,7 +87,7 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
     return t('panelSettings.backupScheduleHours', { count: hours });
   };
   return (
-    <form className='flex min-h-0 flex-1 flex-col gap-[var(--workspace-content-gap)]' noValidate onSubmit={event => {
+    <form className='@container/settings flex min-h-0 flex-1 flex-col gap-[var(--workspace-content-gap)]' noValidate onSubmit={event => {
       event.preventDefault();
       void submit(reveal);
     }}>
@@ -107,9 +107,9 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
           type='submit'
         />
       </TitleStrip>
-      <div className='@container/settings min-h-0 flex-1 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
-        <div className='grid h-full grid-cols-[16rem_minmax(0,1fr)] @max-3xl/settings:grid-cols-1'>
-          {rail}
+      <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-[var(--workspace-content-gap)] @max-3xl/settings:grid-cols-1'>
+        {rail}
+        <div className='grid min-h-0 min-w-0 grid-rows-1 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
           {section === 'service' && (
             <SettingsCard
               picker={picker}

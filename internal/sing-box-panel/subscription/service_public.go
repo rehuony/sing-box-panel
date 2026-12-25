@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,6 +222,11 @@ func (application *Service) renderState(ctx context.Context, state store.PublicS
 	input, err := profileInput(state, ruleBase)
 	if err != nil {
 		return RenderResult{}, nil, err
+	}
+	// Even after losing the last exit, clients must receive its replacement
+	// reject rule. An unconfigured panel still has no subscription to deliver.
+	if state.TokenID != "" && len(state.Pool) == 0 && !slices.Contains(input.Table.targets(), TargetReject) {
+		return RenderResult{}, nil, store.ErrNoAppliedBundle
 	}
 	format := RenderFormat(client)
 	key, err := renderDigest(state.Pool, format, input)

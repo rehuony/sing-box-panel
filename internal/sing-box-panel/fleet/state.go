@@ -86,9 +86,6 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 	if err != nil {
 		return err
 	}
-	if published {
-		service.publicationChanged(ctx)
-	}
 	if existing != nil {
 		service.seedConfiguration(ctx, current.nodeID, existing)
 	}
@@ -96,7 +93,13 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 		current.lastUpdate = last
 		service.recordUpdateReport(current.nodeID, last)
 	}
+	opening := !current.isReady()
 	current.open()
+	if published {
+		service.publicationChanged(ctx)
+	} else if opening && service.connected != nil {
+		service.connected()
+	}
 	return nil
 }
 

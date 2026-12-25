@@ -365,8 +365,8 @@ func (r router) loop() string {
 // or a node that is gone lets it go. A gone member leaves its group, and a
 // group without members goes; a table whose unit is gone goes; a gone set
 // leaves its line, and a line without sets goes; traffic for a place that is
-// gone is rejected, or goes direct when it is the rest, so it never silently
-// takes another node.
+// gone is rejected, including the default route. Only an explicit direct
+// decision may fall through to local routing.
 func resolveRouting(stored store.Routing, world routingWorld) (Routing, error) {
 	var document routingDocument
 	if err := json.Unmarshal(stored.Document, &document); err != nil {
@@ -404,7 +404,7 @@ func resolveRouting(stored store.Routing, world routingWorld) (Routing, error) {
 		}
 		resolved := RoutingTable{Unit: table.Unit, Lines: []RoutingLine{}, Rest: table.Rest}
 		if !present(table.Rest) {
-			resolved.Rest = TargetDirect
+			resolved.Rest = TargetReject
 		}
 		for _, line := range table.Lines {
 			sets := []string{}

@@ -11,7 +11,6 @@ import type { NetworkInbound } from '@/api/api-client';
 
 import { messageLine } from '@/utils/message-line';
 import { useApiClient } from '@/api/api-client-context';
-import { remindRestart } from '@/components/status-line';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
 import { SettingsCard, SettingsField } from '@/components/settings-field';
@@ -28,8 +27,7 @@ function invalidField(port: string, serverName: string): Field | null {
 
 /**
  * Where the node's network inbound listens and the site whose handshake it
- * borrows: entries that send traffic out of this node reach it there, from
- * their next restart and its own.
+ * borrows. The panel applies changes to both ends of active links.
  */
 export function NodeNetworkCard({ inbound }: { inbound: NetworkInbound }) {
   const { t } = useTranslation();
@@ -54,8 +52,8 @@ export function NodeNetworkCard({ inbound }: { inbound: NetworkInbound }) {
     }),
     onSuccess: () => {
       setMessage('');
+      void cache.invalidateQueries({ queryKey: ['network'], exact: true });
       toast.add({ title: t('network.inbound.saved'), type: 'success' });
-      void remindRestart({ cache, client, t });
     },
     onError: error => setMessage(describeRequestError(error)),
   });

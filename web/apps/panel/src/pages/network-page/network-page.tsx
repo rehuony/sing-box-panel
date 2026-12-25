@@ -25,10 +25,11 @@ import type { TopologyControls } from './topology-view';
 import type { Focus, RouteFocus, TopologyPick } from './network-model';
 
 import { NetworkMap } from './network-map';
-import { buildModel } from './network-model';
 import { TopologyView } from './topology-view';
 import { Tool, ViewTools } from './view-tools';
+import { buildModel, syncOf } from './network-model';
 import { useRoutingDraft } from './use-routing-draft';
+import { useTopologyPlacement } from './use-topology-placement';
 import { CLIENT, DIRECT, REJECT, RoutingGraph } from './routing-graph';
 
 const VIEWS = ['map', 'topology'] as const;
@@ -36,8 +37,8 @@ const VIEWS = ['map', 'topology'] as const;
 /**
  * The network: where its parts are on a map, or how traffic flows between
  * them as cards, where its routing is edited, and where traffic to one
- * domain or address goes. One panel shows what is in focus; the legend sits
- * at the bottom left and the view's tools at the bottom right.
+ * domain or address goes. The topology has a node library and the map
+ * has a legend. Both keep their view tools at the bottom right.
  */
 export function NetworkPage() {
   const { t } = useTranslation();
@@ -49,7 +50,10 @@ export function NetworkPage() {
   const [view, selectView] = useHashTab('network-', VIEWS, 'map');
   const fleet = useQuery(queries.fleetStatus(client));
   // Where traffic goes and where the network's parts are change on their own; both are read again while in view.
-  const network = useQuery({ ...queries.network(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
+  const network = useQuery({
+    ...queries.network(client), enabled: visible,
+    refetchInterval: ({ state }) => visible && (state.data?.syncing ? 1_000 : 30_000),
+  });
   const places = useQuery({
     ...queries.networkPlaces(client), enabled: visible, refetchInterval: visible ? 60_000 : false,
   });
@@ -69,17 +73,22 @@ export function NetworkPage() {
   // The map opens on the network as a whole, so it waits for the places and until every part was read or could not be.
   const located = places.data !== undefined
     && [network, pool, routing, tokens].every(part => part.data !== undefined || part.isFetchedAfterMount);
+  const eligible = useMemo(() => {
+    const ids = new Set(network.data?.eligible_nodes);
+    return (fleet.data?.items ?? []).filter(each => ids.has(each.node.id));
+  }, [fleet.data, network.data?.eligible_nodes]);
   const model = useMemo(() => buildModel({
-    fleet: fleet.data?.items ?? [], network: network.data, places: places.data, pool: pool.data?.items,
+    fleet: eligible, network: network.data, places: places.data, pool: pool.data?.items,
     probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
-  }), [fleet.data, network.data, places.data, pool.data, probes.data, routing.data, rules.data, tokens.data]);
+  }), [eligible, network.data, places.data, pool.data, probes.data, routing.data, rules.data, tokens.data]);
   const catalog = useMemo<Catalog>(() => ({
-    fleet: new Map((fleet.data?.items ?? []).map(each => [each.node.id, { name: each.node.name }])),
+    fleet: new Map(eligible.map(each => [each.node.id, { name: each.node.name }])),
     imported: new Map((pool.data?.items ?? []).filter(each => each.origin.kind === 'source').map(each => [
       each.id, { name: each.display_name, protocol: each.protocol, source: each.origin.source_name ?? '' },
     ])),
-  }), [fleet.data, pool.data]);
+  }), [eligible, pool.data]);
   const draft = useRoutingDraft(routing.data);
+  const placement = useTopologyPlacement();
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
 
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -155,6 +164,7 @@ export function NetworkPage() {
       const place = group ?? (node ? graph.groupOf(node)?.id ?? node : undefined);
       if (place) {
         setRoute(null);
+        placement.include(place);
         return setPick({ id: place, kind: 'node' });
       }
     } else {
@@ -186,6 +196,7 @@ export function NetworkPage() {
     const empty = draft.plan?.groups.find(group => group.members.length === 0);
     if (empty) {
       toast.add({ title: t('network.edit.emptyGroup', { name: empty.name }), type: 'warning' });
+      placement.include(empty.id);
       setPick({ id: empty.id, kind: 'node' });
       selectView('topology');
       return;
@@ -206,13 +217,20 @@ export function NetworkPage() {
       : <SubscriptionContentState loading />;
   }
 
+  const empty = !eligible.length && !catalog.imported.size && pool.isSuccess
+    ? t(fleet.data?.items.length ? 'network.noInbound' : 'network.empty')
+    : undefined;
   let content: ReactNode;
   if (fleet.data === undefined) {
     content = fleet.isPending
       ? <SubscriptionContentState loading />
       : <RegionError className='flex-1' error={fleet.error} reload={() => void fleet.refetch()} title={t('nodes.loadFailed')} />;
-  } else if (fleet.data.items.length === 0) {
-    content = <RegionState icon={Server} title={t('network.empty')} />;
+  } else if (network.data === undefined) {
+    content = network.isPending
+      ? <SubscriptionContentState loading />
+      : <RegionError className='flex-1' error={network.error} reload={() => void network.refetch()} title={t('network.edit.loadFailed')} />;
+  } else if (view === 'map' && empty) {
+    content = <RegionState icon={Server} title={empty} />;
   } else if (view === 'topology' && !graph) {
     content = <SubscriptionContentState kind='rules' loading={routing.isPending} title={t('network.edit.loadFailed')} />;
   } else if (view === 'map') {
@@ -239,6 +257,8 @@ export function NetworkPage() {
           catalog={catalog}
           controls={topologyRef}
           draft={draft}
+          empty={empty}
+          placement={placement}
           graph={graph!}
           model={model}
           onPick={setPick}
@@ -246,6 +266,7 @@ export function NetworkPage() {
           pick={pick}
           route={path}
           rules={rules.data}
+          sync={syncOf(network.data, fleet.data.items)}
           zoomRef={zoomRef}
         />
         <div className='pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2 max-sm:inset-x-2 max-sm:bottom-2'>
@@ -289,9 +310,8 @@ export function NetworkPage() {
           ? (
               <>
                 <StripDivider className='max-sm:hidden' />
-                <span className='flex-1 sm:hidden' />
-                <span className='text-compact whitespace-nowrap text-[var(--color-text-faint)] tabular-nums max-sm:hidden' role='status'>
-                  {draft.changes > 0 ? t('network.edit.unsaved', { count: draft.changes }) : null}
+                <span className='min-w-0 truncate text-compact text-[var(--color-text-faint)] tabular-nums max-sm:flex-1 max-sm:text-end sm:empty:hidden' role='status'>
+                  {draft.changes > 0 && t('network.edit.unsaved', { count: draft.changes })}
                 </span>
                 <StripAction
                   icon={<Undo2 aria-hidden='true' data-icon='inline-start' />}
@@ -313,7 +333,7 @@ export function NetworkPage() {
             )
           : null}
       </TitleStrip>
-      <div className='relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-map-floor)]'>
+      <div className='relative flex min-h-0 flex-1 flex-col overflow-clip rounded-[var(--radius-card)] border bg-[var(--color-map-floor)]'>
         {content}
       </div>
     </section>

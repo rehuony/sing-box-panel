@@ -12,14 +12,21 @@ import (
 // stateWorld is what a routing may name in state: its rule sets, the fleet
 // nodes and the pool's imported nodes.
 func stateWorld(state store.PublicSubscriptionState, sets []RuleSet) routingWorld {
-	fleet := make([]string, 0, len(state.Nodes))
-	for _, node := range state.Nodes {
-		fleet = append(fleet, node.ID)
-	}
+	// A management session and a dedicated inter-node listener are not proxy
+	// inbounds. Only the verified, applied manual inbounds enter the pool.
+	published := make(map[string]bool)
 	imported := []string{}
 	for _, node := range state.Pool {
 		if node.SourceID != "" {
 			imported = append(imported, node.ID)
+		} else if publishableOutbound(node.Protocol) {
+			published[node.NodeID] = true
+		}
+	}
+	fleet := make([]string, 0, len(state.Nodes))
+	for _, node := range state.Nodes {
+		if published[node.ID] && node.AppliedRevisionID != "" && networkHost(node) != "" {
+			fleet = append(fleet, node.ID)
 		}
 	}
 	return newRoutingWorld(sets, fleet, imported)
@@ -42,7 +49,10 @@ func (application *Service) Routing(ctx context.Context) (Routing, error) {
 // SaveRouting replaces the network's routing. Every rule set and node it
 // names must exist, and no traffic may come back to where it was.
 func (application *Service) SaveRouting(ctx context.Context, request SaveRoutingRequest) (Routing, error) {
-	state, err := application.database.LoadSubscriptionPreviewState(ctx)
+	if err := application.SyncPool(ctx); err != nil {
+		return Routing{}, err
+	}
+	state, err := application.database.LoadNetworkState(ctx, false)
 	if err != nil {
 		return Routing{}, err
 	}
@@ -50,7 +60,8 @@ func (application *Service) SaveRouting(ctx context.Context, request SaveRouting
 	if err != nil {
 		return Routing{}, err
 	}
-	document, err := prepareRouting(request.Groups, request.Tables, stateWorld(state, rules.Sets))
+	world := stateWorld(state, rules.Sets)
+	document, err := prepareRouting(request.Groups, request.Tables, world)
 	if err != nil {
 		return Routing{}, err
 	}
@@ -58,8 +69,22 @@ func (application *Service) SaveRouting(ctx context.Context, request SaveRouting
 	if err != nil {
 		return Routing{}, err
 	}
-	if _, err := application.database.ReplaceRouting(ctx, encoded, request.ExpectedUpdatedAt, application.now().UTC()); err != nil {
+	routing := Routing{Groups: document.Groups, Tables: document.Tables}
+	input := buildNetworkInput(state, rules.Sets, routing, world)
+	for _, link := range input.links {
+		if link.Problem != "" {
+			return Routing{}, policyError("tables", link.Problem)
+		}
+	}
+	reserved, err := application.reserveInbounds(ctx, input.targets, state.Inbounds)
+	if err != nil {
 		return Routing{}, err
 	}
-	return application.Routing(ctx)
+	saved, err := application.database.ReplaceRouting(ctx, encoded, reserved, request.ExpectedUpdatedAt, application.now().UTC())
+	if err != nil {
+		return Routing{}, err
+	}
+	application.RequestNetworkSync()
+	routing.UpdatedAt = saved.UpdatedAt
+	return routing, nil
 }

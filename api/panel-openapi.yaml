@@ -1191,8 +1191,8 @@ paths:
         a suffix loses its leading dot and an address becomes a range. A list
         the sets no longer name is forgotten, and one they newly name is
         downloaded in the background. A set the request drops leaves the
-        routing's lines. Saving changes the configuration the panel sends the
-        network's nodes; each runs it from its next restart (see /network).
+        routing's lines. Saving queues an update to affected running cores.
+        A changed list download triggers the same reconciliation.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRFToken"
@@ -1285,7 +1285,7 @@ paths:
         policy group of either kind; a node in a group is reached only through
         it. A unit without a table sends everything direct. A rule set or node
         that is gone leaves the routing: its line's traffic is rejected and a
-        rest that went to it goes direct. updated_at is the version for
+        rest that went to it is rejected. updated_at is the version for
         If-Match.
       responses:
         "200":
@@ -1300,9 +1300,9 @@ paths:
         set once; a group holds nodes of its kind, each in one group; no table
         may send traffic back to its unit through others, which answers 422
         subscription_invalid at tables with routing_loop. Tables that send
-        everything direct are dropped. Saving changes the configuration the
-        panel sends the network's nodes; each runs it from its next restart
-        (see /network).
+        everything direct are dropped. Managed nodes require a published manual
+        proxy inbound. Imported nodes are terminal destinations. Saving queues
+        automatic application to affected running cores, preserving manual drafts.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
         - $ref: "#/components/parameters/CSRFToken"
@@ -1326,10 +1326,9 @@ paths:
         another fleet node over a VLESS Reality link to that node's network
         inbound, or to an imported node it connects to. Each link is listed
         from the fleet node, with why it has no way when it has none; such
-        traffic leaves at the fleet node. Reading the network gives each fleet
-        node a link reaches its network inbound, on a free port with a new
-        identity, if it has none. restart_required names the fleet nodes that
-        run a configuration other than the one the panel would send them now.
+        traffic is rejected. Reading the network does not create listeners.
+        Saving routing reserves the required inter-node identities. Only nodes
+        with an applied, published proxy inbound are eligible.
       responses:
         "200":
           description: The links and the network inbounds.
@@ -1341,8 +1340,8 @@ paths:
       operationId: updateNetworkInbound
       description: >-
         Changes the port a fleet node's network inbound listens on and the
-        site whose TLS handshake it borrows. Other nodes reach it there from
-        their next restart, and the node from its own.
+        site whose TLS handshake it borrows. Changes to an active link are applied
+        automatically to affected running cores.
       parameters:
         - name: nodeId
           in: path
@@ -1458,11 +1457,8 @@ paths:
         nodes publish and every node their sources keep after filtering. The pool
         is synchronized when a node applies a configuration, changes its public
         host or is deleted, and when a source's content, filter or existence
-        changes. A node that disappears is deleted and an entry that named it
-        is dropped; when an imported node disappears, or a fleet node is
-        deleted, a rule set sending traffic to it blocks, the rest of the
-        traffic goes direct, it stops being a backup and its exceptions are
-        dropped. New nodes are appended in origin order.
+        changes. Missing routing destinations reject traffic, including default
+        routes. New nodes are appended in origin order.
       parameters:
         - $ref: "#/components/parameters/IfNoneMatch"
       responses:
@@ -3034,7 +3030,7 @@ components:
           properties:
             pool_nodes: {type: integer, minimum: 0, description: Pool nodes published from fleet nodes that are gone.}
             rejected_lines: {type: integer, minimum: 0, description: Routing lines whose node is gone; their traffic is rejected.}
-            direct_rests: {type: integer, minimum: 0, description: Tables whose rest went to a node that is gone; it goes direct.}
+            direct_rests: {type: integer, minimum: 0, description: Default routes whose destination disappeared and now reject traffic.}
             history_nodes: {type: integer, minimum: 0, description: Nodes that are gone whose records go with them.}
         signs_out:
           type: boolean
@@ -3867,14 +3863,21 @@ components:
     Network:
       type: object
       additionalProperties: false
-      required: [links, inbounds, restart_required]
+      required: [links, inbounds, restart_required, eligible_nodes, syncing, sync_failed, pending]
       properties:
+        eligible_nodes: {type: array, items: {type: string}}
+        syncing: {type: boolean, description: A network update is queued or running.}
+        sync_failed: {type: boolean, description: The latest network plan could not be prepared.}
+        pending:
+          type: object
+          description: Nodes waiting for automatic network application, keyed by node ID.
+          additionalProperties: {type: string, enum: [offline, stopped, failed]}
         links: {type: array, items: {$ref: "#/components/schemas/NetworkLink"}}
         inbounds: {type: array, items: {$ref: "#/components/schemas/NetworkInbound"}}
         restart_required:
           type: array
           items: {type: string}
-          description: Fleet nodes, in name order, that run a revision other than the one the panel would send them now.
+          description: Fleet nodes with saved manual revisions pending application, in name order.
     NetworkLink:
       type: object
       additionalProperties: false
@@ -3886,7 +3889,7 @@ components:
         problem:
           type: string
           enum: [address_unavailable, protocol_unsupported, detour_unavailable]
-          description: Why the node has no way there; that traffic leaves at the node.
+          description: Why the node has no way there. Traffic for this target is rejected.
     NetworkInbound:
       type: object
       additionalProperties: false

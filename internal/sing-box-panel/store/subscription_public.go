@@ -25,9 +25,11 @@ type PublicSubscriptionState struct {
 	// Nodes is every fleet node, ordered by name.
 	Nodes []NetworkNode
 	Pool  []SubscriptionPoolNode
+	// Link credentials are loaded only for network planning, never for public downloads.
+	Inbounds []NetworkInbound
 }
 
-// ErrNoAppliedBundle means there is nothing to publish: the pool is empty.
+// ErrNoAppliedBundle means the empty pool has no policy to publish.
 var ErrNoAppliedBundle = errors.New("no applied configuration is available")
 
 // NodePublication is one node's applied configuration, the input of its
@@ -117,9 +119,6 @@ func (s *Store) LoadPublicSubscriptionState(ctx context.Context, tokenSHA256 str
 	if err := loadPublicationState(ctx, tx, &state); err != nil {
 		return PublicSubscriptionState{}, err
 	}
-	if len(state.Pool) == 0 {
-		return PublicSubscriptionState{}, ErrNoAppliedBundle
-	}
 	if err := tx.Commit(); err != nil {
 		return PublicSubscriptionState{}, fmt.Errorf("commit public subscription read: %w", err)
 	}
@@ -129,6 +128,15 @@ func (s *Store) LoadPublicSubscriptionState(ctx context.Context, tokenSHA256 str
 // LoadSubscriptionPreviewState reads the same view as a key's download,
 // without a key.
 func (s *Store) LoadSubscriptionPreviewState(ctx context.Context) (PublicSubscriptionState, error) {
+	return s.loadPreview(ctx, false, false)
+}
+
+// LoadNetworkState includes the node-only inputs in the same read as the routing.
+func (s *Store) LoadNetworkState(ctx context.Context, withLists bool) (PublicSubscriptionState, error) {
+	return s.loadPreview(ctx, true, withLists)
+}
+
+func (s *Store) loadPreview(ctx context.Context, network, withLists bool) (PublicSubscriptionState, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return PublicSubscriptionState{}, fmt.Errorf("begin subscription preview read: %w", err)
@@ -137,6 +145,16 @@ func (s *Store) LoadSubscriptionPreviewState(ctx context.Context) (PublicSubscri
 	var state PublicSubscriptionState
 	if err := loadPublicationState(ctx, tx, &state); err != nil {
 		return PublicSubscriptionState{}, err
+	}
+	if network {
+		if state.Inbounds, err = readNetworkInbounds(ctx, tx); err != nil {
+			return PublicSubscriptionState{}, err
+		}
+	}
+	if withLists {
+		if state.Lists, err = readRuleListContents(ctx, tx); err != nil {
+			return PublicSubscriptionState{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return PublicSubscriptionState{}, fmt.Errorf("commit subscription preview read: %w", err)
@@ -188,9 +206,6 @@ func loadPublicationState(ctx context.Context, tx *sql.Tx, state *PublicSubscrip
 		return err
 	}
 	if state.Rules, err = readRules(ctx, tx); err != nil {
-		return err
-	}
-	if state.Lists, err = readRuleListContents(ctx, tx); err != nil {
 		return err
 	}
 	if state.Routing, err = readRouting(ctx, tx); err != nil {

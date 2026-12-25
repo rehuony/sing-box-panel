@@ -181,6 +181,10 @@ export const testRouting: Routing = {
 export const testNetwork: Network = {
   links: [],
   inbounds: [],
+  eligible_nodes: [testNode.id],
+  pending: {},
+  syncing: false,
+  sync_failed: false,
   restart_required: [],
 };
 

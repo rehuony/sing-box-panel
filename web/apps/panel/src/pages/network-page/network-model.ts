@@ -80,6 +80,22 @@ export interface NetModel {
   nodes: Map<string, NetNode>;
 }
 
+export interface NetworkSync {
+  kind: 'applying' | 'planFailed' | 'pending' | 'issues';
+  nodes: { id: string; name: string; state: Network['pending'][string] }[];
+}
+
+/** Pending work can include removing routing from a node that no longer has a proxy inbound. */
+export function syncOf(network: Network, fleet: readonly NodeStatus[]): NetworkSync | null {
+  if (network.syncing) return { kind: 'applying', nodes: [] };
+  if (network.sync_failed) return { kind: 'planFailed', nodes: [] };
+  const pending = Object.entries(network.pending);
+  if (!pending.length) return null;
+  const names = new Map(fleet.map(({ node }) => [node.id, node.name]));
+  const nodes = pending.map(([id, state]) => ({ id, name: names.get(id) ?? id, state }));
+  return { kind: nodes.some(node => node.state === 'failed') ? 'issues' : 'pending', nodes };
+}
+
 export const userID = (keyID: string) => `key:${keyID}`;
 export const SITE = 'site';
 export const linkKey = (from: string, to: string) => `${from}>${to}`;
@@ -129,7 +145,7 @@ export function buildModel({ fleet, network, places, pool, probes, routing, sets
       online: status.node.state === 'online', place: where?.place, status,
     });
   }
-  // Imported nodes the routing uses stand on the map; the others only in the topology's tray.
+  // Imported nodes the routing uses stand on the map; the others only in the topology's library.
   for (const each of pool ?? []) {
     if (each.origin.kind !== 'source' || !used.has(each.id)) continue;
     const where = placed.get(each.id);

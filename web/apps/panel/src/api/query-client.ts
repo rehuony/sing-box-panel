@@ -29,15 +29,15 @@ export function retryableRead(error: unknown): boolean {
 
 type QueryRoot
   = | 'catalog' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'installed' | 'nodes' | 'nodeSettings'
-    | 'network' | 'panelBackups' | 'preview' | 'profile' | 'rules' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
+    | 'network' | 'panelBackups' | 'preview' | 'profile' | 'routing' | 'rules' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
 
 // What a node runs decides which nodes run an older configuration than the panel sends.
-const runtimeChange: readonly QueryRoot[] = ['runtime', 'nodes', 'installed', 'network'];
+const runtimeChange: readonly QueryRoot[] = ['runtime', 'nodes', 'installed', 'network', 'routing', 'preview'];
 const coreArtifactChange: readonly QueryRoot[] = ['installed', 'schema'];
 // A pool node that goes takes its rule targets and its entry with it.
-const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'rules', 'profile', 'preview', 'network'];
+const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'rules', 'profile', 'preview', 'network', 'routing'];
 const nodeChange: readonly QueryRoot[] = ['nodes', 'preview'];
-const fleetChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus', 'nodes', 'rules', 'profile', 'preview', 'network'];
+const fleetChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus', 'nodes', 'rules', 'profile', 'preview', 'network', 'routing'];
 const releaseChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus'];
 
 // Keyed by ApiClient method, so renaming or removing a write is a type error
@@ -57,9 +57,9 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   updateSubscriptionSource: sourceChange,
   deleteSubscriptionSource: sourceChange,
   refreshSubscriptionSource: sourceChange,
-  saveRouting: ['preview'],
-  saveRules: ['rules', 'preview', 'network'],
-  saveSubscriptionProfile: ['profile', 'preview', 'network'],
+  saveRouting: ['preview', 'network'],
+  saveRules: ['rules', 'preview', 'network', 'routing'],
+  saveSubscriptionProfile: ['profile', 'preview'],
   updateNetworkInbound: ['network'],
   updateSubscriptionNode: nodeChange,
   setSubscriptionNodeOrder: nodeChange,
@@ -72,7 +72,7 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   savePanelSettings: ['nodes', 'settings'],
   renameNode: fleetChange,
   deleteNode: fleetChange,
-  saveNodeSettings: ['nodeSettings', 'fleetStatus', 'nodes', 'network'],
+  saveNodeSettings: ['nodeSettings', 'fleetStatus', 'nodes', 'network', 'routing', 'preview'],
   // A node's own configuration carries the network's part in the revision it runs.
   saveConfigurationFile: ['network'],
   createPanelBackup: ['panelBackups'],

@@ -27,7 +27,6 @@ import { ApiRequestError } from '@/api/api-client';
 import { messageLine } from '@/utils/message-line';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
-import { remindRestart } from '@/components/status-line';
 import { LoadingState } from '@/components/loading-state';
 import { MAX_TAGS, TagInput } from '@/components/tag-input';
 import { useCurrentNode } from '@/stores/current-node.store';
@@ -105,11 +104,9 @@ function SettingsForm({ node, settings }: { node: FleetNode; settings: NodeSetti
       }
       if (nameChanged) await client.renameNode(node.id, value.name);
     },
-    onSuccess: (_, value) => {
+    onSuccess: () => {
       setMessage('');
       toast.add({ title: t('node.settings.saved'), type: 'success' });
-      // Entries reach the node at its public host.
-      if (value.publicHost.trim() !== saved.publicHost) void remindRestart({ cache, client, t });
     },
     onError: (error) => {
       setMessage(error instanceof ApiRequestError && error.status === 412

@@ -82,6 +82,7 @@ func (application *Service) SyncPool(ctx context.Context) error {
 		err = application.database.SynchronizeSubscriptionPool(ctx, plan)
 		if err == nil {
 			application.syncedFingerprint = plan.Fingerprint
+			application.RequestNetworkSync()
 			return nil
 		}
 		if !errors.Is(err, store.ErrSubscriptionPoolInputsChanged) || attempt == 2 {

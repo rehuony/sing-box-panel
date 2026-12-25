@@ -33,6 +33,7 @@ type Services struct {
 	Configs       *nodeconfig.Service
 	Cores         *corecache.Service
 	Subscriptions *subscription.Service
+	NetworkSync   *NetworkSync
 	Telemetry     *telemetry.Service
 	Fleet         *fleet.Service
 	Releases      *releases.Service
@@ -76,7 +77,7 @@ func New(database *store.Store, configuration settings.Settings, options Options
 	locator := geo.New(filepath.Join(configuration.DataDir, geo.DirectoryName), geo.Options{})
 	subscriptions.SetLocator(locator)
 	nodes = fleet.New(database, panelSettings, records, configs, cores, fleet.Options{
-		Build: options.Build, Releases: panelReleases, PublicationChanged: subscriptions.RequestPoolSync,
+		Build: options.Build, Releases: panelReleases, PublicationChanged: subscriptions.RequestPoolSync, Connected: subscriptions.RequestNetworkSync,
 	})
 	return Services{
 		Sessions:      auth.NewSessions(database, panelSettings),
@@ -84,6 +85,7 @@ func New(database *store.Store, configuration settings.Settings, options Options
 		Configs:       configs,
 		Cores:         cores,
 		Subscriptions: subscriptions,
+		NetworkSync:   &NetworkSync{pending: map[string]string{}},
 		Telemetry:     records,
 		Fleet:         nodes,
 		Releases:      panelReleases,

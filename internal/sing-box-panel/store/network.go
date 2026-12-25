@@ -29,9 +29,8 @@ type NetworkInbound struct {
 
 const networkInboundColumns = `node_id, port, server_name, private_key, public_key, short_id, user_id, created_at`
 
-// NetworkInbounds reads every node's network inbound.
-func (s *Store) NetworkInbounds(ctx context.Context) ([]NetworkInbound, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+networkInboundColumns+` FROM network_inbounds ORDER BY node_id`)
+func readNetworkInbounds(ctx context.Context, q queryer) ([]NetworkInbound, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+networkInboundColumns+` FROM network_inbounds ORDER BY node_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list network inbounds: %w", err)
 	}
@@ -50,20 +49,19 @@ func (s *Store) NetworkInbounds(ctx context.Context) ([]NetworkInbound, error) {
 	return inbounds, nil
 }
 
-// AddNetworkInbound records candidate as its node's network inbound unless
-// the node has one, and returns the one the node keeps.
-func (s *Store) AddNetworkInbound(ctx context.Context, candidate NetworkInbound) (NetworkInbound, error) {
+// Reserve link identities in the same transaction as the routing.
+func addNetworkInbound(ctx context.Context, tx *sql.Tx, candidate NetworkInbound) error {
 	created, err := requiredUTC(candidate.CreatedAt, "network inbound time")
 	if err != nil {
-		return NetworkInbound{}, err
+		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO network_inbounds (`+networkInboundColumns+`)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO network_inbounds (`+networkInboundColumns+`)
 	    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (node_id) DO NOTHING`,
 		candidate.NodeID, candidate.Port, candidate.ServerName, candidate.PrivateKey, candidate.PublicKey,
 		candidate.ShortID, candidate.UserID, formatTime(created)); err != nil {
-		return NetworkInbound{}, fmt.Errorf("add network inbound: %w", err)
+		return fmt.Errorf("add network inbound: %w", err)
 	}
-	return s.NetworkInbound(ctx, candidate.NodeID)
+	return nil
 }
 
 // NetworkInbound reads one node's network inbound.
@@ -114,9 +112,11 @@ type NetworkNode struct {
 	Name             string
 	PublicHost       string
 	ReportedPublicIP string
-	// AppliedRevisionID is the revision the node reports running, empty
-	// before it runs one.
+	// Applied revisions must belong to this node and match its reported digest.
 	AppliedRevisionID string
+	AppliedParentID   string
+	CoreVersion       string
+	SavedRevisionID   string
 }
 
 // NetworkNodes reads every fleet node, ordered by name.
@@ -125,8 +125,12 @@ func (s *Store) NetworkNodes(ctx context.Context) ([]NetworkNode, error) {
 }
 
 func readNetworkNodes(ctx context.Context, q queryer) ([]NetworkNode, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, name, public_host, coalesce(reported_public_ip, ''), coalesce(applied_revision_id, '')
-	    FROM nodes ORDER BY name COLLATE NOCASE, id`)
+	rows, err := q.QueryContext(ctx, `SELECT n.id, n.name, n.public_host, coalesce(n.reported_public_ip, ''),
+	        coalesce(r.id, ''), coalesce(r.parent_id, ''), coalesce(n.applied_core_version, ''), coalesce(f.canonical_revision_id, '')
+	    FROM nodes n
+	    LEFT JOIN canonical_revisions r ON r.node_id = n.id AND r.id = n.applied_revision_id AND r.sha256 = lower(n.applied_config_sha256)
+	    LEFT JOIN node_configurations f ON f.node_id = n.id
+	    ORDER BY n.name COLLATE NOCASE, n.id`)
 	if err != nil {
 		return nil, fmt.Errorf("list network nodes: %w", err)
 	}
@@ -134,7 +138,7 @@ func readNetworkNodes(ctx context.Context, q queryer) ([]NetworkNode, error) {
 	nodes := []NetworkNode{}
 	for rows.Next() {
 		var node NetworkNode
-		if err := rows.Scan(&node.ID, &node.Name, &node.PublicHost, &node.ReportedPublicIP, &node.AppliedRevisionID); err != nil {
+		if err := rows.Scan(&node.ID, &node.Name, &node.PublicHost, &node.ReportedPublicIP, &node.AppliedRevisionID, &node.AppliedParentID, &node.CoreVersion, &node.SavedRevisionID); err != nil {
 			return nil, fmt.Errorf("scan network node: %w", err)
 		}
 		nodes = append(nodes, node)

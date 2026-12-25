@@ -14,7 +14,7 @@ export const LH = 28;
 export const HD = 60;
 export const MR = 26;
 const TAIL = 32;
-const FAN = 96;
+const FAN = 64;
 
 export const labelID = (key: string) => `l:${key}`;
 export const isLabel = (id: string) => id.startsWith('l:');
@@ -141,7 +141,7 @@ export function layoutSheet(sheet: Sheet): Positions {
       visit(line.to);
     }
   };
-  visit(CLIENT);
+  if (on.has(CLIENT)) visit(CLIENT);
   for (const id of on) visit(id);
 
   const ins = new Map<string, Segment[]>();
@@ -308,7 +308,7 @@ function clearSpot(positions: Positions, sheet: Sheet, at: Box, id: string): Box
 export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Positions {
   const positions: Positions = new Map([...kept].filter(([id]) => laid.has(id) && !isLabel(id)));
   for (const [id, box] of laid) {
-    if (positions.has(id) || isLabel(id) || isLane(id) || stubOf(id)) continue;
+    if (positions.has(id) || isLabel(id) || isLane(id) || !sheet.on.has(id)) continue;
     positions.set(id, clearSpot(positions, sheet, box, id));
   }
   const units = new Map<string, Line[]>();
@@ -328,9 +328,12 @@ export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Posi
       if (!stubOf(line.to)) return;
       const stub = kept.get(line.to);
       const previous = kept.get(label);
-      positions.set(line.to, stub && previous
-        ? { x: stub.x, y: stub.y + (ys[index]! - previous.y) }
-        : { x: x + LW + TAIL, y: ys[index]! + (LH - SH) / 2 });
+      if (stub) {
+        positions.set(line.to, { x: stub.x, y: stub.y + (previous ? ys[index]! - previous.y : 0) });
+      } else {
+        const spot = { x: x + LW + TAIL, y: ys[index]! + (LH - SH) / 2 };
+        positions.set(line.to, clearSpot(positions, sheet, spot, line.to));
+      }
     });
   }
   return positions;

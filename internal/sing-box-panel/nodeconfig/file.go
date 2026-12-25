@@ -147,46 +147,60 @@ func (application *Service) effectiveRevision(ctx context.Context, nodeID string
 	if err != nil {
 		return store.CanonicalRevision{}, 0, err
 	}
-	if bytes.Equal(composed, base.Document) {
-		return base, fileRevision, nil
+	revision := composedRevision(base, composed)
+	if record {
+		revision, err = application.RecordComposition(ctx, nodeID, revision)
 	}
-	digest := sha256.New()
-	digest.Write([]byte(base.ID))
-	digest.Write([]byte{0})
-	digest.Write(composed)
-	id := "rev_" + hex.EncodeToString(digest.Sum(nil))[:32]
-	if !record {
-		return store.CanonicalRevision{ID: id, ParentID: base.ID, Document: composed}, fileRevision, nil
-	}
-	commandID, err := database.NewID(application.random, "cmd")
-	if err != nil {
-		return store.CanonicalRevision{}, 0, err
-	}
-	revision, err := application.database.SaveComposedRevision(ctx, nodeID, base.ID, store.NewCanonicalRevision{
-		ID: id, SchemaVersion: configuration.SchemaVersion, Document: composed, CommandID: commandID, CreatedAt: application.now(),
-	})
 	return revision, fileRevision, err
 }
 
-// RestartRequired returns the fleet nodes running a revision other than the
-// one the panel would send them now, in name order.
-func (application *Service) RestartRequired(ctx context.Context) ([]string, error) {
-	nodes, err := application.database.NetworkNodes(ctx)
+func composedID(parent string, document []byte) string {
+	digest := sha256.New()
+	digest.Write([]byte(parent))
+	digest.Write([]byte{0})
+	digest.Write(document)
+	return "rev_" + hex.EncodeToString(digest.Sum(nil))[:32]
+}
+
+func composedRevision(base store.CanonicalRevision, document []byte) store.CanonicalRevision {
+	if bytes.Equal(document, base.Document) {
+		return base
+	}
+	return store.CanonicalRevision{ID: composedID(base.ID, document), ParentID: base.ID, Document: document}
+}
+
+// RecordComposition stores a freshly composed revision before sending it.
+// Reusing the manual base needs no new record.
+func (application *Service) RecordComposition(ctx context.Context, nodeID string, revision store.CanonicalRevision) (store.CanonicalRevision, error) {
+	if revision.Sequence != 0 {
+		return revision, nil
+	}
+	commandID, err := database.NewID(application.random, "cmd")
 	if err != nil {
-		return nil, err
+		return store.CanonicalRevision{}, err
 	}
-	pending := []string{}
-	for _, node := range nodes {
-		if node.AppliedRevisionID == "" {
-			continue
-		}
-		effective, _, err := application.effectiveRevision(ctx, node.ID, false)
+	return application.database.SaveComposedRevision(ctx, nodeID, revision.ParentID, store.NewCanonicalRevision{
+		ID: revision.ID, SchemaVersion: configuration.SchemaVersion, Document: revision.Document, CommandID: commandID, CreatedAt: application.now(),
+	})
+}
+
+// NetworkRevision replaces only the network overlay of an applied revision.
+// Manual revisions have parents too. Only a deterministic composition ID
+// identifies a parent as the original, byte-exact base of an overlay.
+func (application *Service) NetworkRevision(ctx context.Context, node store.NetworkNode, compose func(string, []byte) ([]byte, error)) (store.CanonicalRevision, error) {
+	base, err := application.database.NodeRevision(ctx, node.ID, node.AppliedRevisionID)
+	if err != nil {
+		return store.CanonicalRevision{}, err
+	}
+	if base.ParentID != "" && composedID(base.ParentID, base.Document) == base.ID {
+		base, err = application.database.NodeRevision(ctx, node.ID, base.ParentID)
 		if err != nil {
-			continue
-		}
-		if effective.ID != node.AppliedRevisionID {
-			pending = append(pending, node.ID)
+			return store.CanonicalRevision{}, err
 		}
 	}
-	return pending, nil
+	document, err := compose(node.ID, base.Document)
+	if err != nil {
+		return store.CanonicalRevision{}, err
+	}
+	return composedRevision(base, document), nil
 }

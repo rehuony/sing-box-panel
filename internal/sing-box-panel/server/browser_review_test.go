@@ -167,6 +167,7 @@ func TestBrowserReview(t *testing.T) {
 	// Rule lists download and the pool follows its sources as in the panel.
 	refreshed := startSubscriptionRefresh(work, commands.Subscriptions, commands.Telemetry)
 	background.Go(func() { <-refreshed })
+	background.Go(func() { commands.RunNetworkSync(work) })
 	handler := httpapi.NewHandler(httpapi.HandlerOptions{
 		Settings: configuration, Build: build, Services: commands,
 		Assets: os.DirFS("../../../web/apps/panel/dist"),
@@ -537,15 +538,15 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 	// group of imported nodes and the rest to the first fleet node that
 	// publishes, which keeps AI and sends developer sites to another fleet
 	// node.
-	fleet, err := database.NetworkNodes(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry := ""
+	entry, exit := "", ""
 	for _, node := range pool.Items {
-		if node.Origin.NodeID != "" {
-			entry = node.Origin.NodeID
-			break
+		if id := node.Origin.NodeID; id != "" && id != entry {
+			if entry == "" {
+				entry = id
+			} else {
+				exit = id
+				break
+			}
 		}
 	}
 	routing := subscription.SaveRoutingRequest{Groups: []subscription.RoutingGroup{}, Tables: []subscription.RoutingTable{}}
@@ -561,8 +562,8 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 		client.Rest = entry
 		table := subscription.RoutingTable{Unit: entry, Lines: []subscription.RoutingLine{{Target: subscription.TargetDirect, Sets: []string{ai}}},
 			Rest: subscription.TargetDirect}
-		if index := slices.IndexFunc(fleet, func(node store.NetworkNode) bool { return node.ID != entry }); index >= 0 {
-			table.Lines = append(table.Lines, subscription.RoutingLine{Target: fleet[index].ID, Sets: []string{developer}})
+		if exit != "" {
+			table.Lines = append(table.Lines, subscription.RoutingLine{Target: exit, Sets: []string{developer}})
 		}
 		routing.Tables = append(routing.Tables, table)
 	}

@@ -166,9 +166,6 @@ func TestEffectiveRevisionCarriesTheNetwork(t *testing.T) {
 	if err != nil || saved.EffectiveRevisionID != saved.CanonicalRevisionID {
 		t.Fatalf("without the network: %+v, %v", saved, err)
 	}
-	if pending, err := app.RestartRequired(ctx); err != nil || len(pending) != 0 {
-		t.Fatalf("pending = %v, %v", pending, err)
-	}
 
 	network.add = true
 	file, err := app.ConfigurationFile(ctx, nodeID)
@@ -187,8 +184,27 @@ func TestEffectiveRevisionCarriesTheNetwork(t *testing.T) {
 	if head, err := db.Head(ctx, nodeID); err != nil || head.ID != file.CanonicalRevisionID {
 		t.Fatalf("head = %+v, %v", head, err)
 	}
-	if pending, err := app.RestartRequired(ctx); err != nil || len(pending) != 1 || pending[0] != nodeID {
-		t.Fatalf("pending = %v, %v", pending, err)
+	nodes, err := db.NetworkNodes(ctx)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("nodes: %v, %v", nodes, err)
+	}
+	draft, err := app.SaveConfigurationFile(ctx, nodeID, ConfigurationFileWrite{Revision: saved.Revision, Content: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := func(id string, doc []byte) ([]byte, error) { return network.ComposeNetwork(ctx, id, doc) }
+	target, err := app.NetworkRevision(ctx, nodes[0], compose)
+	if err != nil || target.ID != effective.ID {
+		t.Fatalf("automatic update included draft: %v, %v", target, err)
+	}
+	nodes[0].AppliedRevisionID = target.ID
+	network.add = false
+	target, err = app.NetworkRevision(ctx, nodes[0], compose)
+	if err != nil || target.ID != saved.CanonicalRevisionID {
+		t.Fatalf("removal did not restore the running base: %v, %v", target, err)
+	}
+	if head, err := db.Head(ctx, nodeID); err != nil || head.ID != draft.CanonicalRevisionID {
+		t.Fatalf("automatic update changed head: %v, %v", head, err)
 	}
 
 	other := testutil.CreateNode(t, db, "other")

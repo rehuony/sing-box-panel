@@ -8,7 +8,6 @@ import type { Routing } from '@/api/api-client';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { toastFailure } from '@/components/error-notice';
-import { remindRestart } from '@/components/status-line';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 
 import type { Plan } from './routing-graph';
@@ -67,7 +66,6 @@ export function useRoutingDraft(saved: Routing | undefined) {
       void cache.invalidateQueries({ queryKey: ['network'] });
       setDraft(null);
       toast.add({ title: t('network.edit.saved'), type: 'success' });
-      void remindRestart({ cache, client, t });
     },
     onError: async (error) => {
       if (error instanceof ApiRequestError && error.status === 412) {

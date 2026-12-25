@@ -420,9 +420,11 @@ export function NetworkMap({
         unplaced={waiting ? 0 : unplaced.length}
         unplacedOpen={kept && topic?.kind === 'unplaced'}
       >
-        <ViewTools controls={mapRef} zoomRef={zoomRef}>
-          <Tool label={t('network.tools.names')} onClick={() => onNames(!names)} pressed={names}><Tags aria-hidden='true' /></Tool>
-        </ViewTools>
+        <ViewTools
+          controls={mapRef}
+          trailing={<Tool label={t('network.tools.names')} onClick={() => onNames(!names)} pressed={names}><Tags aria-hidden='true' /></Tool>}
+          zoomRef={zoomRef}
+        />
       </MapFoot>
     </div>
   );

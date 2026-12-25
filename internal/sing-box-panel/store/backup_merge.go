@@ -24,8 +24,8 @@ type MergeEffects struct {
 	// RejectedLines are routing lines whose node is gone; their traffic is
 	// rejected.
 	RejectedLines int `json:"rejected_lines"`
-	// DirectRests are tables whose rest went to a node that is gone; it goes
-	// direct.
+	// DirectRests retains the wire name for defaults whose target is gone.
+	// Like other missing destinations these now reject.
 	DirectRests int `json:"direct_rests"`
 	// HistoryNodes are nodes that are gone whose records go with them.
 	HistoryNodes int `json:"history_nodes"`

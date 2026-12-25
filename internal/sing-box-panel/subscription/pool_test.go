@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,7 +178,7 @@ func TestPoolFollowsRenamedNodesAndNormalizesNames(t *testing.T) {
 
 // TestPoolRemovalLetsTheRoutingGo refuses a routing that names a node
 // outside the pool, and reads one that names a removed node without it: its
-// lines reject, the rest goes direct and its group loses it.
+// lines and default reject, and its group loses it.
 func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 	ctx := t.Context()
 	_, app := newPoolTestApplication(t)
@@ -227,7 +228,7 @@ func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 	}
 	want := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{
 		{TargetReject, []string{rules.Sets[0].ID}}, {group.ID, []string{rules.Sets[1].ID}},
-	}, Rest: TargetDirect}
+	}, Rest: TargetReject}
 	if len(routing.Tables) != 1 || !reflect.DeepEqual(routing.Tables[0], want) || len(routing.Groups) != 1 {
 		t.Fatalf("routing after removal = %+v", routing)
 	}
@@ -243,6 +244,16 @@ func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 	want.Lines = []RoutingLine{{TargetReject, []string{rules.Sets[0].ID, rules.Sets[1].ID}}}
 	if routing, err = app.Routing(ctx); err != nil || len(routing.Groups) != 0 || !reflect.DeepEqual(routing.Tables[0], want) {
 		t.Fatalf("routing after source deletion = %+v, %v", routing, err)
+	}
+	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for client, reject := range map[string]string{"sing-box": `"action": "reject"`, "mihomo": "MATCH,REJECT", "loon": "FINAL,REJECT"} {
+		result, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: client, Origin: "https://panel.example"})
+		if err != nil || !strings.Contains(string(result.Body), reject) {
+			t.Errorf("%s did not reject after deletion of the last exit: %v", client, err)
+		}
 	}
 }
 

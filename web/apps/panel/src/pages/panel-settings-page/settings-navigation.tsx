@@ -54,7 +54,7 @@ export function useSettingsNavigation(changed: ReadonlySet<string>, invalidField
   const current = items.find(item => item.id === section)!;
   const CurrentIcon = current.icon;
   const rail = (
-    <Rail className='rounded-none border-0 border-e border-[var(--color-border-strong)] bg-transparent @max-3xl/settings:hidden' label={t('panelSettings.title')}>
+    <Rail className='@max-3xl/settings:hidden' label={t('panelSettings.title')}>
       {items.map(({ id, title, icon: Icon, marker }, index) => (
         <RailItem
           className='h-(--control-height) focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]'

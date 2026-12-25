@@ -8,7 +8,6 @@ import type { RuleLine, Rules, RuleSet } from '@/api/api-client';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { toastFailure } from '@/components/error-notice';
-import { remindRestart } from '@/components/status-line';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 
 import { lineKey } from './rule-lines';
@@ -75,7 +74,6 @@ export function useRulesDraft(saved: Rules | undefined) {
       void cache.invalidateQueries({ queryKey: ['routing'] });
       setDraft(null);
       toast.add({ title: t('rules.saved'), type: 'success' });
-      void remindRestart({ cache, client, t });
     },
     onError: async (error) => {
       if (error instanceof ApiRequestError && error.status === 412) {

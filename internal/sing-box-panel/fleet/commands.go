@@ -53,6 +53,11 @@ func IsProblem(err error, code string) bool {
 // its deadline once it is sent: cancelling ctx, as a client that disconnects
 // does, would otherwise interrupt a change that already started on the node.
 func (service *Service) run(ctx context.Context, nodeID string, body nodeapi.CommandBody) (*nodeapi.Result, error) {
+	return service.runOn(ctx, nodeID, body, nil)
+}
+
+// A checked restart must never move to a replacement session.
+func (service *Service) runOn(ctx context.Context, nodeID string, body nodeapi.CommandBody, checked *session) (*nodeapi.Result, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		deadline = service.now().Add(DefaultCommandTimeout)
@@ -62,6 +67,9 @@ func (service *Service) run(ctx context.Context, nodeID string, body nodeapi.Com
 	current, err := service.readySession(ctx, nodeID, commandMinor(body))
 	if err != nil {
 		return nil, err
+	}
+	if checked != nil && current != checked {
+		return nil, ErrNodeOffline
 	}
 	if nodeapi.ChangesState(body) {
 		var detached context.CancelFunc

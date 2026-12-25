@@ -25,6 +25,10 @@ const routing: Routing = {
 const network: Network = {
   inbounds: [],
   links: [{ from: 'hk', to: 'de' }, { from: 'hk', to: 'jp', problem: 'address_unavailable' }],
+  eligible_nodes: [testNode.id],
+  pending: {},
+  syncing: false,
+  sync_failed: false,
   restart_required: [],
 };
 

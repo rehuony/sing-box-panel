@@ -101,6 +101,17 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := app.UpdateNetworkInbound(ctx, exit, UpdateNetworkInboundRequest{Port: 443, ServerName: inbound.ServerName}); err == nil {
+		t.Fatal("network port overlaps the proxy inbound")
+	}
+	plan, err := app.NetworkPlan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batches := plan.Batches(); len(batches) != 2 || len(batches[0]) != 1 || len(batches[1]) != 1 ||
+		batches[0][0].ID != exit || batches[1][0].ID != entry {
+		t.Fatalf("expected receiver before sender, got %v", batches)
+	}
 	contract, err := schema.Reviewed113()
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +134,11 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	encoded := func(value any) string {
 		content, _ := json.Marshal(value)
 		return string(content)
+	}
+	renamed := strings.Replace(testutil.InboundDocument, "vless-in", "renamed-in", 1)
+	updated, err := app.ComposeNetwork(ctx, entry, []byte(renamed))
+	if err != nil || strings.Contains(string(updated), "vless-in") || strings.Count(string(updated), "renamed-in") < 2 {
+		t.Fatalf("network rules do not follow the new inbound tag: %v", err)
 	}
 	root := compose(entry)
 	route := root["route"].(map[string]any)
@@ -259,4 +275,92 @@ func testPlaceName(place *geo.Place) string {
 		return ""
 	}
 	return place.City["en"]
+}
+
+func TestNetworkRequiresPublishedManualInbounds(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	entry := testutil.PublishNode(t, db, "entry", testutil.InboundDocument, "edge.example", "")
+	empty := testutil.PublishNode(t, db, "empty", "{}", "empty.example", "")
+	hostless := testutil.PublishNode(t, db, "hostless", testutil.InboundDocument, "", "")
+	listener, err := app.newNetworkInbound(ctx, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyLink := testutil.PublishNode(t, db, "link", string(mustMarshal(t, map[string]any{
+		"inbounds": []any{networkInboundValue(listener)},
+	})), "internal.example", "")
+	createFileSource(t, app, "import", "socks5://exit.example:1080#Exit")
+	_, pool := poolSummary(t, app)
+	network, err := app.Network(ctx)
+	if err != nil || !slices.Equal(network.Eligible, []string{entry}) || len(network.Inbounds) != 0 {
+		t.Fatalf("eligible = %v, %v", network.Eligible, err)
+	}
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{empty, hostless, onlyLink} {
+		for _, request := range []SaveRoutingRequest{
+			{Tables: []RoutingTable{{Unit: UnitClient, Rest: id}}},
+			{Tables: []RoutingTable{{Unit: entry, Rest: id}}},
+			{Tables: []RoutingTable{{Unit: id, Rest: TargetReject}}},
+			{Groups: []RoutingGroup{{ID: "group_test", Name: "Group", Kind: GroupFleet, Mode: GroupSelect, Members: []string{id}}}},
+		} {
+			request.ExpectedUpdatedAt = routing.UpdatedAt
+			var policy *PolicyError
+			if _, err := app.SaveRouting(ctx, request); !errors.As(err, &policy) ||
+				!slices.Contains([]string{"unknown_target", "unknown_node", "invalid_unit"}, policy.Code) {
+				t.Fatalf("invalid managed node %s: %v", id, err)
+			}
+		}
+	}
+	exit := pool["Exit"].ID
+	if exit == "" {
+		t.Fatal("missing imported node")
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Tables: []RoutingTable{{Unit: exit, Rest: entry}}, ExpectedUpdatedAt: routing.UpdatedAt}); err == nil {
+		t.Fatal("imported exit cannot route")
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Tables: []RoutingTable{{Unit: UnitClient, Rest: exit}}, ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := app.NetworkPlan(ctx)
+	if err != nil || len(plan.Batches()) != 0 {
+		t.Fatalf("client-only change scheduled a managed node: %v", err)
+	}
+}
+
+func TestManagedDefaultRejectsWhenTheExitDisappears(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	entry := testutil.PublishNode(t, db, "entry", testutil.InboundDocument, "entry.example", "")
+	exit := testutil.PublishNode(t, db, "exit", testutil.InboundDocument, "exit.example", "")
+	version, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: version.UpdatedAt, Tables: []RoutingTable{
+		{Unit: UnitClient, Rest: entry}, {Unit: entry, Rest: exit},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteNode(ctx, exit); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SyncPool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := app.NetworkPlan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := plan.input.trace(nil)
+	if len(steps) != 2 || steps[0].Target != entry || steps[1].Target != TargetReject {
+		t.Fatalf("trace after removing exit: %v", steps)
+	}
+	config, err := plan.Compose(entry, []byte(testutil.InboundDocument))
+	if err != nil || !strings.Contains(string(config), `"action":"reject","inbound":["vless-in","sbp:network"]`) || strings.Contains(string(config), exit) {
+		t.Fatalf("missing rejection of the managed default: %s, %v", config, err)
+	}
 }

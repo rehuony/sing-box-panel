@@ -40,7 +40,7 @@ func readRouting(ctx context.Context, q queryRower) (Routing, error) {
 }
 
 // ReplaceRouting saves document in place of the routing read at expected.
-func (s *Store) ReplaceRouting(ctx context.Context, document json.RawMessage, expected, at time.Time) (Routing, error) {
+func (s *Store) ReplaceRouting(ctx context.Context, document json.RawMessage, inbounds []NetworkInbound, expected, at time.Time) (Routing, error) {
 	if len(document) > MaximumRoutingBytes {
 		return Routing{}, fmt.Errorf("%w: routing larger than %d bytes", ErrSubscriptionLimitExceeded, MaximumRoutingBytes)
 	}
@@ -56,6 +56,11 @@ func (s *Store) ReplaceRouting(ctx context.Context, document json.RawMessage, ex
 		}
 		if !current.UpdatedAt.Equal(expected.UTC()) {
 			return subscriptionConflict("routing", "", expected, current.UpdatedAt)
+		}
+		for _, inbound := range inbounds {
+			if err := addNetworkInbound(ctx, tx, inbound); err != nil {
+				return err
+			}
 		}
 		updated := at
 		if !updated.After(current.UpdatedAt) {

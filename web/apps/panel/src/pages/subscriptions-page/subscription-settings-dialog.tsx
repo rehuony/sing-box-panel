@@ -17,7 +17,6 @@ import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { InfoTooltip } from '@/components/info-tooltip';
 import { RegionError } from '@/components/region-state';
-import { remindRestart } from '@/components/status-line';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
@@ -51,7 +50,6 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
       void cache.invalidateQueries({ queryKey: ['preview'] });
       close();
       toast.add({ title: t('subscriptions.profile.saved'), type: 'success' });
-      void remindRestart({ cache, client, t });
     },
     onError: (error) => {
       if (error instanceof ApiRequestError && error.status === 412) {

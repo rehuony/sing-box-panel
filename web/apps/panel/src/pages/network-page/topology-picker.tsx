@@ -13,8 +13,9 @@ import type { TopologyActions } from './topology-view';
 import { Name } from './panel-parts';
 import { cityOf } from './network-model';
 import { usePlaceMeta } from './topology-names';
+import { useNodeState } from './use-node-state';
 import { CLIENT, DIRECT, REJECT } from './routing-graph';
-import { ArrowIcon, Dot, GroupIcon, SetIcon } from './topology-sheet';
+import { ArrowIcon, PlaceMark, SetIcon } from './topology-sheet';
 
 export type Choice = { anchor: HTMLElement } & (
   | { kind: 'add'; unit: string }
@@ -37,6 +38,7 @@ export function TopologyPicker({ actions, choice, onBack }: {
   const { graph, model } = actions;
   const { t, i18n } = useTranslation();
   const meta = usePlaceMeta();
+  const stateOf = useNodeState();
   const [search, setSearch] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -82,15 +84,16 @@ export function TopologyPicker({ actions, choice, onBack }: {
       if (place.kind === 'client' || place.id === unit || (place.id !== current && graph.why(unit, place.id))) continue;
       const node = model.nodes.get(place.id);
       const option = {
+        icon: <PlaceMark place={place} tone={node && stateOf(node).tone} />,
         id: place.id,
         keywords: [place.protocol, cityOf(node?.place, i18n.language)].join(' '),
         label: place.name,
         trail: meta(model, place),
       };
       if (place.group) {
-        group.push({ ...option, icon: <GroupIcon />, trail: t('network.topology.groupTrail', { count: place.group.members.length, mode: option.trail }) });
+        group.push({ ...option, trail: t('network.topology.groupTrail', { count: place.group.members.length, mode: option.trail }) });
       } else if (place.kind === 'fleet') {
-        fleet.push({ ...option, icon: <Dot offline={!node?.online} /> });
+        fleet.push(option);
       } else {
         imported.push(option);
       }
@@ -145,7 +148,7 @@ export function TopologyPicker({ actions, choice, onBack }: {
         </div>
       )}
       <div className='max-h-[min(432px,48vh)] overflow-y-auto overscroll-contain px-1.5 pb-1.5' key={query} ref={listRef}>
-        {!visible.length && <p className='px-2.5 py-4 text-compact text-muted-foreground' role='status'>{t('network.topology.trayEmpty')}</p>}
+        {!visible.length && <p className='px-2.5 py-4 text-compact text-muted-foreground' role='status'>{t('network.topology.noMatches')}</p>}
         {visible.map(({ items, title }) => (
           <section className='not-first:mt-1 not-first:border-t' key={title ?? 'actions'}>
             {title && (

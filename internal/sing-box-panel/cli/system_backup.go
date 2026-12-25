@@ -279,7 +279,7 @@ func effectsText(effects store.MergeEffects) string {
 	}{
 		{effects.PoolNodes, "pool nodes removed"},
 		{effects.RejectedLines, "routing lines now reject"},
-		{effects.DirectRests, "rests of the traffic now direct"},
+		{effects.DirectRests, "default routes now rejected"},
 		{effects.HistoryNodes, "nodes' records removed"},
 	} {
 		if change.count > 0 {

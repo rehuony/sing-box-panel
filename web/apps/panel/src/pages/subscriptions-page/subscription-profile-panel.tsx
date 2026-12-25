@@ -95,6 +95,9 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
   const rules = routingSection(previewClient, sections);
   const extensions = useMemo(() => [
     EditorView.theme({
+      '&.cm-editor': { backgroundColor: 'transparent' },
+      // The sticky gutter must cover code scrolling underneath it.
+      '&.cm-editor .cm-gutters, &.cm-editor .cm-activeLineGutter': { backgroundColor: 'var(--color-surface)' },
       '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
       '&.cm-editor .cm-panels.cm-panels-top': { top: '8px' },
     }),
@@ -134,7 +137,7 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
   }
 
   return (
-    <section aria-label={t('subscriptions.profile.preview')} className='flex h-full min-w-0 flex-col bg-[var(--color-surface-raised)]'>
+    <section aria-label={t('subscriptions.profile.preview')} className='flex h-full min-w-0 flex-col'>
       <ToolbarActions active={active} target={toolbarTarget}>
         <StripAction
           icon={<SlidersHorizontal aria-hidden='true' data-icon='inline-start' />}

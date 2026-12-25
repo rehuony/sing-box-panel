@@ -2,14 +2,17 @@ import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
-import { ArrowUpRight, Ban, Check, ChevronDown, CornerDownRight, Layers2, Server, Users } from 'lucide-react';
+import { ArrowUpRight, Ban, Check, ChevronDown, CornerDownRight, Globe, Layers2, Plus, Server, Users, X } from 'lucide-react';
 
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 
+import type { Tone } from './map-marks';
 import type { NetModel } from './network-model';
-import type { Line, Place } from './routing-graph';
+import type { End, Line, Place } from './routing-graph';
 
+import { StateMark } from './map-mark';
 import { DIRECT } from './routing-graph';
+import { useNodeState } from './use-node-state';
 import { kindColor, usePlaceMeta } from './topology-names';
 
 /** Direct or reject, in its colour. */
@@ -35,15 +38,19 @@ export function SetIcon({ className, icon }: { className?: string; icon: string 
 /** A tinted face in a kind's colour: a soft fill and a border toward it, stronger on the dark theme. */
 const tinted = 'border-[color-mix(in_oklab,var(--k)_42%,var(--color-border))] bg-[color-mix(in_oklab,var(--k)_9%,var(--color-popover))] dark:border-[color-mix(in_oklab,var(--k)_50%,var(--color-border))] dark:bg-[color-mix(in_oklab,var(--k)_17%,var(--color-popover))]';
 
-export function Dot({ className, offline }: { className?: string; offline?: boolean }) {
-  return <span aria-hidden='true' className={cn('size-2 flex-none rounded-full', offline ? 'bg-[var(--color-danger)]' : 'bg-[var(--color-success)]', className)} />;
-}
-
-/** The mark that leads a place: the client's users, a group's stack, or a node's state. */
-export function PlaceMark({ model, place }: { model: NetModel; place: Place }) {
-  if (place.kind === 'client') return <Users aria-hidden='true' className={cn('size-4 flex-none text-[var(--k)]', kindColor.client)} />;
-  if (place.kind === 'group') return <Layers2 aria-hidden='true' className='size-4 flex-none text-[var(--color-text-secondary)]' />;
-  return <Dot offline={place.kind === 'fleet' && model.nodes.get(place.id)?.online === false} />;
+/** The same type and state marks lead the library and the destination picker. */
+export function PlaceMark({ place, tone }: { place: Place; tone?: Tone }) {
+  if (place.kind === 'client') return <Users aria-hidden className={cn('size-4 flex-none text-[var(--k)]', kindColor.client)} />;
+  if (place.kind === 'imported') return <Globe aria-hidden className={cn('size-4 flex-none text-[var(--k)]', kindColor.imported)} />;
+  if (place.group) {
+    return <Layers2 aria-hidden className={cn('size-4 flex-none text-[var(--k,var(--color-text-secondary))]', place.group.kind === 'imported' && kindColor.imported)} />;
+  }
+  return (
+    <span aria-hidden className='relative flex-none text-muted-foreground'>
+      <Server className='size-4' />
+      {tone && <StateMark className='absolute -end-1 -bottom-1 size-2.5! rounded-full bg-card' tone={tone} />}
+    </span>
+  );
 }
 
 const port = cn(
@@ -57,6 +64,9 @@ export function Card({
   aim,
   collapsed,
   onToggle,
+  onConnect,
+  onRemove,
+  connecting,
   dim,
   dragging,
   exit,
@@ -74,6 +84,9 @@ export function Card({
 }: {
   collapsed: boolean;
   onToggle: () => void;
+  onConnect: () => void;
+  onRemove?: () => void;
+  connecting: boolean;
   aim: boolean;
   dim: boolean;
   dragging: boolean;
@@ -98,13 +111,13 @@ export function Card({
   const meta = group ? t('network.topology.groupTrail', { count: group.members.length, mode }) : mode;
   const kind = place.kind === 'client' || place.kind === 'imported' || group?.kind === 'imported' ? (place.kind === 'client' ? 'client' : 'imported') : null;
   const node = model.nodes.get(place.id);
-  const canDraw = routes && (place.kind !== 'fleet' || node?.online !== false);
+  const stateOf = useNodeState();
   return (
     <div
       className={cn(
         'group/card absolute top-0 left-0 w-49 transition-opacity duration-150 ease-out',
         (dim || refused) && 'opacity-30',
-        dragging && 'pointer-events-none z-[5]',
+        dragging && 'pointer-events-none z-[5] [&_*]:cursor-grabbing',
       )}
       data-card={place.id}
       style={style}
@@ -136,12 +149,14 @@ export function Card({
               ? <span className='grid size-10 flex-none place-items-center rounded-full bg-[color-mix(in_oklab,var(--k)_16%,transparent)]'><Users aria-hidden='true' className='size-5 text-[var(--k)]' /></span>
               : group
                 ? <Layers2 aria-hidden='true' className='size-5 flex-none text-[var(--k,var(--color-text-secondary))]' />
-                : (
-                    <span className='relative flex-none'>
-                      <Server aria-hidden='true' className='size-5 text-[var(--color-text-secondary)]' />
-                      <Dot className='absolute -right-0.5 -bottom-0.5 ring-2 ring-popover' offline={graphOffline(model, place.id)} />
-                    </span>
-                  )}
+                : place.kind === 'imported'
+                  ? <Globe aria-hidden='true' className='size-5 flex-none text-[var(--k)]' />
+                  : (
+                      <span className='relative flex-none'>
+                        <Server aria-hidden='true' className='size-5 text-[var(--color-text-secondary)]' />
+                        {node && <StateMark className='absolute -end-1 -bottom-1 rounded-full bg-popover' tone={stateOf(node).tone} />}
+                      </span>
+                    )}
             <span className='grid min-w-0 flex-1'>
               <b className='truncate text-sm font-semibold' title={name}>{name}</b>
               <span className='truncate text-xs/4 text-muted-foreground tabular-nums'>{meta}</span>
@@ -172,15 +187,16 @@ export function Card({
                 {group.members.length > 0
                   ? group.members.map((member, index) => {
                       const first = index === 0 && group.mode === 'select';
-                      const off = graphOffline(model, member);
+                      const each = model.nodes.get(member);
+                      const tone = each ? stateOf(each).tone : 'imported';
                       const memberName = nameOf(member);
                       return (
                         <div
-                          className={cn('flex h-6.5 items-center gap-2 px-3 text-xs whitespace-nowrap text-muted-foreground', first && 'text-foreground', off && 'text-[var(--color-text-faint)]')}
+                          className={cn('flex h-6.5 items-center gap-2 px-3 text-xs whitespace-nowrap text-muted-foreground', first && 'text-foreground', tone === 'off' && 'text-[var(--color-text-faint)]')}
                           key={member}
                           title={first ? t('network.topology.memberDefault', { name: memberName }) : undefined}
                         >
-                          <Dot className='mx-px size-1.5' offline={off} />
+                          <StateMark className='size-2.5' tone={tone} />
                           <span className='min-w-0 flex-1 truncate'>{memberName}</span>
                           {first ? <Check aria-hidden='true' className='size-3 flex-none text-[var(--color-text-secondary)]' /> : null}
                         </div>
@@ -191,16 +207,32 @@ export function Card({
             )
           : null}
       </div>
-      {canDraw
-        ? (
-            <span
-              aria-hidden='true'
-              className={cn(port, 'top-1/2 left-full opacity-0 transition-opacity duration-150 group-hover/card:opacity-100', pressed && 'opacity-100')}
-              data-port={place.id}
-              title={t('network.topology.portTip')}
-            />
-          )
-        : null}
+      {onRemove && <RemoveCard name={name} onRemove={onRemove} />}
+      {routes && (
+        <button
+          aria-label={t('network.topology.connect', { name })}
+          aria-pressed={connecting}
+          className={cn(
+            'absolute top-1/2 left-full z-[6] grid size-8 -translate-1/2 cursor-crosshair touch-none place-items-center rounded-full outline-none pointer-coarse:size-11',
+            'text-[var(--color-map-line)] hover:text-primary focus-visible:text-primary',
+          )}
+          data-port={place.id}
+          onClick={onConnect}
+          tabIndex={tabIndex}
+          title={t('network.topology.portTip')}
+          type='button'
+        >
+          <span className={cn(
+            'grid size-3.5 place-items-center rounded-full border-2 border-current bg-popover transition-transform duration-150 motion-reduce:transition-none pointer-coarse:size-5',
+            'group-hover/card:scale-150 group-hover/card:border-primary group-hover/card:bg-primary group-hover/card:text-primary-foreground',
+            'group-focus-within/card:scale-150 group-focus-within/card:border-primary',
+            connecting && 'scale-150 border-primary bg-primary text-primary-foreground',
+          )}
+          >
+            <Plus aria-hidden className='size-2.5 pointer-coarse:size-3.5' strokeWidth={2.5} />
+          </span>
+        </button>
+      )}
       {joinHint
         ? <span className='pointer-events-none absolute -top-8.5 left-1/2 h-6.5 -translate-x-1/2 rounded-[var(--radius-control)] bg-foreground px-2.5 text-xs/6.5 whitespace-nowrap text-background'>{joinHint}</span>
         : null}
@@ -208,10 +240,19 @@ export function Card({
   );
 }
 
-/** An imported member is up unless the fleet says otherwise; a fleet member is up while online. */
-function graphOffline(model: NetModel, id: string): boolean {
-  const node = model.nodes.get(id);
-  return node !== undefined && !node.imported && !node.online;
+function RemoveCard({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      aria-label={t('network.topology.removeCard', { name })}
+      className='absolute -top-3 -end-2 z-10 grid size-7 cursor-pointer place-items-center rounded-full border bg-popover text-muted-foreground opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 hover:text-foreground focus-visible:border-primary focus-visible:opacity-100 focus-visible:outline-none pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-2'
+      data-remove
+      onClick={onRemove}
+      type='button'
+    >
+      <X aria-hidden className='size-3.5' />
+    </button>
+  );
 }
 
 /** The end of a line, which is taken to send it elsewhere. */
@@ -297,39 +338,45 @@ export function LineLabel({
   );
 }
 
-/** A unit's own direct or reject, beside it. */
-export function Stub({ dim, label, line, onClick, style }: {
-  dim: boolean;
+/** A terminal stands on its own until its first connection gives it an owner. */
+export function Stub({ aim, dim, id, kind, label, line, onClick, onRemove, style }: {
+  id: string;
+  kind: End;
+  dim?: boolean;
+  aim?: boolean;
   label: string;
-  line: Line;
+  line?: Line;
   onClick: () => void;
+  onRemove?: () => void;
   style: CSSProperties;
 }) {
   const { t } = useTranslation();
-  const direct = line.target === DIRECT;
-  const Icon = direct ? ArrowUpRight : Ban;
+  const Icon = kind === DIRECT ? ArrowUpRight : Ban;
   return (
-    <button
-      aria-label={label}
-      className={cn(
-        'absolute top-0 left-0 flex h-11 w-27 cursor-grab touch-none items-center gap-2 rounded-xl border ps-2 text-compact font-medium whitespace-nowrap outline-none',
-        direct ? kindColor.direct : kindColor.reject,
-        'border-[color-mix(in_oklab,var(--k)_28%,var(--color-border))] bg-popover active:z-[5] active:cursor-grabbing active:shadow-[var(--shadow-popover)]',
-        'transition-opacity duration-150 ease-out hover:border-[color-mix(in_oklab,var(--k)_75%,var(--color-border))] focus-visible:border-primary',
-        dim && 'opacity-30',
-      )}
-      data-line={line.key}
-      data-stub={line.to}
-      onClick={onClick}
-      style={style}
-      tabIndex={-1}
-      title={label}
-      type='button'
-    >
-      <span className='grid size-7 flex-none place-items-center rounded-full bg-[color-mix(in_oklab,var(--k)_15%,transparent)]'>
-        <Icon aria-hidden='true' className='size-4 text-[var(--k)]' />
-      </span>
-      {t(direct ? 'network.topology.kind.direct' : 'network.topology.kind.reject')}
-    </button>
+    <div className='group/card absolute top-0 left-0 h-11 w-27 active:z-[5]' data-stub={id} style={style}>
+      <button
+        aria-label={label}
+        className={cn(
+          'flex size-full cursor-grab touch-none items-center gap-2 rounded-xl border ps-2 text-compact font-medium whitespace-nowrap outline-none',
+          kindColor[kind],
+          'border-[color-mix(in_oklab,var(--k)_28%,var(--color-border))] bg-popover active:cursor-grabbing active:shadow-[var(--shadow-popover)]',
+          'transition-opacity duration-150 ease-out hover:border-[color-mix(in_oklab,var(--k)_75%,var(--color-border))] focus-visible:border-primary',
+          !line && 'border-dashed border-[var(--k)]',
+          dim && 'opacity-30',
+          aim && 'border-solid border-primary! bg-accent!',
+        )}
+        data-line={line?.key}
+        onClick={onClick}
+        tabIndex={line ? -1 : 0}
+        title={label}
+        type='button'
+      >
+        <span className='grid size-7 flex-none place-items-center rounded-full bg-[color-mix(in_oklab,var(--k)_15%,transparent)]'>
+          <Icon aria-hidden='true' className='size-4 text-[var(--k)]' />
+        </span>
+        {t(`network.topology.kind.${kind}`)}
+      </button>
+      {onRemove && <RemoveCard name={label} onRemove={onRemove} />}
+    </div>
   );
 }
