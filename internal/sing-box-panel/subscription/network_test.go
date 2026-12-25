@@ -364,3 +364,49 @@ func TestManagedDefaultRejectsWhenTheExitDisappears(t *testing.T) {
 		t.Fatalf("missing rejection of the managed default: %s, %v", config, err)
 	}
 }
+
+func TestRoutingCleanupProtectsAnUnavailableHost(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	id := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "edge.example", "")
+	version, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: version.UpdatedAt,
+		Tables: []RoutingTable{{Unit: UnitClient, Rest: id}}}); err != nil {
+		t.Fatal(err)
+	}
+	host := func(value string) {
+		t.Helper()
+		node, err := db.Node(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node.Settings.PublicHost = value
+		if _, err := db.SaveNodeSettings(ctx, id, node.Settings.Revision, node.Settings); err != nil {
+			t.Fatal(err)
+		}
+		app.PoolInputsChanged(ctx)
+	}
+	host("")
+	view, err := app.Routing(ctx)
+	if err != nil || view.Tables[0].Rest != TargetReject || view.Unresolved == nil ||
+		!slices.Equal(view.Unresolved.Unavailable, []string{id}) || len(view.Unresolved.MissingNodes) != 0 {
+		t.Fatalf("temporary loss: %+v, %v", view, err)
+	}
+	// Saving an unrelated edit must not turn a temporary failure into a permanent rejection.
+	saved, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: view.UpdatedAt, Tables: view.Unresolved.Tables})
+	if err != nil || saved.Tables[0].Rest != TargetReject {
+		t.Fatalf("while unavailable: %+v, %v", saved, err)
+	}
+	host("back.example")
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: saved.UpdatedAt,
+		Tables: view.Tables, Cleanup: []string{id}}); !errors.Is(err, store.ErrSubscriptionPoolChanged) {
+		t.Fatalf("stale cleanup: %v", err)
+	}
+	live, err := app.Routing(ctx)
+	if err != nil || live.Unresolved != nil || live.Tables[0].Rest != id {
+		t.Fatalf("after recovery: %+v, %v", live, err)
+	}
+}

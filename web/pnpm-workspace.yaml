@@ -34,6 +34,7 @@ catalog:
   '@types/react': 19.2.18
   '@types/react-dom': 19.2.5
   '@vitejs/plugin-react': 6.1.0
+  '@xyflow/react': 13.1.0
   class-variance-authority: ^0.7.1
   clsx: ^2.1.1
   codemirror: ^6.0.2
@@ -63,6 +64,10 @@ catalog:
 overrides:
   js-yaml: ^4.3.2
   tinypool: ^2.1.2
+
+# The runtime references React's root LICENSE but omits it from the npm tarball.
+patchedDependencies:
+  react-compiler-runtime@1.0.0: patches/react-compiler-runtime@1.0.0.patch
 
 catalogMode: strict
 

@@ -93,7 +93,7 @@ func TestPoolSynchronizationKeepsIdentityAndAppendsNewNodes(t *testing.T) {
 		t.Fatalf("pool = %v, want %v", names, want)
 	}
 	hk, jp := nodes["HK"], nodes["JP"]
-	if hk.ID != poolNodeID(originSource, first.ID, "HK") || len(hk.ID) != 3+poolNodeIDLength || hk.Server != "hk.example" {
+	if !strings.HasPrefix(hk.ID, "sn_") || len(hk.ID) != 3+poolNodeIDLength || hk.Server != "hk.example" {
 		t.Fatalf("source node = %+v", hk)
 	}
 
@@ -245,6 +245,16 @@ func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 	if routing, err = app.Routing(ctx); err != nil || len(routing.Groups) != 0 || !reflect.DeepEqual(routing.Tables[0], want) {
 		t.Fatalf("routing after source deletion = %+v, %v", routing, err)
 	}
+	refs := routing.Unresolved
+	if refs == nil || len(refs.MissingNodes) != 2 || !slices.Contains(refs.MissingNodes, a) || !slices.Contains(refs.MissingNodes, b) ||
+		!reflect.DeepEqual(refs.Tables[0], client) || !reflect.DeepEqual(refs.Groups[0], group) {
+		t.Fatalf("lost the original routing before cleanup: %+v", refs)
+	}
+	cleaned, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: routing.UpdatedAt,
+		Groups: routing.Groups, Tables: routing.Tables, Cleanup: refs.MissingNodes})
+	if err != nil || cleaned.Unresolved != nil || !reflect.DeepEqual(cleaned.Tables[0], want) {
+		t.Fatalf("cleanup changed effective routing: %+v, %v", cleaned, err)
+	}
 	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +264,34 @@ func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 		if err != nil || !strings.Contains(string(result.Body), reject) {
 			t.Errorf("%s did not reject after deletion of the last exit: %v", client, err)
 		}
+	}
+}
+
+// A deleted imported node's ID can still be named by stored routes. A new
+// node from the same source must not revive those routes by reusing a name.
+func TestPoolReplacementCannotInheritRoutesByName(t *testing.T) {
+	ctx := t.Context()
+	_, app := newPoolTestApplication(t)
+	const other = "socks5://stay.example:1080#JP\n"
+	source := createFileSource(t, app, "provider", other+"socks5://old.example:1080#HK\n")
+	_, before := poolSummary(t, app)
+	version, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: version.UpdatedAt,
+		Tables: []RoutingTable{{Unit: UnitClient, Rest: before["HK"].ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	replaceContent(t, app, source.ID, other)
+	replaceContent(t, app, source.ID, other+"socks5://new.example:3333#HK\n")
+	_, after := poolSummary(t, app)
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after["HK"].ID == "" || before["HK"].ID == after["HK"].ID || routing.Tables[0].Rest != TargetReject {
+		t.Fatalf("replacement inherited an old route: %q -> %q, routing = %+v", before["HK"].ID, after["HK"].ID, routing)
 	}
 }
 

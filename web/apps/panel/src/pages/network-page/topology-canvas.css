@@ -1,0 +1,74 @@
+@import '@xyflow/react/base.css';
+
+/* React Flow owns transforms and pointer capture. The sheet uses the panel's
+   floor, colour tokens and card faces in both colour schemes. */
+.topology-flow {
+  min-width: 1px;
+  min-height: 1px;
+  --xy-background-color: transparent;
+  --xy-selection-background-color: color-mix(in oklab, var(--color-primary) 8%, transparent);
+  --xy-selection-border: 1px solid var(--color-primary);
+  --xy-handle-background-color: transparent;
+}
+
+/* Edge SVGs have a zero-sized positioning layer and draw outside it. */
+.topology-flow .react-flow__edges svg,
+.topology-flow .react-flow__connectionline {
+  max-width: none;
+}
+
+.topology-flow .react-flow__attribution {
+  margin: 0 0 6px 8px;
+  background: transparent;
+}
+
+.topology-flow .react-flow__attribution a {
+  color: var(--color-muted-foreground);
+}
+
+@container (width < 26rem) {
+  .topology-flow .react-flow__attribution {
+    bottom: 3rem;
+  }
+}
+
+.topology-flow .topology-port {
+  z-index: 6;
+  min-width: 0;
+  min-height: 0;
+  width: 0;
+  height: 0;
+}
+
+.topology-flow .topology-target {
+  inset: 0;
+  z-index: 7;
+  transform: none;
+  border-radius: var(--radius-card);
+}
+
+.topology-flow .topology-target.connectingto.valid {
+  outline: 2px solid var(--color-primary);
+  background: color-mix(in oklab, var(--color-primary) 8%, transparent);
+}
+
+.topology-flow .react-flow__node.dragging,
+.topology-flow .react-flow__node.dragging * {
+  cursor: grabbing;
+}
+
+.topology-flow .react-flow__nodesselection-rect {
+  pointer-events: none;
+  background: transparent;
+  border: 1px dashed color-mix(in oklab, var(--color-primary) 60%, transparent);
+  border-radius: var(--radius-card);
+  outline-offset: 4px;
+}
+
+.topology-flow .react-flow__edgeupdater {
+  cursor: crosshair;
+}
+
+[data-compact] .topology-flow [data-label]:not(:hover, :focus-visible, [aria-pressed='true'], [data-highlight]) {
+  visibility: hidden;
+}

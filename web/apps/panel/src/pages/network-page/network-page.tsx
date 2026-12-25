@@ -6,7 +6,7 @@ import { toast } from '@shared/components/ui/toast-manager';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { LayoutGrid, Redo2, Save, Server, Undo2 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTheme } from '@/theme';
 import { queries } from '@/api/queries';
@@ -25,13 +25,13 @@ import type { TopologyControls } from './topology-view';
 import type { Focus, RouteFocus, TopologyPick } from './network-model';
 
 import { NetworkMap } from './network-map';
-import { TopologyView } from './topology-view';
 import { Tool, ViewTools } from './view-tools';
 import { buildModel, syncOf } from './network-model';
 import { useRoutingDraft } from './use-routing-draft';
-import { useTopologyPlacement } from './use-topology-placement';
+import { addCard, hasMissingReferences } from './topology-workspace';
 import { CLIENT, DIRECT, REJECT, RoutingGraph } from './routing-graph';
 
+const TopologyView = lazy(() => import('./topology-view').then(module => ({ default: module.TopologyView })));
 const VIEWS = ['map', 'topology'] as const;
 
 /**
@@ -64,7 +64,10 @@ export function NetworkPage() {
   };
   const pool = useQuery({ ...queries.nodes(client), ...part });
   const rules = useQuery({ ...queries.rules(client), ...part });
-  const routing = useQuery({ ...queries.routing(client), ...part });
+  const routing = useQuery({
+    ...queries.routing(client), enabled: visible,
+    refetchInterval: ({ state }) => state.status === 'error' ? 10_000 : 30_000,
+  });
   const tokens = useQuery({ ...queries.tokens(client), ...part });
   // The nodes measure the nodes they send traffic to every 30 seconds.
   const probes = useQuery({
@@ -81,14 +84,26 @@ export function NetworkPage() {
     fleet: eligible, network: network.data, places: places.data, pool: pool.data?.items,
     probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
   }), [eligible, network.data, places.data, pool.data, probes.data, routing.data, rules.data, tokens.data]);
-  const catalog = useMemo<Catalog>(() => ({
-    fleet: new Map(eligible.map(each => [each.node.id, { name: each.node.name }])),
-    imported: new Map((pool.data?.items ?? []).filter(each => each.origin.kind === 'source').map(each => [
-      each.id, { name: each.display_name, protocol: each.protocol, source: each.origin.source_name ?? '' },
-    ])),
-  }), [eligible, pool.data]);
+  const catalog = useMemo<Catalog>(() => {
+    const issues = new Map([
+      ...routing.data?.unresolved?.missing_nodes.map(id => [id, 'missing'] as const) ?? [],
+      ...routing.data?.unresolved?.unavailable.map(id => [id, 'unavailable'] as const) ?? [],
+    ]);
+    const names = new Map(eligible.map(each => [each.node.id, { name: each.node.name }]));
+    // The fleet still knows the name of a node whose proxy entry is gone.
+    for (const { node } of fleet.data?.items ?? []) {
+      if (issues.has(node.id)) names.set(node.id, { name: node.name });
+    }
+    return {
+      issues,
+      missingSets: new Set(routing.data?.unresolved?.missing_sets),
+      fleet: names,
+      imported: new Map((pool.data?.items ?? []).filter(each => each.origin.kind === 'source').map(each => [
+        each.id, { name: each.display_name, protocol: each.protocol, source: each.origin.source_name ?? '' },
+      ])),
+    };
+  }, [eligible, fleet.data, pool.data, routing.data?.unresolved]);
   const draft = useRoutingDraft(routing.data);
-  const placement = useTopologyPlacement();
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
 
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -118,11 +133,6 @@ export function NetworkPage() {
     || (focus?.kind === 'link' && !model.links.some(link => link.key === focus.key))) {
     setFocus(null);
   }
-  // So may a place or a line be, as a change to the routing is undone.
-  if (graph && ((pick?.kind === 'node' && !graph.place(pick.id)) || (pick?.kind === 'line' && !graph.line(pick.key)))) {
-    setPick(null);
-  }
-
   // The rules window opens a set's way here, on the topology; the address then drops the set it asked for.
   const wanted = new URLSearchParams(location.search).get('set');
   if (wanted && (route?.kind !== 'set' || route.id !== wanted)) {
@@ -140,6 +150,20 @@ export function NetworkPage() {
     const set = model.sets.get(route.id);
     return set ? { kind: 'set', set, walk: graph.pathOf(set.id) } : null;
   }, [graph, model.sets, route]);
+
+  // Undo can remove a card from the canvas while it still exists in the
+  // library. The inspector follows what is actually drawn.
+  const keep = draft.workspace?.keep;
+  const drawing = useMemo(() => {
+    if (!graph || !keep) return null;
+    const on = graph.onSheet(keep);
+    if (path) on.add(CLIENT);
+    const lines = graph.drawn(on, path ? new Set([...keep, ...path.walk.places]) : keep);
+    return { lines, on };
+  }, [graph, keep, path]);
+  if (drawing && pick && (pick.kind === 'node' ? !drawing.on.has(pick.id) : !drawing.lines.some(line => line.key === pick.key))) {
+    setPick(null);
+  }
 
   /** A name on the map's panel: a node's or a group's as saved, the client's role, direct or reject. */
   const nameOf = (id: string): string => {
@@ -164,7 +188,7 @@ export function NetworkPage() {
       const place = group ?? (node ? graph.groupOf(node)?.id ?? node : undefined);
       if (place) {
         setRoute(null);
-        placement.include(place);
+        if (!drawing?.on.has(place)) draft.edit(state => addCard(state, place));
         return setPick({ id: place, kind: 'node' });
       }
     } else {
@@ -196,9 +220,16 @@ export function NetworkPage() {
     const empty = draft.plan?.groups.find(group => group.members.length === 0);
     if (empty) {
       toast.add({ title: t('network.edit.emptyGroup', { name: empty.name }), type: 'warning' });
-      placement.include(empty.id);
+      if (!drawing?.on.has(empty.id)) draft.edit(state => addCard(state, empty.id));
       setPick({ id: empty.id, kind: 'node' });
       selectView('topology');
+      return;
+    }
+    if (draft.plan && hasMissingReferences(draft.plan, draft.unresolved)) {
+      toast.add({ title: t('network.canvas.fixFirst'), type: 'warning' });
+      selectView('topology');
+      setPick(null);
+      setRoute(null);
       return;
     }
     draft.save();
@@ -252,13 +283,12 @@ export function NetworkPage() {
     );
   } else {
     content = (
-      <>
+      <Suspense fallback={<SubscriptionContentState loading />}>
         <TopologyView
-          catalog={catalog}
           controls={topologyRef}
           draft={draft}
+          drawing={drawing!}
           empty={empty}
-          placement={placement}
           graph={graph!}
           model={model}
           onPick={setPick}
@@ -275,11 +305,11 @@ export function NetworkPage() {
             trailing={<Tool label={t('network.tools.tidy')} onClick={() => topologyRef.current?.tidy()}><LayoutGrid aria-hidden='true' /></Tool>}
             zoomRef={zoomRef}
           >
-            <Tool label={t('network.tools.undo')} onClick={draft.undo}><Undo2 aria-hidden='true' /></Tool>
-            <Tool label={t('network.tools.redo')} onClick={draft.redo}><Redo2 aria-hidden='true' /></Tool>
+            <Tool disabled={draft.saving || !draft.canUndo} label={t('network.tools.undo')} onClick={draft.undo}><Undo2 aria-hidden='true' /></Tool>
+            <Tool disabled={draft.saving || !draft.canRedo} label={t('network.tools.redo')} onClick={draft.redo}><Redo2 aria-hidden='true' /></Tool>
           </ViewTools>
         </div>
-      </>
+      </Suspense>
     );
   }
 

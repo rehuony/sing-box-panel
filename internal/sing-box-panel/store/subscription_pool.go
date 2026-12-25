@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -17,6 +18,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rehuony/sing-box-panel/internal/database"
 )
 
 var (
@@ -80,9 +83,9 @@ type SubscriptionPoolSource struct {
 
 // SubscriptionPoolNodeInput is a node the pool's inputs yield.
 type SubscriptionPoolNodeInput struct {
-	// ID is the ID a new node takes; a node that continues an existing one
-	// keeps that one's ID.
-	ID         string
+	// InboundID is the candidate ID of a local inbound. New imported
+	// nodes receive their own persistent ID when first inserted.
+	InboundID  string
 	NodeID     string
 	SourceID   string
 	OriginKey  string
@@ -372,15 +375,16 @@ func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input Subscript
 	if err != nil {
 		return err
 	}
-	desired := make(map[string]bool, len(input.Nodes))
+	desired := make(map[[3]string]bool, len(input.Nodes))
 	for _, node := range input.Nodes {
 		if err := validatePoolNodeInput(node); err != nil {
 			return err
 		}
-		if desired[node.ID] {
-			return fmt.Errorf("subscription pool synchronization repeats node %s", node.ID)
+		key := [3]string{node.NodeID, node.SourceID, node.OriginKey}
+		if desired[key] {
+			return errors.New("subscription pool synchronization repeats an origin key")
 		}
-		desired[node.ID] = true
+		desired[key] = true
 	}
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		fingerprint, err := subscriptionPoolFingerprint(ctx, tx)
@@ -484,10 +488,18 @@ func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input Subscript
 			if matched[index] != "" {
 				continue
 			}
-			// A node that continues another may hold the ID this key derives.
-			id := node.ID
-			for number := 2; ids[id]; number++ {
-				id = node.ID + "-" + strconv.Itoa(number)
+			id := node.InboundID
+			if node.SourceID != "" {
+				// A removed import may still be referenced by a routing document.
+				// A new import must never inherit that ID through its source key.
+				id, err = database.NewID(rand.Read, "sn")
+				if err != nil {
+					return err
+				}
+			} else {
+				for number := 2; ids[id]; number++ {
+					id = node.InboundID + "-" + strconv.Itoa(number)
+				}
 			}
 			ids[id] = true
 			name := freeDisplayName(poolDisplayName(node.DisplayName), taken)
@@ -645,14 +657,14 @@ func poolDisplayName(base string) string {
 }
 
 func validatePoolNodeInput(node SubscriptionPoolNodeInput) error {
-	if node.ID == "" || len(node.ID) > 128 || (node.NodeID == "") == (node.SourceID == "") ||
+	if (node.NodeID == "") != (node.InboundID == "") || len(node.InboundID) > 128 || (node.NodeID == "") == (node.SourceID == "") ||
 		node.OriginKey == "" || len(node.OriginKey) > maximumOriginKeyBytes ||
 		node.OriginName == "" || len(node.OriginName) > maximumOriginNameBytes ||
 		node.DisplayName == "" || node.Protocol == "" {
-		return fmt.Errorf("invalid subscription pool node %q", node.ID)
+		return errors.New("invalid subscription pool node")
 	}
 	if !json.Valid(node.Outbound) || len(node.Outbound) == 0 || node.Outbound[0] != '{' {
-		return fmt.Errorf("subscription pool node %q outbound is not a JSON object", node.ID)
+		return errors.New("subscription pool node outbound is not a JSON object")
 	}
 	return nil
 }

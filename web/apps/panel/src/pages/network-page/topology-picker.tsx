@@ -8,14 +8,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { IconAction } from '@/components/icon-action';
 import { SearchField } from '@/components/search-field';
 
-import type { TopologyActions } from './topology-view';
+import type { TopologyActions } from './use-topology-actions';
 
 import { Name } from './panel-parts';
 import { cityOf } from './network-model';
 import { usePlaceMeta } from './topology-names';
 import { useNodeState } from './use-node-state';
 import { CLIENT, DIRECT, REJECT } from './routing-graph';
-import { ArrowIcon, PlaceMark, SetIcon } from './topology-sheet';
+import { ArrowIcon, PlaceMark, SetIcon } from './routing-icons';
 
 export type Choice = { anchor: HTMLElement } & (
   | { kind: 'add'; unit: string }

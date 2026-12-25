@@ -11,7 +11,7 @@ import type { NetModel } from './network-model';
 import { StateMark } from './map-mark';
 import { useNodeState } from './use-node-state';
 import { cityOf, placeOf } from './network-model';
-import { ArrowIcon, SetIcon } from './topology-sheet';
+import { ArrowIcon, SetIcon } from './routing-icons';
 import { panelRow, rowClass, toneText } from './panel-text';
 import { CLIENT, DIRECT, isGroupID, REJECT } from './routing-graph';
 import { CarrierDetail, Detail, Details, Name, PanelBody, PanelHead } from './panel-parts';

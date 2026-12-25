@@ -25,8 +25,9 @@ export function BarDivider({ className }: { className?: string }) {
  * A view tool: an icon action named by its tooltip, pressed while its option
  * is on. To a finger it is larger than its bar, and its fill stays within.
  */
-export function Tool({ children, label, onClick, pressed }: {
+export function Tool({ children, disabled, label, onClick, pressed }: {
   children: ReactNode;
+  disabled?: boolean;
   label: string;
   onClick: () => void;
   pressed?: boolean;
@@ -39,6 +40,7 @@ export function Tool({ children, label, onClick, pressed }: {
             aria-label={label}
             aria-pressed={pressed}
             className='aria-pressed:bg-accent pointer-coarse:rounded-[calc(var(--radius-control)+6px)] pointer-coarse:bg-clip-content pointer-coarse:p-[5px]'
+            disabled={disabled}
             onClick={onClick}
             size='icon-sm'
             variant='ghost'

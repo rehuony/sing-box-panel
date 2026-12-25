@@ -174,7 +174,7 @@ describe('network page', () => {
     const canvas = within(screen.getByRole('group', { name: 'Nodes in the network' }));
     expect(canvas.queryByRole('button', { name: 'Connect from Remote exit' })).not.toBeInTheDocument();
     await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
-    await user.click(canvas.getByRole('button', { name: /^Remote exit/ }));
+    fireEvent.click(canvas.getByRole('button', { name: /^Remote exit/ }));
     const rule = await screen.findByRole('menuitem', { name: /^Streaming/ });
     expect(screen.queryByText('1 change')).not.toBeInTheDocument();
     await user.click(rule);
@@ -202,16 +202,117 @@ describe('network page', () => {
     await user.click(screen.getByRole('tab', { name: 'Map' }));
     await user.click(screen.getByRole('tab', { name: 'Topology' }));
     const canvas = within(await screen.findByRole('group', { name: 'Nodes in the network' }));
-    await user.click(canvas.getByRole('button', { name: 'Reject' }));
+    fireEvent.click(canvas.getByRole('button', { name: 'Reject' }));
     await user.keyboard('{Escape}');
     expect(canvas.getByRole('button', { name: 'Remove Reject from canvas' })).toBeVisible();
     expect(screen.queryByText('1 change')).not.toBeInTheDocument();
     await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
-    await user.click(canvas.getByRole('button', { name: 'Reject' }));
+    fireEvent.click(canvas.getByRole('button', { name: 'Reject' }));
     await user.click(await screen.findByRole('menuitem', { name: /^All traffic/ }));
     expect(canvas.queryByRole('button', { name: 'Remove Reject from canvas' })).not.toBeInTheDocument();
     expect(screen.getByText('1 change')).toBeVisible();
     expect(client.saveRouting).not.toHaveBeenCalled();
+  });
+
+  it('selects same-name cards separately and removes a selection in one reversible layout change', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient({
+      getRouting: async () => ({ groups: [], tables: [], updated_at: '2026-12-01T00:00:00Z' }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    const add = library.getByRole('button', { name: 'Add Reject to canvas' });
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    expect(undo).toBeDisabled();
+    await user.click(add);
+    expect(undo).toBeEnabled();
+    await user.click(add);
+    await user.click(library.getByRole('button', { name: 'Add Client to canvas' }));
+    const canvas = within(screen.getByRole('group', { name: 'Nodes in the network' }));
+    fireEvent.click(canvas.getByRole('button', { name: /^Client,/ }));
+    expect(screen.getByRole('complementary', { name: 'Client' })).toBeVisible();
+    fireEvent.keyDown(document.body, { ctrlKey: true, key: 'z' });
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { ctrlKey: true, shiftKey: true, key: 'z' });
+    const rejects = () => canvas.queryAllByRole('button', { name: 'Reject' });
+    fireEvent.click(rejects()[0]!, { ctrlKey: true });
+    expect(rejects()[0]).toHaveAttribute('aria-pressed', 'true');
+    expect(rejects()[1]).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(rejects()[1]!, { shiftKey: true });
+    expect(screen.getByText('2 selected')).toBeVisible();
+    fireEvent.keyDown(library.getByRole('searchbox'), { key: 'Backspace' });
+    expect(rejects()).toHaveLength(2);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(rejects()).toHaveLength(0);
+    expect(canvas.getByRole('button', { name: /^Client,/ })).toBeVisible();
+    fireEvent.keyDown(document.body, { key: 'z', metaKey: true });
+    expect(rejects()).toHaveLength(2);
+    fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
+    expect(screen.getByText('3 selected')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Clean up canvas' }));
+    expect(rejects()).toHaveLength(0);
+    expect(canvas.queryByRole('button', { name: /^Client,/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(rejects()).toHaveLength(2);
+    expect(client.saveRouting).not.toHaveBeenCalled();
+    expect(screen.queryByText('1 change')).not.toBeInTheDocument();
+  });
+
+  it('keeps unavailable entries read-only and confirms broken route cleanup before applying it', async () => {
+    const user = userEvent.setup();
+    const version = '2026-12-01T00:00:00Z';
+    const lines = [{ target: 'reject', sets: ['rule_set_direct'] }];
+    const client = createMockApiClient({
+      getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
+      getRouting: async () => ({
+        groups: [], tables: [{ unit: 'client', lines, rest: 'reject' }], updated_at: version,
+        unresolved: {
+          groups: [], missing_sets: [], missing_nodes: ['sn_gone'], unavailable: [testNode.id],
+          tables: [
+            { unit: 'client', lines, rest: 'sn_gone' },
+            { unit: testNode.id, lines: [], rest: 'reject' },
+          ],
+        },
+      }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const canvas = within(await screen.findByRole('group', { name: 'Nodes in the network' }));
+    const pending = await canvas.findByRole('button', { name: `${testNode.name}, Inbound temporarily unavailable` });
+    fireEvent.click(pending);
+    const details = await screen.findByRole('complementary', { name: testNode.name });
+    expect(details).toHaveTextContent('Inbound temporarily unavailable');
+    expect(within(details).queryByRole('button', { name: 'Add line' })).not.toBeInTheDocument();
+    expect(within(details).queryByRole('button', { name: 'Add to a group' })).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    const missing = () => canvas.queryByRole('button', { name: 'sn_gone, Invalid node' });
+    const clean = () => user.click(screen.getByRole('button', { name: 'Clean up canvas' }));
+    await clean();
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    expect(missing()).toBeVisible();
+    await clean();
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clean up' }));
+    expect(missing()).not.toBeInTheDocument();
+    expect(pending).toBeVisible();
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(missing()).toBeVisible();
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(missing()).not.toBeInTheDocument();
+    expect(client.saveRouting).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith({
+      cleanup: ['sn_gone'], groups: [],
+      tables: [{ unit: 'client', lines, rest: 'reject' }, { unit: testNode.id, lines: [], rest: 'reject' }],
+    }, version));
   });
 
   it('lists matching managed nodes before imports and moves an added exit to On canvas', async () => {
@@ -301,7 +402,7 @@ describe('network page', () => {
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     await user.keyboard('{Enter}');
     expect(screen.getByText(testNode.name)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: /^Far,/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Far,/ }));
     expect(await screen.findByRole('complementary')).toBeVisible();
   });
 
@@ -332,7 +433,7 @@ describe('network page', () => {
   it('changes just the default destination from the client panel when a rule shares it', async () => {
     const user = userEvent.setup();
     renderSharedDestination();
-    await user.click(await screen.findByRole('button', { name: /^Client, \d+ user/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Client, \d+ user/ }));
     const panel = within(await screen.findByRole('complementary', { name: 'Client' }));
     await user.click(panel.getByRole('button', { name: `Where other traffic goes: ${testNode.name}` }));
     await user.type(panel.getByRole('searchbox'), 'reject{ArrowDown}{Enter}');

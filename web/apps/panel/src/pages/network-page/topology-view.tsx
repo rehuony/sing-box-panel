@@ -1,55 +1,39 @@
-import type { KeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { createPortal } from 'react-dom';
 import { Network, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ReactFlowProvider } from '@xyflow/react';
 import { toast } from '@shared/components/ui/toast-manager';
-import { Fragment, useCallback, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 
 import type { Rules } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
 import { RegionState } from '@/components/region-state';
-import { useRuleSetMatches } from '@/hooks/use-rule-set-matches';
 import { useCommandSession } from '@/stores/command-session.store';
 
-import type { MenuEntry } from './topology-menu';
 import type { RoutingDraft } from './use-routing-draft';
 import type { Box, Positions, Sheet } from './topology-layout';
-import type { TopologyPlacement } from './use-topology-placement';
-import type { Catalog, Line, Place, Plan, Walk } from './routing-graph';
+import type { Line, RoutingGraph, Walk } from './routing-graph';
 import type { NetLink, NetModel, NetworkSync, RouteFocus, TopologyPick } from './network-model';
 
 import { ViewBar } from './view-tools';
 import { PickMenu } from './topology-menu';
+import { Card, Stub } from './topology-sheet';
 import { TopologyDock } from './topology-dock';
+import { usePlaceName } from './topology-names';
 import { TopologyPanel } from './topology-panels';
-import { conflictsOf, totalOf } from './routing-conflicts';
-import { usePlaceMeta, usePlaceName } from './topology-names';
-import { fly, loadWidth, mayLight, newLights } from './link-lights';
-import { Card, GroupIcon, LineEnd, LineLabel, RestIcon, SetIcon, Stub } from './topology-sheet';
-import { curveTo, CW, drawLines, HD, heightOf, isLane, keepPlaces, labelID, layoutSheet, MR, widthOf } from './topology-layout';
-import {
-  addGroup,
-  CLIENT,
-  DIRECT,
-  dropSet,
-  groupFrom,
-  join,
-  leave,
-  moveLine,
-  newGroupID,
-  REJECT,
-  reorderLine,
-  routeSet,
-  RoutingGraph,
-  setRest,
-  stubID,
-  stubOf,
-  ungroup,
-  unlink,
-} from './routing-graph';
+import { TopologyCanvas } from './topology-canvas';
+import { placeNode, routeEdge } from './topology-flow';
+import { useTopologyCamera } from './use-topology-camera';
+import { useTopologyActions } from './use-topology-actions';
+import { fly, land, mayLight, newLights } from './link-lights';
+import { CleanupDialog, TopologyTools } from './topology-tools';
+import { cleanWorkspace, deleteSelection, place } from './topology-workspace';
+import { CLIENT, DIRECT, newTerminalID, REJECT, requiredRest, stubOf } from './routing-graph';
+import { arrange, HD, heightOf, keepPlaces, layoutSheet, lineCourses, MR, widthOf } from './topology-layout';
 
 function nodeFocus(lines: readonly Line[], id: string) {
   const touching = lines.filter(line => line.unit === id || line.to === id);
@@ -73,17 +57,6 @@ function lineFocus(lines: readonly Line[], key: string) {
   return { lines: path, places };
 }
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const clamp = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
-const ease = (k: number) => 1 - (1 - k) ** 3;
-
-/** All gestures use the same origin as the sheet, clear of the open library. */
-function canvasPoint(element: HTMLElement, { clientX, clientY }: MouseEvent): [number, number] {
-  const { left, top } = element.getBoundingClientRect();
-  return [clientX - left, clientY - top];
-}
-
-/** The handle on the topology: the view's tools. */
 export interface TopologyControls {
   home: () => void;
   tidy: () => void;
@@ -94,94 +67,38 @@ export interface TopologyControls {
   startPlacement: (event: ReactPointerEvent<HTMLButtonElement>, value: string, onDrag: () => void) => void;
 }
 
-/** A menu open on the sheet, at its anchor, and what picking an option does. */
-interface MenuState {
-  id: number;
-  label?: string;
-  value?: string;
-  anchor: Element;
-  entries: MenuEntry[];
-  onClose?: () => void;
-  align?: 'start' | 'end';
-  checked?: ReadonlySet<string>;
-  onPick: (value: string) => void;
-}
-
-/** What a press on the sheet is doing while the pointer is down. */
-interface Wire {
-  from: string;
-  line?: string;
-  ok: Set<string>;
-  over: string | null;
-}
-
-// The 348px panel and its two 12px gutters.
-const PANEL_SPACE = 372;
-const NEW_GROUP = '+group';
-const REST = '*';
-
-/** The editing a panel or a menu asks of the sheet. */
-export interface TopologyActions {
-  model: NetModel;
-  graph: RoutingGraph;
-  closeRoute: () => void;
-  apply: (plan: Plan) => void;
-  unlink: (line: Line) => void;
-  ungroup: (group: string) => void;
-  totals: ReadonlyMap<string, number>;
-  conflicts: ReturnType<typeof conflictsOf>;
-  pick: (pick: TopologyPick | null) => void;
-  dropSet: (unit: string, set: string) => void;
-  addSet: (anchor: Element, line: Line) => void;
-  leave: (group: string, member: string) => void;
-  joinMenu: (anchor: Element, id: string) => void;
-  setRest: (unit: string, target: string) => void;
-  addMember: (anchor: Element, group: string) => void;
-  reorder: (unit: string, from: number, to: number) => void;
-  addLine: (anchor: Element, unit: string, value: string) => void;
-  /** Sends a line elsewhere; what follows it goes on showing it there. */
-  moveLine: (line: Line, target: string, follow?: boolean) => void;
-  /** Opens a menu at an element. */
-  menu: (anchor: Element, menu: Omit<MenuState, 'id' | 'anchor'>) => void;
-}
-
-/**
- * The network's routing as cards on a sheet: a column of places for each
- * hop from the client, and on the lines between them the rule sets that
- * take each one. Dragging a card's port to another card draws a line,
- * dragging a line's end sends it elsewhere, dragging a label up or down
- * changes when its line is tried and dropping a card on another groups
- * them. The sheet lays itself out until a card is moved by hand; tidying
- * hands it back.
- */
-export function TopologyView({
-  catalog, controls, draft, empty, graph, model, onCloseRoute, onPick, pick, placement, route, rules, sync, zoomRef,
-}: {
-  catalog: Catalog;
-  controls: RefObject<TopologyControls | null>;
-  zoomRef: RefObject<HTMLSpanElement | null>;
-  draft: RoutingDraft;
-  placement: TopologyPlacement;
-  sync: NetworkSync | null;
+interface TopologyProps {
   empty?: string;
-  graph: RoutingGraph;
   model: NetModel;
-  onPick: (pick: TopologyPick | null) => void;
+  draft: RoutingDraft;
+  graph: RoutingGraph;
   onCloseRoute: () => void;
-  pick: TopologyPick | null;
   route: RouteFocus | null;
   rules: Rules | undefined;
-}) {
+  sync: NetworkSync | null;
+  pick: TopologyPick | null;
+  drawing: Pick<Sheet, 'on' | 'lines'>;
+  zoomRef: RefObject<HTMLSpanElement | null>;
+  onPick: (pick: TopologyPick | null) => void;
+  controls: RefObject<TopologyControls | null>;
+}
+
+export function TopologyView(props: TopologyProps) {
+  return <ReactFlowProvider><WorkspaceView {...props} /></ReactFlowProvider>;
+}
+
+function WorkspaceView({
+  controls, draft, drawing, empty, graph, model, onCloseRoute, onPick, pick, route, rules, sync, zoomRef,
+}: TopologyProps) {
   const { t } = useTranslation();
   const placeName = usePlaceName();
-  const metaOf = usePlaceMeta();
   const boxRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const lightsRef = useRef<HTMLDivElement>(null);
-  const wireRef = useRef<SVGPathElement>(null);
   const seenRef = useRef(new Map<string, string>());
   const eatClickRef = useRef(false);
-  const { keep, kept, setKept, include, remove } = placement;
+  const workspace = draft.workspace!;
+  const { keep, kept } = workspace;
   const [preview, setPreview] = useState<{
     id: string;
     x: number;
@@ -193,35 +110,20 @@ export function TopologyView({
   const [anchor, setAnchor] = useState<{ id: string; y: number } | null>(null);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [wire, setWire] = useState<Wire | null>(null);
-  const [wireShown, setWireShown] = useState(false);
-  const [moves, setMoves] = useState<{ id: string; at: Positions; join: string | null } | null>(null);
-  const [menu, setMenu] = useState<MenuState | null>(null);
-  const menuIDRef = useRef(0);
 
-  // What the rule sets hold, for the conflicts between lines of one place.
-  const sets = useMemo(() => rules?.sets ?? [], [rules]);
-  const statuses = useMemo(() => new Map((rules?.lists ?? []).map(list => [list.source, list])), [rules]);
-  const keyed = useMemo(() => sets.map(set => ({ key: set.id, lines: set.lines })), [sets]);
-  const { matches } = useRuleSetMatches(keyed, statuses, true);
-  const settledMatches = useDeferredValue(matches);
-  const totals = useMemo(() => new Map(sets.map(set => [set.id, totalOf(set, statuses)])), [sets, statuses]);
-  const conflicts = useMemo(() => conflictsOf(graph, settledMatches, totals), [graph, settledMatches, totals]);
-  const dead = useMemo(() => new Set(conflicts.filter(each => each.full).map(each => each.line)), [conflicts]);
-
-  // The sheet: what stands on it, the lines drawn, where each thing goes.
-  const on = useMemo(() => {
-    const visible = graph.onSheet(keep);
-    for (const id of keep) {
-      if (id.startsWith('pending:')) visible.add(id);
-    }
-    if (route) visible.add(CLIENT);
-    return visible;
-  }, [graph, keep, route]);
-  const lines = useMemo(
-    () => graph.drawn(on, route ? new Set([...keep, ...route.walk.places]) : keep),
-    [graph, on, keep, route],
+  const [wire, setWire] = useState<string | null>(null);
+  const [draggingWire, setDraggingWire] = useState(false);
+  const [ranking, setRanking] = useState<{ key: string; target?: string } | null>(null);
+  const [joining, setJoining] = useState<string | null>(null);
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const [selecting, setSelecting] = useState(false);
+  const [confirmClean, setConfirmClean] = useState(false);
+  const cleanup = useMemo(
+    () => confirmClean ? cleanWorkspace(workspace, graph, draft.unresolved) : null,
+    [confirmClean, draft.unresolved, graph, workspace],
   );
+
+  const { lines, on } = drawing;
   const sheet = useMemo<Sheet>(() => ({
     cardHeight: (id) => {
       const group = graph.group(id);
@@ -241,52 +143,16 @@ export function TopologyView({
   }, [sheet, anchor]);
   const positions = useMemo(() => (kept ? keepPlaces(kept, laid, sheet) : laid), [kept, laid, sheet]);
 
-  // A new layout glides from where things stood, except a drop, which is already where it lands.
-  const [tween, setTween] = useState<Positions | null>(null);
-  const shownRef = useRef<Positions | null>(null);
-  const instantRef = useRef(false);
-  const tweenRef = useRef(0);
-  // The glide's frames are state, the first set before paint so nothing jumps.
-  /* eslint-disable react/set-state-in-effect */
-  useLayoutEffect(() => {
-    cancelAnimationFrame(tweenRef.current);
-    const from = shownRef.current;
-    if (!from || instantRef.current || reducedMotion()) {
-      instantRef.current = false;
-
-      setTween(null);
-      return;
-    }
-    const start = performance.now();
-    const frame = (now: number) => {
-      const k = ease(clamp(0, (now - start) / 360, 1));
-      if (k >= 1) {
-        setTween(null);
-        return;
-      }
-      setTween(new Map([...positions].map(([id, box]) => {
-        const old = from.get(id);
-        return [id, old ? { ...box, x: old.x + (box.x - old.x) * k, y: old.y + (box.y - old.y) * k } : box];
-      })));
-      tweenRef.current = requestAnimationFrame(frame);
-    };
-    // The first frame stands before paint, so nothing jumps to the new layout first.
-
-    frame(start);
-    return () => cancelAnimationFrame(tweenRef.current);
-  }, [positions]);
-  /* eslint-enable react/set-state-in-effect */
-  const display = useMemo(() => {
-    const base = tween ?? positions;
-    return moves ? new Map([...base, ...moves.at]) : base;
-  }, [moves, positions, tween]);
-  useEffect(() => {
-    shownRef.current = display;
+  const { courses, inlets } = useMemo(() => lineCourses(sheet, id => positions.get(id)), [positions, sheet]);
+  const { actions, createGroup, joinInto, lineMenu, menu, moveLineTo, setMenu } = useTopologyActions({
+    draft, graph, model, onCloseRoute, onPick, positions, rules, sheet,
   });
-  const at = (id: string): Box | undefined => display.get(id);
-  const drawn = useMemo(() => drawLines(sheet, id => display.get(id), moves?.id), [display, moves?.id, sheet]);
-
-  // Model links stand on the lines they belong to: a group's line carries its members' links.
+  const dead = useMemo(
+    () => new Set(actions.conflicts.filter(each => each.full).map(each => each.line)),
+    [actions.conflicts],
+  );
+  const inspect = pick?.kind === 'node' ? pick.id : pick?.kind === 'line' ? graph.line(pick.key)?.to ?? null : route ? CLIENT : null;
+  const camera = useTopologyCamera(boxRef, zoomRef, sheet, positions, inspect, !!kept);
   const lineLinks = useMemo(() => {
     const out = new Map<string, NetLink[]>();
     for (const link of model.links) {
@@ -303,200 +169,29 @@ export function TopologyView({
     return route?.walk ?? null;
   }, [lines, pick, route]);
 
-  // ---------- the camera ----------
-  const cameraRef = useRef({ fitted: false, k: 1, x: 0, y: 0 });
-  const goalRef = useRef<{ k: number; x: number; y: number } | null>(null);
-  const backRef = useRef<{ k: number; x: number; y: number } | 'fit' | null>(null);
-  const glideRef = useRef(0);
-  const apply = useCallback(() => {
-    const { k, x, y } = cameraRef.current;
-    const percent = `${Math.round(k * 100)}%`;
-    if (zoomRef.current && zoomRef.current.textContent !== percent) zoomRef.current.textContent = percent;
-    if (sheetRef.current) sheetRef.current.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${k})`;
-    boxRef.current?.style.setProperty('--grid-x', `${x}px`);
-    boxRef.current?.style.setProperty('--grid-y', `${y}px`);
-    boxRef.current?.style.setProperty('--grid-size', `${24 * k}px`);
-  }, [zoomRef]);
-  // The sibling toolbar mounts after the initial layout fit.
-  useEffect(apply, [apply]);
+  const byKey = new Map(lines.map(line => [line.key, line]));
+  const terminals = new Map(lines.filter(line => stubOf(line.to)).map(line => [line.to, line]));
+  const cards = new Set([...on, ...terminals.keys()]);
+  const selectedCards = new Set([...selection].filter(id => cards.has(id)));
+  const selectedLines = new Set([...selection].filter(id => byKey.has(id)));
+  const count = selectedCards.size + selectedLines.size;
+  if (selection.size && (pick || route)) setSelection(new Set());
+  else if (selection.size !== count) setSelection(new Set([...selectedCards, ...selectedLines]));
 
-  const moveTo = (to: { k: number; x: number; y: number }, soft: boolean) => {
-    cancelAnimationFrame(glideRef.current);
-    goalRef.current = to;
-    if (!soft || reducedMotion()) {
-      Object.assign(cameraRef.current, to);
-      goalRef.current = null;
-      apply();
-      return;
-    }
-    const from = { ...cameraRef.current };
-    const start = performance.now();
-    const step = (now: number) => {
-      const k = ease(clamp(0, (now - start) / 380, 1));
-      cameraRef.current.k = from.k + (to.k - from.k) * k;
-      cameraRef.current.x = from.x + (to.x - from.x) * k;
-      cameraRef.current.y = from.y + (to.y - from.y) * k;
-      apply();
-      if (k < 1) glideRef.current = requestAnimationFrame(step);
-      else goalRef.current = null;
-    };
-    glideRef.current = requestAnimationFrame(step);
-  };
-  const panelOpen = pick !== null || route !== null;
-  // Timers and observers read the sheet as it stands when they run.
-  const latestRef = useRef({ panelOpen, positions, sheet });
-  latestRef.current = { panelOpen, positions, sheet };
-  // The whole sheet in view, clear of the panel; on a phone at a size that still reads, from the client.
-  const fit = (soft: boolean, reveal?: string) => {
-    const { panelOpen, positions, sheet } = latestRef.current;
-    const element = boxRef.current;
-    const placed = [...positions].filter(([id]) => !isLane(id));
-    const all = placed.map(([id, box]) => ({ ...box, h: heightOf(sheet, id), w: widthOf(id) }));
-    if (!element || all.length === 0) return;
-    const width = element.clientWidth;
-    const height = element.clientHeight;
-    const wide = width >= 640;
-    const right = wide && panelOpen ? PANEL_SPACE : 0;
-    const top = wide ? 72 : 60;
-    const bottom = wide ? 72 : panelOpen ? height * 0.54 : 64;
-    const roomWidth = width - right - (wide ? 64 : 24);
-    const roomHeight = height - top - bottom;
-    const x0 = Math.min(...all.map(box => box.x));
-    const x1 = Math.max(...all.map(box => box.x + box.w));
-    const y0 = Math.min(...all.map(box => box.y));
-    const y1 = Math.max(...all.map(box => box.y + box.h));
-    const k = clamp(wide ? 0.35 : 0.7, Math.min(roomWidth / (x1 - x0), roomHeight / (y1 - y0)), 1.1);
-    let y = top + roomHeight / 2 - ((y0 + y1) / 2) * k;
-    let x = (width - right) / 2 - ((x0 + x1) / 2) * k;
-    const id = reveal ?? CLIENT;
-    const target = positions.get(id);
-    if ((x1 - x0) * k > roomWidth) {
-      x = target && reveal ? width / 2 - (target.x + widthOf(id) / 2) * k : 12 - x0 * k;
-    }
-    if (target && (y1 - y0) * k > roomHeight) y = top + roomHeight / 2 - (target.y + HD / 2) * k;
-    moveTo({ k, x, y }, soft);
-  };
-  const zoom = (factor: number, x?: number, y?: number) => {
-    const element = boxRef.current;
-    if (!element) return;
-    const from = goalRef.current ?? cameraRef.current;
-    const k = clamp(0.25, from.k * factor, 2);
-    const px = x ?? element.clientWidth / 2;
-    const py = y ?? element.clientHeight / 2;
-    moveTo({ k, x: px - ((px - from.x) * k) / from.k, y: py - ((py - from.y) * k) / from.k }, x === undefined);
-  };
-  const fitRef = useRef(fit);
-  fitRef.current = fit;
-  const tidy = () => {
-    setKept(null);
-    window.setTimeout(() => fitRef.current(true), 0);
+  const nameOf = (id: string) => placeName(graph, id);
+  const lineText = (line: Line) => {
+    const carried = [...line.sets.map(set => model.sets.get(set)?.name ?? set), ...(line.rest ? [t(line.count === 1 && line.sets.length === 0 ? 'network.topology.allTraffic' : 'network.topology.restTraffic')] : [])]
+      .join(t('common.listSeparator'));
+    const text = t('network.topology.lineText', { sets: carried, target: nameOf(line.to) });
+    return line.sets.length > 0 && line.count > 1 ? t('network.topology.lineNth', { index: line.index + 1, text }) : text;
   };
 
-  useLayoutEffect(() => {
-    if (!cameraRef.current.fitted && positions.size > 0 && (boxRef.current?.clientWidth ?? 0) > 0) {
-      cameraRef.current.fitted = true;
-      fit(false);
-    }
-  });
-
-  // Refit when the library opens or the window changes size.
-  useLayoutEffect(() => {
-    const element = boxRef.current;
-    if (!element) return;
-    let width = element.clientWidth;
-    let height = element.clientHeight;
-    const alignGrid = () => element.style.setProperty('--grid-origin', `${element.offsetLeft}px`);
-    alignGrid();
-    const observer = new ResizeObserver(() => {
-      if (width === element.clientWidth && height === element.clientHeight) return;
-      width = element.clientWidth;
-      height = element.clientHeight;
-      alignGrid();
-      // Fit the new viewport when the inspector closes.
-      backRef.current = latestRef.current.panelOpen ? 'fit' : null;
-      fitRef.current(false);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  // The wheel zooms around the pointer.
-  useEffect(() => {
-    const element = boxRef.current;
-    if (!element) return;
-    const wheel = (event: WheelEvent) => {
-      if ((event.target as Element).closest('[data-overlay]')) return;
-      event.preventDefault();
-      cancelAnimationFrame(glideRef.current);
-      goalRef.current = null;
-      backRef.current = null;
-      const { k: from, x, y } = cameraRef.current;
-      const k = clamp(0.25, from * Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015)), 2);
-      const [px, py] = canvasPoint(element, event);
-      Object.assign(cameraRef.current, { k, x: px - ((px - x) * k) / from, y: py - ((py - y) * k) / from });
-      apply();
-    };
-    element.addEventListener('wheel', wheel, { passive: false });
-    return () => element.removeEventListener('wheel', wheel);
-  }, [apply]);
-
-  // What opens moves out from under the panel and into view, no further than it takes,
-  // and goes back when the panel closes.
-  const revealRef = useRef('');
-  // A newly created group stays in view after its inspector closes.
-  const broughtRef = useRef<string | null>(null);
-  useEffect(() => {
-    const key = JSON.stringify([pick, route?.kind === 'set' ? route.set.id : route?.trace.target ?? null]);
-    if (revealRef.current === key) return;
-    revealRef.current = key;
-    const element = boxRef.current;
-    if (!element) return;
-    if (!lit || !panelOpen) {
-      if (backRef.current === 'fit') fit(true);
-      else if (backRef.current) moveTo(backRef.current, true);
-      backRef.current = null;
-      return;
-    }
-    const view = goalRef.current ?? { ...cameraRef.current };
-    const width = element.clientWidth;
-    if (width < 640) {
-      const id = pick?.kind === 'line' ? labelID(pick.key) : pick?.id;
-      const box = pick?.kind === 'line' ? drawn.get(pick.key)?.label : id ? positions.get(id) : undefined;
-      if (!id || !box) return;
-      backRef.current ??= { ...view };
-      const x = width / 2 - (box.x + widthOf(id) / 2) * view.k;
-      const y = element.clientHeight * 0.27 - (box.y + heightOf(sheet, id) / 2) * view.k;
-      moveTo({ k: view.k, x, y }, true);
-      return;
-    }
-    const shown = [...lit.places].filter(id => positions.has(id));
-    const boxes = shown.map(id => ({ ...positions.get(id)!, h: heightOf(sheet, id), w: widthOf(id) }));
-    if (boxes.length === 0) return;
-    const { k } = view;
-    const x0 = Math.min(...boxes.map(box => box.x)) * k + view.x;
-    const x1 = Math.max(...boxes.map(box => box.x + box.w)) * k + view.x;
-    const limit = width - PANEL_SPACE - 16;
-    let next = { ...view };
-    if (x1 - x0 > limit - 32) {
-      const scale = ((limit - 32) / (x1 - x0)) * k;
-      const middle = element.clientHeight / 2;
-      next = { k: scale, x: 16 - ((x0 - view.x) / k) * scale, y: middle - ((middle - view.y) / k) * scale };
-    } else if (x1 > limit || x0 < 16) {
-      next.x += x1 > limit ? limit - x1 : 16 - x0;
-    }
-    // Clear of the controls below, when it fits between them.
-    const top = 64;
-    const bottom = element.clientHeight - 72;
-    const y0 = Math.min(...boxes.map(box => box.y)) * next.k + next.y;
-    const y1 = Math.max(...boxes.map(box => box.y + box.h)) * next.k + next.y;
-    if (y1 - y0 <= bottom - top) next.y += y0 < top ? top - y0 : Math.min(0, bottom - y1);
-    const brought = pick?.kind === 'node' && pick.id === broughtRef.current;
-    broughtRef.current = null;
-    if (next.k === view.k && next.x === view.x && next.y === view.y) return;
-    if (brought) backRef.current = null;
-    else backRef.current ??= { ...view };
-    moveTo(next, true);
-  });
+  const focus = useMemo(() => {
+    if (wire || preview || selection.size || ranking) return null;
+    if (lit) return lit;
+    if (hover) return lineFocus(lines, hover);
+    return hoverNode ? nodeFocus(lines, hoverNode) : null;
+  }, [hover, hoverNode, lines, lit, preview, ranking, selection, wire]);
 
   // Each reading with traffic sends its light along its line, in the sheet's own coordinates.
   useEffect(() => {
@@ -504,7 +199,7 @@ export function TopologyView({
     const lined = [...lineLinks].flatMap(([key, each]) => (shown(key) ? each.map(link => link.key) : []));
     const lights = newLights(model, seenRef.current, new Set(lined), lit !== null);
     const layer = lightsRef.current;
-    if (lights.length === 0 || moves || wire || !mayLight(layer)) return;
+    if (lights.length === 0 || wire || !mayLight(layer)) return;
     for (const light of lights) {
       const line = [...lineLinks].find(([, each]) => each.some(link => link.key === light.key))?.[0];
       const path = line ? sheetRef.current?.querySelector<SVGPathElement>(`[data-line-path="${CSS.escape(line)}"]`) : null;
@@ -520,250 +215,159 @@ export function TopologyView({
     // eslint-disable-next-line react/exhaustive-deps -- lights follow readings, not the view
   }, [model]);
 
-  // ---------- editing ----------
-  const nameOf = (id: string) => placeName(graph, id);
-  const nextGroupName = () => {
-    const names = new Set(graph.plan.groups.map(group => group.name.toLowerCase()));
-    let index = graph.plan.groups.length + 1;
-    while (names.has(t('network.topology.groupName', { index }).toLowerCase())) index++;
-    return t('network.topology.groupName', { index });
-  };
-  const commit = (next: Plan) => {
-    if (next === graph.plan) return true;
-    if (!new RoutingGraph(next, catalog).acyclic()) {
-      toast.add({ title: t('network.topology.why.loop'), type: 'warning' });
-      return false;
-    }
-    // Keep the source available for the next wire after its last rule is removed.
-    if (next.tables.length < graph.plan.tables.length) {
-      const remaining = new Set(next.tables.map(table => table.unit));
-      for (const { unit } of graph.plan.tables) {
-        if (!remaining.has(unit)) include(unit);
-      }
-    }
-    draft.edit(() => next);
+  function select(ids: ReadonlySet<string>) {
+    onPick(null);
+    onCloseRoute();
+    setWire(null);
+    setSelection(ids);
+  }
+  function clear() {
+    setSelecting(false);
+    select(new Set());
+  }
+  function toggle(event: MouseEvent, id: string) {
+    if (!selecting && !event.metaKey && !event.ctrlKey && !event.shiftKey) return false;
+    const next = new Set(selection);
+    if (pick) next.add(pick.kind === 'node' ? pick.id : pick.key);
+    if (!next.delete(id)) next.add(id);
+    select(next);
     return true;
-  };
-  const openLine = (next: Plan, key: string) => {
-    const line = new RoutingGraph(next, catalog).line(key);
-    onPick(!line ? null : line.quiet ? { id: line.unit, kind: 'node' } : { key, kind: 'line' });
-  };
-  // A built-in exit on the floor gets a source only after its rule is chosen.
-  const bindTarget = (unit: string, id: string, nextPlan: Plan) => {
-    const end = stubOf(id)?.end;
-    if (!end) {
-      if (id !== DIRECT && id !== REJECT && !on.has(id)) include(id);
+  }
+  const selectAll = () => select(new Set(cards));
+  const remove = (nodes: ReadonlySet<string>, edges: ReadonlySet<string>) => {
+    if ([...nodes].every(id => requiredRest(terminals.get(id)))
+      && [...edges].every(key => requiredRest(byKey.get(key)))) {
+      toast.add({ title: t('network.canvas.requiredRest'), type: 'info' });
       return;
     }
-    if (!on.has(id)) return;
-    const bound = stubID(unit, end);
-    remove(id);
-    if (end === DIRECT && !nextPlan.tables.some(table => table.unit === unit)) include(bound);
-    const box = positions.get(id)!;
-    const next = new Map(positions);
-    next.delete(id);
-    next.set(bound, box);
-    setKept(next);
+    draft.edit(current => deleteSelection(current, nodes, edges, lines));
+    clear();
+  };
+  const removeSelected = () => {
+    if (pick?.kind === 'line') remove(new Set(), new Set([pick.key]));
+    else if (pick?.kind === 'node') remove(new Set([pick.id]), new Set());
+    else if (count) remove(selectedCards, selectedLines);
+  };
+  const applyCleanup = (result: ReturnType<typeof cleanWorkspace>) => {
+    if (result.workspace.plan === graph.plan && !result.islands) {
+      setConfirmClean(false);
+      toast.add({ title: t('network.canvas.cleanAlready'), type: 'info' });
+      return;
+    }
+    draft.edit(() => result.workspace);
+    setConfirmClean(false);
+    clear();
+    toast.add({ title: t('network.canvas.cleaned'), type: 'success' });
+  };
+  const clean = () => {
+    const result = cleanWorkspace(workspace, graph, draft.unresolved);
+    if (result.workspace.plan !== graph.plan) setConfirmClean(true);
+    else applyCleanup(result);
   };
 
-  /** Where a set's traffic goes from a unit now: on this line, another, the rest, or nowhere near. */
-  const setTrail = (unit: string, set: string, to: string): string => {
-    const line = graph.ruled(unit).find(each => each.sets.includes(set));
-    if (line && line.to === to) return t('network.topology.onThisLine');
-    if (line) return `→ ${nameOf(line.to)}`;
-    return unit === CLIENT || graph.pathOf(set).places.has(unit) ? t('network.topology.rest') : t('network.topology.unreachableHere');
-  };
-  const setEntries = (unit: string, to: string, rest: boolean): MenuEntry[] => {
-    const table = graph.lines(unit);
-    const restLine = table.find(line => line.rest);
-    return [
-      ...sets.map((set) => {
-        return { icon: <SetIcon icon={set.icon} />, label: set.name, trail: setTrail(unit, set.id, to), value: set.id };
-      }),
-      ...(sets.length ? [{ separator: true as const }] : []),
-      {
-        icon: <RestIcon />,
-        label: t(graph.ruled(unit).length > 0 ? 'network.topology.restTraffic' : 'network.topology.allTraffic'),
-        trail: rest || restLine?.to === to ? t('network.topology.onThisLine') : `→ ${nameOf(restLine?.to ?? DIRECT)}`,
-        value: REST,
-      },
-    ];
-  };
+  function canConnect(from: string, id: string) {
+    return on.has(from) && graph.routes(from) && !graph.catalog.issues?.has(from)
+      && cards.has(id) && !graph.catalog.issues?.has(id) && (id.startsWith('pending:') || !graph.why(from, id));
+  }
+  function source(from: string, drag = false) {
+    clear();
+    if (!drag && ![...cards].some(id => canConnect(from, id))) {
+      toast.add({ title: t('network.topology.needTarget'), type: 'info' });
+      return;
+    }
+    setDraggingWire(drag);
+    setWire(from);
+  }
+  function connect(from: string, id: string, key?: string) {
+    setWire(null);
+    if (!canConnect(from, id)) {
+      const why = graph.why(from, id);
+      if (why) toast.add({ title: t(`network.topology.why.${why}`), type: 'warning' });
+      return;
+    }
+    const line = key && byKey.get(key);
+    if (line) return moveLineTo(line, id);
+    const escaped = CSS.escape(id);
+    const anchor = sheetRef.current!.querySelector(`[data-card-head="${escaped}"],[data-stub="${escaped}"]`)!;
+    lineMenu(anchor, from, id);
+  }
 
-  const openMenu = (anchor: Element, spec: Omit<MenuState, 'id' | 'anchor'>) => {
-    menuIDRef.current += 1;
-    setMenu({ ...spec, anchor, id: menuIDRef.current });
-  };
-
-  /** A new line carries one rule set, or the rest, picked as it is drawn. */
-  const lineMenu = (anchor: Element, unit: string, id: string) => {
-    const target = stubOf(id)?.end ?? id;
-    const to = graph.drawnTo(unit, target);
-    openMenu(anchor, {
-      entries: [{ head: `${nameOf(unit)} → ${nameOf(target)}` }, ...setEntries(unit, to, false)],
-      label: t('network.topology.lineSets'),
-      onClose: () => setWireShown(false),
-      onPick: (choice) => {
-        const next = choice === REST
-          ? setRest(graph.plan, unit, target)
-          : routeSet(graph.plan, unit, choice, target);
-        setWireShown(false);
-        if (!commit(next)) return;
-        bindTarget(unit, id, next);
-        onPick(null);
-        onCloseRoute();
-      },
+  const connectTerminal = (id: string) => {
+    const sources = [...on].filter(unit => canConnect(unit, id));
+    if (!sources.length) {
+      toast.add({ title: t('network.topology.needSource'), type: 'info' });
+      return;
+    }
+    const anchor = sheetRef.current!.querySelector(`[data-stub="${id}"]`)!;
+    if (sources.length === 1) return lineMenu(anchor, sources[0]!, id);
+    const label = t('network.topology.chooseSource');
+    actions.menu(anchor, {
+      entries: [{ head: label }, ...sources.map(unit => ({ label: nameOf(unit), value: unit }))],
+      label,
+      onPick: unit => lineMenu(anchor, unit, id),
     });
   };
 
-  const moveLineTo = (line: Line, id: string, stay = false) => {
-    const target = stubOf(id)?.end ?? id;
-    if (line.target === target) return;
-    const next = moveLine(graph.plan, line.unit, line.target, target);
-    if (!commit(next)) return;
-    bindTarget(line.unit, id, next);
-    if (!stay) openLine(next, `${line.unit}>${graph.drawnTo(line.unit, target)}`);
+  const openLine = (event: MouseEvent, key: string) => {
+    if (toggle(event, key)) return;
+    clear();
+    onPick(pick?.kind === 'line' && pick.key === key ? null : { key, kind: 'line' });
   };
-
-  const actions: TopologyActions = {
-    addLine: (anchor, unit, value) => lineMenu(anchor, unit, value),
-    addMember: (anchor, id) => {
-      const group = graph.group(id)!;
-      const fits = graph.places().filter(place => graph.accepts(group, place));
-      if (fits.length === 0) {
-        toast.add({ title: t('network.topology.noJoinable'), type: 'warning' });
-        return;
-      }
-      const section = (kind: Place['kind'], head: string): MenuEntry[] => {
-        const found = fits.filter(place => place.kind === kind);
-        if (found.length === 0) return [];
-        return [{ head }, ...found.map(place => ({ label: place.name, trail: metaOf(model, place), value: place.id }))];
-      };
-      openMenu(anchor, {
-        entries: [...section('fleet', t('network.topology.kind.mine')), ...section('imported', t('network.topology.kind.imported'))],
-        label: t('network.panel.addMember'),
-        onPick: member => joinInto(member, id),
-      });
-    },
-    addSet: (anchor, line) => openMenu(anchor, {
-      checked: new Set([...line.sets, ...(line.rest ? [REST] : [])]),
-      entries: setEntries(line.unit, line.to, line.rest),
-      label: t('network.panel.addSet'),
-      onPick: (value) => {
-        if (value === REST) {
-          if (line.rest) toast.add({ title: t('network.topology.restNeedsWay'), type: 'warning' });
-          else if (commit(setRest(graph.plan, line.unit, line.target))) onPick({ key: line.key, kind: 'line' });
-          return;
-        }
-        const next = line.sets.includes(value)
-          ? dropSet(graph.plan, line.unit, value)
-          : routeSet(graph.plan, line.unit, value, line.target);
-        if (commit(next)) openLine(next, line.key);
-      },
-    }),
-    apply: next => commit(next),
-    conflicts,
-    dropSet: (unit, set) => {
-      const line = graph.ruled(unit).find(each => each.sets.includes(set));
-      const next = dropSet(graph.plan, unit, set);
-      if (commit(next) && line) openLine(next, line.key);
-    },
-    graph,
-    joinMenu: (anchor, id) => {
-      const place = graph.place(id)!;
-      const groups = graph.plan.groups.filter(group => graph.accepts(group, place));
-      openMenu(anchor, {
-        entries: [
-          ...groups.map(group => ({ icon: <GroupIcon />, label: group.name, trail: t('network.topology.groupTrail', { count: group.members.length, mode: t(`network.topology.mode.${group.mode}`) }), value: group.id })),
-          ...(groups.length > 0 ? [{ separator: true as const }] : []),
-          { icon: <GroupIcon />, label: t('network.topology.newGroup'), value: NEW_GROUP },
-        ],
-        label: t('network.panel.joinGroup'),
-        onPick: (value) => {
-          if (value !== NEW_GROUP) return joinInto(id, value);
-          const name = nextGroupName();
-          const group = newGroupID();
-          if (!commit(groupFrom(graph.plan, catalog, id, name, group))) return;
-          include(group, positions.get(id));
-          onPick({ id: group, kind: 'node' });
-          toast.add({ title: t('network.topology.grouped', { group: name, node: place.name }), type: 'success' });
-        },
-      });
-    },
-    leave: (group, member) => {
-      const next = leave(graph.plan, group, member);
-      if (!commit(next)) return;
-      const box = positions.get(group);
-      include(member, box ? { x: box.x, y: box.y + sheet.cardHeight(group) + 32 } : undefined);
-      toast.add({ title: t('network.topology.left', { group: graph.nameOf(group), node: graph.nameOf(member) }), type: 'success' });
-    },
-    menu: (anchor, spec) => openMenu(anchor, spec),
-    model,
-    moveLine: (line, target, follow) => moveLineTo(line, target, !follow),
-    pick: onPick,
-    reorder: (unit, from, to) => {
-      if (from !== to) commit(reorderLine(graph.plan, unit, from, to));
-    },
-    closeRoute: onCloseRoute,
-    setRest: (unit, target) => commit(setRest(graph.plan, unit, target)),
-    totals,
-    ungroup: (id) => {
-      const group = graph.group(id)!;
-      const result = ungroup(graph.plan, id);
-      if (!commit(result.plan)) return;
-      for (const member of group.members) include(member);
-      if (kept && result.first && kept.has(id)) setKept(new Map(kept).set(result.first, kept.get(id)!));
-      onPick(result.first ? { id: result.first, kind: 'node' } : null);
-      toast.add({ title: t('network.topology.ungrouped', { group: group.name }), type: 'success' });
-    },
-    unlink: (line) => {
-      if (line.sets.length === 0 && line.target === DIRECT) {
-        remove(line.to);
-        onPick(null);
-        return;
-      }
-      const next = unlink(graph.plan, line.unit, line.target);
-      if (!commit(next)) return;
-      openLine(next, line.key);
-      toast.add({
-        title: line.sets.length > 0
-          ? t('network.topology.unlinked', { count: line.sets.length, from: nameOf(line.unit), to: nameOf(line.to) })
-          : t(line.target === REJECT ? 'network.topology.unlinkedRest' : 'network.topology.removedExit', {
-              from: nameOf(line.unit), to: nameOf(line.to),
-            }),
-        type: 'success',
-      });
-    },
+  const openCard = (event: MouseEvent, id: string) => {
+    if (wire) return connect(wire, id);
+    if (toggle(event, id)) return;
+    clear();
+    const line = terminals.get(id);
+    if (line) return openLine(event, line.key);
+    if (stubOf(id)) return connectTerminal(id);
+    onPick(pick?.kind === 'node' && pick.id === id ? null : { id, kind: 'node' });
   };
-
-  function joinInto(id: string, into: string) {
-    const name = graph.group(into) ? graph.nameOf(into) : nextGroupName();
-    const group = newGroupID();
-    const result = join(graph.plan, catalog, id, into, name, group);
-    if (!new RoutingGraph(result.plan, catalog).acyclic()) {
-      toast.add({ title: t('network.topology.joinLoop'), type: 'warning' });
+  const libraryID = (value: string) => value === DIRECT || value === REJECT ? newTerminalID(value) : value;
+  const addToSheet = (id: string, box?: Box) => {
+    clear();
+    if (on.has(id)) {
+      onPick({ id, kind: 'node' });
+      if (pick?.kind === 'node' && pick.id === id) camera.locate(id);
       return;
     }
-    draft.edit(() => result.plan);
-    include(result.group, positions.get(into));
-    onPick({ id: result.group, kind: 'node' });
-    toast.add({ title: t('network.topology.joined', { group: name, node: graph.nameOf(id) }), type: 'success' });
-  }
-
-  /** Whether a card may be dropped on another to group them: nodes of one kind, or a group that takes it. */
-  const joinable = (id: string, other: string | null): other is string => {
-    if (!other || other === id) return false;
-    const place = graph.place(id);
-    const target = graph.place(other);
-    if (!place || !target || (place.kind !== 'fleet' && place.kind !== 'imported')) return false;
-    return target.kind === 'group' ? graph.accepts(target.group!, place) : target.kind === place.kind;
+    if (!box) camera.revealRef.current = id;
+    else camera.navigate();
+    draft.edit(current => place(current, { include: [id], positions: box ? new Map(positions).set(id, box) : kept }));
   };
 
-  // ---------- presses on the sheet ----------
-  const local = (event: PointerEvent): [number, number] => {
-    const [px, py] = canvasPoint(boxRef.current!, event);
-    const { k, x, y } = cameraRef.current;
-    return [(px - x) / k, (py - y) / k];
+  // Only an explicit drop on a compatible group changes membership.
+  const groupAt = (event: globalThis.MouseEvent | TouchEvent, id: string) => {
+    const pointer = 'changedTouches' in event ? event.changedTouches[0]! : event;
+    const node = graph.place(id);
+    if (!node || (node.kind !== 'fleet' && node.kind !== 'imported')) return null;
+    const under = document.elementsFromPoint(pointer.clientX, pointer.clientY);
+    for (const element of under) {
+      if (element.hasAttribute('data-overlay')) return null;
+      const target = element.getAttribute('data-card');
+      if (!target || target === id) continue;
+      const group = graph.group(target);
+      return group && graph.accepts(group, node) ? target : null;
+    }
+    return null;
+  };
+  const drop = (event: globalThis.MouseEvent | TouchEvent, moved: Positions | null) => {
+    setJoining(null);
+    if (!moved) return false;
+    const pointer = 'changedTouches' in event ? event.changedTouches[0]! : event;
+    if (!dropTarget(pointer)) return false;
+    const first = moved.keys().next().value!;
+    const group = moved.size === 1 && groupAt(event, first);
+    if (group) {
+      clear();
+      joinInto(first, group);
+      return false;
+    }
+    if (!selectedCards.has(first) && (count || (pick && inspect !== first))) clear();
+    const next = new Map(positions);
+    for (const [id, point] of moved) next.set(id, point);
+    camera.navigate();
+    draft.edit(current => ({ ...current, kept: next }));
+    return true;
   };
   const gestureRef = useRef<AbortController | null>(null);
   useEffect(() => () => gestureRef.current?.abort(), []);
@@ -772,9 +376,8 @@ export function TopologyView({
     gestureRef.current = null;
     eatClickRef.current = true;
     setPreview(null);
-    setMoves(null);
+    setRanking(null);
     setWire(null);
-    setWireShown(false);
     setHover(null);
     if (boxRef.current) boxRef.current.style.cursor = '';
   };
@@ -800,93 +403,55 @@ export function TopologyView({
     }, { signal });
     window.addEventListener('blur', cancelGesture, { signal });
   };
-  const cardAt = (target: Element | null) => {
-    const element = target?.closest<HTMLElement>('[data-card],[data-stub]');
-    return element?.dataset.card ?? element?.dataset.stub ?? null;
-  };
-  // Drops on the library or inspector leave the sheet unchanged.
-  const dropTarget = (event: PointerEvent) => {
-    const target = document.elementFromPoint(event.clientX, event.clientY);
+
+  function dropTarget(pointer: { clientX: number; clientY: number }) {
+    const target = document.elementFromPoint(pointer.clientX, pointer.clientY);
     if (!target || !boxRef.current?.contains(target) || target.closest('[data-overlay]')) return null;
     return target;
-  };
-  const cardUnder = (event: PointerEvent) => cardAt(dropTarget(event));
+  }
 
-  const startWire = (from: string, line?: Line): Wire => {
-    const targets = [...on, ...lines.filter(each => stubOf(each.to)).map(each => each.to)];
-    const ok = new Set(targets.filter(id => id !== line?.to && (id.startsWith('pending:') || !graph.why(from, id))));
-    return { from, line: line?.key, ok, over: null };
-  };
-  const finishWire = (current: Wire, over: string | null) => {
-    setWire(null);
-    setHover(null);
-    if (!over || !current.ok.has(over) || !on.has(current.from) || !graph.routes(current.from)) {
-      setWireShown(false);
-      const why = over && graph.why(current.from, over);
-      if (why && why !== 'self') toast.add({ title: t(`network.topology.why.${why}`), type: 'warning' });
-      return;
-    }
-    if (current.line) {
-      setWireShown(false);
-      moveLineTo(graph.line(current.line)!, over);
-      return;
-    }
-    const escaped = CSS.escape(over);
-    const anchor = sheetRef.current!.querySelector(`[data-card-head="${escaped}"],[data-stub="${escaped}"]`)!;
-    lineMenu(anchor, current.from, over);
-  };
-
-  const removeCard = (id: string) => {
-    remove(id);
-    if (pick?.kind === 'node' && pick.id === id) onPick(null);
-  };
-
-  const addToSheet = (id: string, box?: Box) => {
-    setWire(null);
-    onCloseRoute();
-    if (on.has(id)) {
-      onPick({ id, kind: 'node' });
-      return;
-    }
-    onPick(null);
-    include(id);
-    if (box) {
-      instantRef.current = true;
-      cameraRef.current.fitted = true;
-      backRef.current = null;
-      setKept(new Map(positions).set(id, box));
-    } else {
-      window.setTimeout(() => fitRef.current(true, id), 0);
-    }
-  };
-  const libraryID = (value: string) => {
-    if (value !== DIRECT && value !== REJECT) return value;
-    let i = 1;
-    while (keep.has(stubID(`pending:${i}`, value))) i++;
-    return stubID(`pending:${i}`, value);
-  };
-  const connectTerminal = (id: string) => {
-    const sources = [...on].filter(unit => graph.routes(unit));
-    if (!sources.length) {
-      toast.add({ title: t('network.topology.needSource'), type: 'info' });
-      return;
-    }
-    const anchor = sheetRef.current!.querySelector(`[data-stub="${id}"]`)!;
-    if (sources.length === 1) return lineMenu(anchor, sources[0]!, id);
-    const label = t('network.topology.chooseSource');
-    openMenu(anchor, {
-      entries: [{ head: label }, ...sources.map(unit => ({ label: nameOf(unit), value: unit }))],
-      label,
-      onPick: unit => lineMenu(anchor, unit, id),
+  // Reordering is an explicit gesture between labels of the same source.
+  // Their visual order can differ from priority after moving a card.
+  const startOrder = (event: ReactPointerEvent) => {
+    if (event.button || event.shiftKey || event.metaKey || event.ctrlKey || selecting || wire) return;
+    const label = (event.target as Element).closest<HTMLElement>('[data-label]');
+    if (!label) return;
+    const line = byKey.get(label.dataset.label!);
+    if (!line?.sets.length || graph.catalog.issues?.has(line.unit)) return;
+    const siblings = lines.filter(other => other.unit === line.unit && other.sets.length);
+    if (siblings.length < 2) return;
+    const targets = siblings.map((other) => {
+      const element = sheetRef.current!.querySelector(`[data-label="${CSS.escape(other.key)}"]`)!;
+      return { other, box: element.getBoundingClientRect() };
+    });
+    const over = (pointer: PointerEvent) => targets.find(({ box }) =>
+      pointer.clientX >= box.left && pointer.clientX <= box.right
+      && pointer.clientY >= box.top - 6 && pointer.clientY <= box.bottom + 6)?.other;
+    let moved = false;
+    let target: Line | undefined;
+    track(event, (move) => {
+      if (!moved && Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) < 4) return;
+      const next = over(move);
+      if (moved && target === next) return;
+      moved = true;
+      target = next;
+      setRanking({ key: line.key, target: next?.key });
+    }, (end) => {
+      if (!moved) return;
+      eatClickRef.current = true;
+      setRanking(null);
+      const to = over(end);
+      if (to && dropTarget(end)) actions.reorder(line.unit, line.index, to.index);
     });
   };
+
   const startPlacement = (event: ReactPointerEvent<HTMLButtonElement>, value: string, onDrag: () => void) => {
     if (gestureRef.current) return;
     const id = libraryID(value);
     const x0 = event.clientX;
     const y0 = event.clientY;
     const dropBox = (move: PointerEvent) => {
-      const [x, y] = local(move);
+      const { x, y } = camera.at(move);
       return { x: x - widthOf(id) / 2, y: y - heightOf(sheet, id) / 2 };
     };
     let moved = false;
@@ -894,193 +459,43 @@ export function TopologyView({
       if (!moved && Math.hypot(move.clientX - x0, move.clientY - y0) < 4) return;
       if (!moved) onDrag();
       moved = true;
-      const other = cardUnder(move);
-      const into = joinable(id, other) ? other : null;
-      setPreview({ id, into, scale: cameraRef.current.k, x: move.clientX, y: move.clientY });
+
+      setPreview({ id, into: groupAt(move, id), scale: camera.scale(), x: move.clientX, y: move.clientY });
     }, (end) => {
       if (!moved) return;
       eatClickRef.current = true;
       setPreview(null);
       const under = dropTarget(end);
       if (!under) return;
-      const into = cardAt(under);
-      if (!into) addToSheet(id, dropBox(end));
-      else if (joinable(id, into)) joinInto(id, into);
+
+      const into = groupAt(end, id);
+      if (into) joinInto(id, into);
+      else if (!under.closest('[data-card],[data-stub]')) addToSheet(id, dropBox(end));
       else toast.add({ title: t('network.topology.incompatibleGroup'), type: 'warning' });
     });
   };
+  function tidy() {
+    setAnchor(null);
+    if (kept) {
+      camera.revealRef.current = CLIENT;
+      draft.edit(current => ({ ...current, kept: null }));
+    } else {
+      camera.fit();
+    }
+  }
 
   useImperativeHandle(controls, () => ({
-    home: () => fit(true),
+    home: () => camera.fit(),
     tidy,
-    zoomIn: () => zoom(1.25),
-    zoomOut: () => zoom(0.8),
+    zoomIn: () => camera.zoom(1.25),
+    zoomOut: () => camera.zoom(0.8),
     place: value => addToSheet(libraryID(value)),
     startPlacement,
     createGroup: () => {
-      const id = newGroupID();
-      if (!commit(addGroup(graph.plan, nextGroupName(), id))) return;
-      setWire(null);
-      onCloseRoute();
-      include(id);
-      broughtRef.current = id;
-      onPick({ id, kind: 'node' });
+      clear();
+      createGroup();
     },
   }));
-
-  const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const target = event.target as Element;
-    // A menu's press bubbles here through its portal; only the sheet's own count.
-    if (gestureRef.current || event.button !== 0 || !event.currentTarget.contains(target)) return;
-    if (target.closest('[data-overlay],[data-hit],[data-fold],[data-remove]')) return;
-    if (wire && target.closest('[data-card],[data-stub]')) return;
-    // What is taken is where it will stay.
-    if (tween) {
-      cancelAnimationFrame(tweenRef.current);
-      setTween(null);
-    }
-    const label = target.closest<HTMLElement>('[data-label]');
-    const port = target.closest<HTMLElement>('[data-port]');
-    const card = target.closest<HTMLElement>('[data-card],[data-stub]');
-    const [x0, y0] = [event.clientX, event.clientY];
-
-    if (label) {
-      // A label dragged up or down changes when its line is tried; a click opens the line.
-      const line = graph.line(label.dataset.label!);
-      const ruled = line ? graph.ruled(line.unit) : [];
-      const from = ruled.findIndex(each => each.key === line?.key);
-      if (!line || from < 0 || ruled.length < 2) return;
-      const box = drawn.get(line.key)!.label;
-      const stub = stubOf(line.to) ? display.get(line.to) : undefined;
-      let moved = false;
-      track(event, (move) => {
-        const dy = (move.clientY - y0) / cameraRef.current.k;
-        if (!moved && Math.abs(move.clientY - y0) < 4) return;
-        moved = true;
-        setHover(line.key);
-        const at = new Map<string, Box>([[labelID(line.key), { ...box, y: box.y + dy }]]);
-        if (stub) at.set(line.to, { ...stub, y: stub.y + dy });
-        setMoves({ at, id: labelID(line.key), join: null });
-      }, (end) => {
-        if (!moved) return;
-        eatClickRef.current = true;
-        const y = box.y + (end.clientY - y0) / cameraRef.current.k;
-        const to = ruled.filter(each => each.key !== line.key && drawn.get(each.key)!.label.y < y).length;
-        setMoves(null);
-        setHover(null);
-        if (to !== from) commit(reorderLine(graph.plan, line.unit, from, to));
-      });
-      return;
-    }
-
-    if (port) {
-      // A press picks a source. A drag draws from that source all the way to its target.
-      const unit = port.dataset.port!;
-      const line = port.dataset.line ? graph.line(port.dataset.line) : undefined;
-      const start = display.get(unit)!;
-      const a: [number, number] = [start.x + CW, start.y + sheet.cardHeight(unit) / 2];
-      let current = startWire(unit, line);
-      let moved = false;
-      track(event, (move) => {
-        if (!moved && Math.hypot(move.clientX - x0, move.clientY - y0) < 4) return;
-        if (!moved) {
-          moved = true;
-          setHoverNode(null);
-          setHover(line?.key ?? null);
-          setWire(current);
-          setWireShown(true);
-        }
-        const over = cardUnder(move);
-        const target = over && current.ok.has(over) ? display.get(over) : null;
-        const end: [number, number] = target ? [target.x, target.y + heightOf(sheet, over!) / 2] : local(move);
-        wireRef.current?.setAttribute('d', `M${a[0]} ${a[1]}${curveTo(a, end).d}`);
-        if (over !== current.over) {
-          current = { ...current, over };
-          setWire(current);
-        }
-      }, (end) => {
-        if (!moved) return;
-        eatClickRef.current = true;
-        finishWire(current, cardUnder(end));
-      });
-      return;
-    }
-
-    if (card) {
-      // A card moves with its labels and its own direct and reject; dropped on another it groups with it.
-      const id = card.dataset.stub ?? card.dataset.card!;
-      const carried = lines.filter(line => line.unit === id)
-        .flatMap(line => [labelID(line.key), ...(stubOf(line.to) ? [line.to] : [])]);
-      const own = [id, ...carried]
-        .flatMap((key) => {
-          const box = display.get(key);
-          return box ? [[key, box] as const] : [];
-        });
-      let moved = false;
-      let aim: string | null = null;
-      let shift: [number, number] = [0, 0];
-      track(event, (move) => {
-        const { k } = cameraRef.current;
-        const dx = (move.clientX - x0) / k;
-        const dy = (move.clientY - y0) / k;
-        if (!moved && Math.hypot(dx, dy) * k < 4) return;
-        moved = true;
-        shift = [dx, dy];
-        const over = card.dataset.stub ? null : cardUnder(move);
-        aim = joinable(id, over) ? over : null;
-        setHover(null);
-        const at = new Map(own.map(([key, box]) => [key, { ...box, x: box.x + dx, y: box.y + dy }]));
-        setHoverNode(null);
-        setMoves({ at, id, join: aim });
-      }, (end) => {
-        if (!moved) return;
-        eatClickRef.current = true;
-        setMoves(null);
-        if (!dropTarget(end)) return;
-        if (aim) {
-          joinInto(id, aim);
-          return;
-        }
-        instantRef.current = true;
-        const dropped = own.map(([key, box]) => [key, { ...box, x: box.x + shift[0], y: box.y + shift[1] }] as const);
-        setKept(new Map([...positions, ...dropped]));
-      });
-      return;
-    }
-
-    // The floor moves the view; a click on it closes what is open, except a trace.
-    const from = { ...cameraRef.current };
-    let moved = false;
-    const box = boxRef.current!;
-    track(event, (move) => {
-      const dx = move.clientX - x0;
-      const dy = move.clientY - y0;
-      if (!moved && Math.hypot(dx, dy) <= 3) return;
-      if (!moved) {
-        cancelAnimationFrame(glideRef.current);
-        goalRef.current = null;
-        backRef.current = null;
-        box.style.cursor = 'grabbing';
-      }
-      moved = true;
-      cameraRef.current.x = from.x + dx;
-      cameraRef.current.y = from.y + dy;
-      apply();
-    }, () => {
-      box.style.cursor = '';
-      if (moved) return;
-      if (wire) setWire(null);
-      if (pick) onPick(null);
-      if (route?.kind === 'set') onCloseRoute();
-    });
-  };
-
-  const pointerOver = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'touch' || wire || moves || !event.currentTarget.contains(event.target as Node)) return;
-    const key = (event.target as Element).closest<HTMLElement>('[data-line]')?.dataset.line ?? null;
-    if (key !== hover) setHover(key);
-    setHoverNode((event.target as Element).closest<HTMLElement>('[data-card]')?.dataset.card ?? null);
-  };
 
   // ---------- keys ----------
   useEffect(() => {
@@ -1096,28 +511,29 @@ export function TopologyView({
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
       const mod = event.metaKey || event.ctrlKey;
-      if (mod && !event.altKey && event.key.toLowerCase() === 'z') {
-        event.preventDefault();
+
+      if (event.altKey || event.isComposing || cleanup || menu) return;
+      const key = event.key.toLowerCase();
+      if (mod && key === 'z') {
         if (event.shiftKey) draft.redo();
         else draft.undo();
-      } else if (mod || event.altKey) {
-        // Other shortcuts belong to the browser and the shell.
-      } else if (event.key === 'Escape' && wire) {
-        setWire(null);
-        setWireShown(false);
-      } else if (event.key === 'Escape' && (pick || route)) {
-        onPick(null);
-        onCloseRoute();
-      } else if ((event.key === 'Delete' || event.key === 'Backspace') && pick?.kind === 'line') {
-        const line = graph.line(pick.key);
-        if (line) actions.unlink(line);
+      } else if (mod && key === 'y') {
+        draft.redo();
+      } else if (mod && key === 'a') {
+        selectAll();
+      } else if (mod) {
+        return;
+      } else if (event.key === 'Escape' && (wire || pick || route || count || selecting)) {
+        clear();
+      } else if ((event.key === 'Delete' || event.key === 'Backspace') && (pick || count)) {
+        removeSelected();
       } else if (event.key === '0') {
-        fit(true);
+        camera.fit();
       } else if (event.key === '+' || event.key === '=') {
-        zoom(1.25);
+        camera.zoom(1.25);
       } else if (event.key === '-') {
-        zoom(0.8);
-      } else if (event.key === 't') {
+        camera.zoom(0.8);
+      } else if (key === 't') {
         tidy();
       } else {
         return;
@@ -1134,7 +550,7 @@ export function TopologyView({
     const heads = [...sheetRef.current!.querySelectorAll<HTMLButtonElement>('[data-card-head]')];
     const index = heads.indexOf(event.currentTarget);
     event.preventDefault();
-    const where = (head: HTMLElement) => display.get(head.dataset.cardHead!) ?? { x: 0, y: 0 };
+    const where = (head: HTMLElement) => positions.get(head.dataset.cardHead!) ?? { x: 0, y: 0 };
     const here = where(heads[index]!);
     let next: HTMLButtonElement | undefined;
     if (event.key === 'Home' || event.key === 'End') {
@@ -1164,110 +580,94 @@ export function TopologyView({
     // Left to the browser, the floor would scroll away with all that stands on it: the view moves instead.
     next.focus({ preventScroll: true });
     const id = next.dataset.cardHead!;
-    const box = positions.get(id);
-    const floor = boxRef.current;
-    if (!box || !floor) return;
-    const { k, x, y } = goalRef.current ?? cameraRef.current;
-    const wide = floor.clientWidth >= 640;
-    const right = floor.clientWidth - (wide && panelOpen ? PANEL_SPACE : 0) - 16;
-    const bottom = floor.clientHeight * (wide || !panelOpen ? 1 : 0.54) - 72;
-    const into = (at: number, size: number, from: number, to: number) =>
-      Math.max(from - at, Math.min(0, to - at - size));
-    const dx = into(box.x * k + x, widthOf(id) * k, 16, right);
-    const dy = into(box.y * k + y, heightOf(sheet, id) * k, 64, bottom);
-    if (!dx && !dy) return;
-    backRef.current = null;
-    moveTo({ k, x: x + dx, y: y + dy }, true);
+
+    camera.locate(id);
   };
 
-  // ---------- drawing ----------
-  const focus = useMemo(() => {
-    if (moves || wire || preview) return null;
-    if (lit) return lit;
-    if (hover) return lineFocus(lines, hover);
-    return hoverNode ? nodeFocus(lines, hoverNode) : null;
-  }, [hover, hoverNode, lines, lit, moves, wire, preview]);
-  const hard = focus !== null;
   const connected = new Set(lines.flatMap(line => [line.unit, line.to]));
+  const outgoing = new Set(lines.map(line => line.unit));
   const roving = pick?.kind === 'node' && on.has(pick.id) ? pick.id : on.values().next().value;
-  const handle = !wire && !moves ? (hover ?? (pick?.kind === 'line' ? pick.key : null)) : null;
-  const handleAt = handle ? drawn.get(handle)?.end : undefined;
-  const handleLine = handle ? lines.find(line => line.key === handle) : undefined;
-  const toggleLine = (key: string) => onPick(pick?.kind === 'line' && pick.key === key ? null : { key, kind: 'line' });
-  const lineText = (line: Line) => {
-    const carried = [...line.sets.map(set => model.sets.get(set)?.name ?? set), ...(line.rest ? [t(line.count === 1 && line.sets.length === 0 ? 'network.topology.allTraffic' : 'network.topology.restTraffic')] : [])]
-      .join(t('common.listSeparator'));
-    const text = t('network.topology.lineText', { sets: carried, target: nameOf(line.to) });
-    return line.sets.length > 0 && line.count > 1 ? t('network.topology.lineNth', { index: line.index + 1, text }) : text;
-  };
-  const translate = (box: Box | undefined) => ({ transform: `translate(${(box?.x ?? 0).toFixed(1)}px,${(box?.y ?? 0).toFixed(1)}px)` });
-
   const renderCard = (id: string, ghost = false) => {
     const end = stubOf(id)?.end;
-    const style = translate(ghost ? undefined : at(id));
     const canRemove = !ghost && !wire && !connected.has(id) && keep.has(id);
-    const onRemove = canRemove ? () => removeCard(id) : undefined;
+    const onRemove = canRemove ? () => remove(new Set([id]), new Set()) : undefined;
+    const pressed = selectedCards.has(id) || (pick?.kind === 'node' && pick.id === id);
+    const refused = !!wire && wire !== id && !canConnect(wire, id);
+    const dim = !ghost && !!focus && !focus.places.has(id);
     if (end) {
+      const line = terminals.get(id);
+      const label = line ? `${nameOf(line.unit)}, ${lineText(line)}` : nameOf(id);
       return (
         <Stub
-          aim={wire?.over === id}
+          dim={dim || refused}
           id={id}
-          key={id}
           kind={end}
-          label={nameOf(id)}
-          onClick={() => connectTerminal(id)}
+          label={label}
+          line={line}
+          onClick={event => openCard(event, id)}
           onRemove={onRemove}
-          style={style}
+          pressed={pressed || (pick?.kind === 'line' && pick.key === line?.key)}
         />
       );
     }
-    const place = graph.place(id);
-    if (!place) return null;
-    const join = moves?.join === id || preview?.into === id;
-    let joinHint: string | null = null;
-    if (join) {
-      joinHint = graph.group(id)
-        ? t('network.topology.joinGroup', { group: place.name })
-        : t('network.topology.joinNew', { node: graph.nameOf(moves?.id ?? preview!.id) });
-    }
+    const node = graph.place(id);
+    if (!node) return null;
+    const join = joining === id || preview?.into === id;
     return (
       <Card
-        aim={join || (wire?.over === id && wire.ok.has(id))}
+        aim={join}
         collapsed={collapsed.has(id)}
-        dim={focus !== null && !focus.places.has(id)}
-        dragging={ghost || moves?.id === id}
-        exit={graph.isExit(id) && place.group?.members.length !== 0 && !lines.some(line => line.unit === id)}
-        joinHint={joinHint}
-        key={id}
+        dim={dim}
+        dragging={ghost}
+        exit={!node.issue && graph.isExit(id) && node.group?.members.length !== 0 && !outgoing.has(id)}
+        joinHint={join ? t('network.topology.joinGroup', { group: node.name }) : null}
         model={model}
-        nameOf={member => graph.nameOf(member)}
-        connecting={wire?.from === id}
-        onConnect={() => {
-          onPick(null);
-          onCloseRoute();
-          const current = startWire(id);
-          if (current.ok.size) setWire(current);
-          else toast.add({ title: t('network.topology.needTarget'), type: 'info' });
-        }}
+        graph={graph}
+        connecting={wire === id}
+        onConnect={() => wire === id ? clear() : source(id)}
         onRemove={onRemove}
         onKeyDown={cardKeys}
         onToggle={() => {
           const next = new Set(collapsed);
-          if (next.has(id)) next.delete(id);
-          else next.add(id);
-          setAnchor({ id, y: display.get(id)!.y });
+          if (!next.delete(id)) next.add(id);
+          setAnchor({ id, y: positions.get(id)!.y });
           setCollapsed(next);
         }}
-        onOpen={() => onPick(pick?.kind === 'node' && pick.id === id ? null : { id, kind: 'node' })}
-        place={place}
-        pressed={pick?.kind === 'node' && pick.id === id}
-        refused={wire !== null && !wire.ok.has(id) && id !== wire.from}
-        routes={graph.routes(id)}
-        style={style}
+        onOpen={event => openCard(event, id)}
+        place={node}
+        pressed={pressed}
+        refused={refused}
+        routes={!ghost && !node.issue && graph.routes(id)}
         tabIndex={id === roving ? 0 : -1}
       />
     );
   };
+
+  const nodes = [...cards].map(id => placeNode(
+    id, sheet, positions, renderCard(id), selectedCards.has(id) || (pick?.kind === 'node' && pick.id === id), inlets.get(id),
+  ));
+  const ordered = new Set([...outgoing].filter(unit =>
+    graph.ruled(unit).length > 1 && !graph.catalog.issues?.has(unit)));
+  const edges = lines.map((line) => {
+    const pressed = selectedLines.has(line.key) || (pick?.kind === 'line' ? pick.key === line.key : !pick && !!lit?.lines.has(line.key));
+    const lighted = focus?.lines.has(line.key) ?? false;
+    return routeEdge({
+      line, model, pressed, label: `${nameOf(line.unit)}, ${lineText(line)}`,
+      course: courses.get(line.key)!,
+      reorderable: line.sets.length > 0 && ordered.has(line.unit),
+      rank: !!kept || !!ranking,
+      drop: ranking?.target === line.key && ranking.key !== line.key,
+      links: lineLinks.get(line.key) ?? [],
+      conflict: dead.has(line.key),
+      invalid: !!(graph.catalog.issues?.has(line.unit) || graph.catalog.issues?.has(line.target)
+        || line.sets.some(id => graph.catalog.missingSets?.has(id))),
+      dim: !!focus && !lighted, lit: lighted || pressed,
+      onOpen: event => openLine(event, line.key),
+    });
+  });
+  const groupKinds = new Set([...selectedCards].map(id => graph.place(id)?.kind));
+  const canGroup = selectedCards.size > 1 && !selectedLines.size && groupKinds.size === 1
+    && (groupKinds.has('fleet') || groupKinds.has('imported')) && ![...selectedCards].some(id => graph.catalog.issues?.has(id));
 
   return (
     <div
@@ -1281,6 +681,11 @@ export function TopologyView({
         event.preventDefault();
       }}
     >
+
+      <div
+        aria-hidden
+        className='pointer-events-none absolute inset-0 [background-image:radial-gradient(circle_at_1px_1px,color-mix(in_oklab,var(--color-map-line)_13%,transparent)_1px,transparent_1.5px)] [background-position:var(--grid-x,0px)_var(--grid-y,0px)] [background-size:var(--grid-size,24px)_var(--grid-size,24px)]'
+      />
       <TopologyDock
         empty={empty}
         graph={graph}
@@ -1305,163 +710,117 @@ export function TopologyView({
         </div>,
         document.body,
       )}
+
       <div
-        className={cn(
-          'min-w-0 flex-1 cursor-grab touch-none select-none',
-          wire && '[&_[data-label]]:pointer-events-none [&_[data-port]]:pointer-events-none [&_[data-hit]]:pointer-events-none [&_[data-card]_button]:cursor-crosshair',
-          preview && 'cursor-grabbing',
-        )}
-        onClickCapture={(event) => {
-          if (!wire || !sheetRef.current?.contains(event.target as Node)) return;
-          const id = cardAt(event.target as Element);
-          if (!id) return;
-          event.preventDefault();
-          event.stopPropagation();
-          finishWire(wire, id);
+        className={cn('@container relative min-w-0 flex-1 select-none', preview && 'cursor-grabbing')}
+        ref={boxRef}
+        onPointerOver={(event) => {
+          if (event.pointerType === 'touch' || wire || event.buttons || !sheetRef.current?.contains(event.target as Node)) return;
+          const target = event.target as Element;
+          setHover(target.closest<HTMLElement>('[data-line]')?.dataset.line ?? null);
+          setHoverNode(target.closest<HTMLElement>('[data-card]')?.dataset.card ?? null);
         }}
-        onPointerDown={pointerDown}
         onPointerLeave={() => {
           setHover(null);
           setHoverNode(null);
         }}
-        onPointerOver={pointerOver}
-        ref={boxRef}
       >
-        {/* The grid spans the canvas. The camera uses only the space beside the library. */}
         <div
-          aria-hidden
-          className='pointer-events-none absolute inset-0 [background-image:radial-gradient(circle_at_1px_1px,color-mix(in_oklab,var(--color-map-line)_13%,transparent)_1px,transparent_1.5px)] [background-position:calc(var(--grid-origin,0px)+var(--grid-x,0px))_var(--grid-y,0px)] [background-size:var(--grid-size,24px)_var(--grid-size,24px)]'
-        />
-        <div className='@container relative h-full'>
-          <div aria-label={t('network.topology.cards')} className='absolute top-0 left-0 h-0 w-0 origin-top-left' ref={sheetRef} role='group'>
-            {/* Uncapped inline: the base styles would cap the image at its parent's zero width. */}
-            <svg aria-hidden='true' className='pointer-events-none absolute top-0 left-0 overflow-visible' height='1' style={{ maxWidth: 'none' }} width='1'>
-              <defs>
-                {(['line', 'warning', 'accent'] as const).map(kind => (
-                  <marker id={`topology-arrow-${kind}`} key={kind} markerHeight='7' markerUnits='userSpaceOnUse' markerWidth='7' orient='auto-start-reverse' refX='7' refY='4' viewBox='0 0 8 8'>
-                    <path d='M0 0.5L8 4L0 7.5z' style={{ fill: { accent: 'var(--color-primary)', line: 'var(--color-map-line)', warning: 'var(--color-warning)' }[kind] }} />
-                  </marker>
-                ))}
-              </defs>
-              {lines.map((line) => {
-                const path = drawn.get(line.key);
-                if (!path) return null;
-                const links = lineLinks.get(line.key) ?? [];
-                const broken = links.some(link => link.broken);
-                const lighted = focus?.lines.has(line.key) ?? false;
-                const soft = !lit && hover === line.key;
-                const rate = links.reduce((sum, link) => ({
-                  download: sum.download + (link.rate?.download ?? 0),
-                  upload: sum.upload + (link.rate?.upload ?? 0),
-                }), { download: 0, upload: 0 });
-                let marker = 'line';
-                if (broken) marker = 'warning';
-                else if (lighted || soft) marker = 'accent';
-                return (
-                  <g key={line.key}>
-                    <path
-                      className={cn(
-                        'fill-none [stroke-linecap:round] [stroke-linejoin:round] transition-opacity duration-150 ease-out',
-                        broken ? '[stroke:var(--color-warning)] [stroke-dasharray:3_5]' : '[stroke:var(--color-map-line)]',
-                        lighted || soft ? 'opacity-95' : 'opacity-60',
-                        (lighted || soft) && !broken && '[stroke:var(--color-primary)]',
-                        hard && !lighted && !soft && 'opacity-10',
-                      )}
-                      d={path.d}
-                      data-line-path={line.key}
-                      markerEnd={`url(#topology-arrow-${marker})`}
-                      strokeWidth={(lighted || soft ? 2 : 1.5) + loadWidth(rate)}
-                    />
-                    <path
-                      className='pointer-events-auto cursor-pointer fill-none [stroke-width:12] [stroke:transparent]'
-                      d={path.d}
-                      data-hit
-                      data-line={line.key}
-                      onClick={() => toggleLine(line.key)}
-                    />
-                  </g>
-                );
-              })}
-              <path
-                className={cn('fill-none [stroke-dasharray:5_4] [stroke:var(--color-primary)]', !wireShown && 'hidden')}
-                markerEnd='url(#topology-arrow-accent)'
-                ref={wireRef}
-                strokeWidth={1.75}
-              />
-            </svg>
-            <div aria-hidden='true' className='pointer-events-none absolute top-0 left-0' ref={lightsRef} />
-            {lines.map((line) => {
-              const lighted = focus?.lines.has(line.key) ?? false;
-              const label = `${nameOf(line.unit)}, ${lineText(line)}`;
-              const open = () => toggleLine(line.key);
-              const stub = stubOf(line.to);
-              return (
-                <Fragment key={line.key}>
-                  <LineLabel
-                    conflict={dead.has(line.key)}
-                    dim={hard && !lighted}
-                    label={label}
-                    line={line}
-                    model={model}
-                    moving={moves?.id === labelID(line.key)}
-                    on={pick?.kind === 'line' ? pick.key === line.key : !pick && !!lit?.lines.has(line.key)}
-                    onClick={open}
-                    style={translate(drawn.get(line.key)?.label)}
-                  />
-                  {stub && (
-                    <Stub
-                      aim={wire?.over === line.to && wire.ok.has(line.to)}
-                      dim={(hard && !lighted) || (wire !== null && !wire.ok.has(line.to))}
-                      id={line.to}
-                      kind={stub.end}
-                      label={label}
-                      line={line}
-                      onClick={open}
-                      style={translate(at(line.to))}
-                    />
-                  )}
-                </Fragment>
-              );
-            })}
-            {[...on].map(id => renderCard(id))}
-            {handleAt && handleLine ? <LineEnd line={handleLine} x={handleAt.x} y={handleAt.y} /> : null}
-          </div>
-          {on.size === 0 && !preview && (
-            <RegionState
-              className='pointer-events-none absolute inset-0'
-              icon={Network}
-              title={t('network.topology.start')}
-            />
-          )}
-          {wire && !wireShown && (
-            <ViewBar className='absolute top-3 start-1/2 max-w-[calc(100%-7rem)] -translate-x-1/2 gap-1 rounded-xl ps-3 pe-1 text-compact' data-overlay>
-              <span className='truncate' role='status'>{t('network.topology.chooseEnd', { name: nameOf(wire.from) })}</span>
-              <IconAction label={t('common.cancel')} onClick={() => setWire(null)}><X aria-hidden /></IconAction>
-            </ViewBar>
-          )}
-          {pick || route
-            ? <TopologyPanel actions={actions} key={pick?.kind === 'line' ? pick.key : pick?.id} pick={pick} route={route} />
-            : null}
-          {menu
-            ? (
-                <PickMenu
-                  align={menu.align}
-                  anchor={menu.anchor}
-                  checked={menu.checked}
-                  entries={menu.entries}
-                  key={menu.id}
-                  label={menu.label}
-                  onClose={() => {
-                    menu.onClose?.();
-                    setMenu(value => (value?.id === menu.id ? null : value));
-                  }}
-                  onPick={menu.onPick}
-                  open
-                  value={menu.value}
-                />
-              )
-            : null}
+          aria-label={t('network.topology.cards')}
+          className={cn('absolute inset-0', ranking && '[&_*]:cursor-grabbing!')}
+          onPointerDownCapture={startOrder}
+          ref={sheetRef}
+          role='group'
+        >
+          <TopologyCanvas
+            positions={positions}
+            edges={edges}
+            nodes={nodes}
+            lightsRef={lightsRef}
+            selecting={selecting}
+            canConnect={canConnect}
+            onMove={camera.update}
+            onNavigate={() => {
+              land(lightsRef.current);
+              camera.navigate();
+            }}
+            onBackground={() => select(new Set())}
+            onBox={select}
+            onDrag={(event, ids) => {
+              setHover(null);
+              setHoverNode(null);
+              setJoining(ids.length === 1 ? groupAt(event, ids[0]!) : null);
+            }}
+            onDrop={drop}
+            onStart={from => source(from, true)}
+            onConnect={connect}
+            onEnd={() => {
+              setDraggingWire(false);
+              setWire(null);
+            }}
+          />
         </div>
+        {!on.size && !preview && <RegionState className='pointer-events-none absolute inset-0' icon={Network} title={t('network.topology.start')} />}
+        {!pick && !route && !wire && (
+          <TopologyTools
+            cards={selectedCards.size}
+            count={count}
+            canGroup={canGroup}
+            selecting={selecting}
+            onMode={() => setSelecting(!selecting)}
+            onClean={clean}
+            onAll={selectAll}
+            onClear={clear}
+            onDelete={removeSelected}
+            onFit={() => {
+              const targets = new Set(selectedCards);
+              for (const key of selectedLines) {
+                const line = byKey.get(key)!;
+                targets.add(line.unit);
+                targets.add(line.to);
+              }
+              camera.fit(targets);
+            }}
+            onGroup={() => createGroup([...selectedCards])}
+            onArrange={action => draft.edit(current => ({
+              ...current, kept: arrange(positions, sheet, selectedCards, action),
+            }))}
+          />
+        )}
+        {cleanup && (
+          <CleanupDialog
+            result={cleanup}
+            onCancel={() => setConfirmClean(false)}
+            onConfirm={() => applyCleanup(cleanup)}
+          />
+        )}
+        {wire && !draggingWire && (
+          <ViewBar className='absolute top-3 start-1/2 max-w-[calc(100%-7rem)] -translate-x-1/2 gap-1 rounded-xl ps-3 pe-1 text-compact' data-overlay>
+            <span className='truncate' role='status'>{t('network.topology.chooseEnd', { name: nameOf(wire) })}</span>
+            <IconAction label={t('common.cancel')} onClick={clear}><X aria-hidden /></IconAction>
+          </ViewBar>
+        )}
+        {pick || route
+          ? <TopologyPanel actions={actions} key={pick?.kind === 'line' ? pick.key : pick?.id} pick={pick} route={route} />
+          : null}
+        {menu
+          ? (
+              <PickMenu
+                align={menu.align}
+                anchor={menu.anchor}
+                checked={menu.checked}
+                entries={menu.entries}
+                key={menu.id}
+                label={menu.label}
+                onClose={() => {
+                  setMenu(value => (value?.id === menu.id ? null : value));
+                }}
+                onPick={menu.onPick}
+                open
+                value={menu.value}
+              />
+            )
+          : null}
       </div>
     </div>
   );

@@ -23,11 +23,15 @@ export interface Place {
   protocol?: string;
   /** A group's. */
   group?: RoutingGroup;
+  issue?: 'missing' | 'unavailable';
 }
 
 /** The nodes the panel knows, by id: the fleet's and the imported ones. */
 export interface Catalog {
+  missingSets?: ReadonlySet<string>;
   fleet: ReadonlyMap<string, { name: string }>;
+  /** References recovered from the saved document, never offered as destinations. */
+  issues?: ReadonlyMap<string, 'missing' | 'unavailable'>;
   imported: ReadonlyMap<string, { name: string; protocol: string; source: string }>;
 }
 
@@ -73,10 +77,13 @@ export interface Walk {
 /** Why a unit cannot send traffic to a place; empty when it can. */
 export type Refusal = '' | 'self' | 'client' | 'stub' | 'loop';
 
-export function newGroupID(): string {
+function randomID(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
-  return GROUP_PREFIX + [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
+
+export const newGroupID = () => GROUP_PREFIX + randomID();
+export const newTerminalID = (end: End) => stubID(`pending:${randomID()}`, end);
 
 export const isGroupID = (id: string) => id.startsWith(GROUP_PREFIX);
 
@@ -113,10 +120,10 @@ export class RoutingGraph {
   places(): Place[] {
     const out: Place[] = [{ id: CLIENT, kind: 'client', name: '' }];
     for (const [id, node] of this.catalog.fleet) {
-      if (!this.member.has(id)) out.push({ id, kind: 'fleet', name: node.name });
+      if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'fleet', name: node.name });
     }
     for (const [id, node] of this.catalog.imported) {
-      if (!this.member.has(id)) out.push({ id, kind: 'imported', name: node.name, protocol: node.protocol });
+      if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'imported', name: node.name, protocol: node.protocol });
     }
     for (const group of this.plan.groups) out.push({ id: group.id, kind: 'group', name: group.name, group });
     return out;
@@ -131,6 +138,8 @@ export class RoutingGraph {
 
   /** A node as a place, in a group or not. */
   node(id: string): Place | undefined {
+    const issue = this.catalog.issues?.get(id);
+    if (issue) return { id, issue, kind: id.startsWith('sn_') ? 'imported' : 'fleet', name: this.nameOf(id) };
     const fleet = this.catalog.fleet.get(id);
     if (fleet) return { id, kind: 'fleet', name: fleet.name };
     const imported = this.catalog.imported.get(id);
@@ -185,7 +194,9 @@ export class RoutingGraph {
   }
 
   allLines(): Line[] {
-    return this.places().flatMap(place => this.lines(place.id));
+    // Unplaced exits have no outgoing table. A provider can contain
+    // thousands of them, independent of the size of the drawing.
+    return this.plan.tables.flatMap(table => this.lines(table.unit));
   }
 
   line(key: string): Line | undefined {
@@ -224,8 +235,18 @@ export class RoutingGraph {
   }
 
   acyclic(): boolean {
-    return this.places().every(place => this.next(place.id)
-      .every(next => next !== place.id && !this.reaches(next, place.id)));
+    const done = new Set<string>();
+    const visiting = new Set<string>();
+    const visit = (id: string): boolean => {
+      if (done.has(id)) return true;
+      if (visiting.has(id)) return false;
+      visiting.add(id);
+      if (!this.next(id).every(visit)) return false;
+      visiting.delete(id);
+      done.add(id);
+      return true;
+    };
+    return this.plan.tables.every(table => visit(table.unit));
   }
 
   /** Why a unit cannot send traffic to a place. */
@@ -245,19 +266,18 @@ export class RoutingGraph {
       visible.add(line.unit);
       if (!stubOf(line.to)) visible.add(line.to);
     }
-    return new Set(this.places().filter(place => visible.has(place.id)).map(place => place.id));
+    return new Set([...visible].filter(id => id.startsWith('pending:') || this.place(id)));
   }
 
   /** A table that only goes direct is implicit unless the user draws it. */
   drawn(on: ReadonlySet<string>, explicit?: ReadonlySet<string>): Line[] {
-    return this.allLines()
-      .filter(line => (!line.quiet || explicit?.has(line.to)) && on.has(line.unit)
-        && (stubOf(line.to) !== null || on.has(line.to)));
+    const lines = [...on].flatMap(id => this.lines(id));
+    return lines.filter(line => (!line.quiet || explicit?.has(line.to)) && (stubOf(line.to) || on.has(line.to)));
   }
 
   /** An empty group can take either kind until it has routing of its own. */
   accepts(group: RoutingGroup, node: Place): boolean {
-    return (node.kind === 'fleet' || node.kind === 'imported')
+    return !node.issue && (node.kind === 'fleet' || node.kind === 'imported')
       && (group.kind === node.kind || (group.members.length === 0 && !this.tables.has(group.id)));
   }
 
@@ -337,13 +357,13 @@ export function tidyPlan(plan: Plan): Plan {
   return { groups: plan.groups, tables };
 }
 
-/** Every line and rest that goes to one place goes to another. */
-function swap(plan: Plan, from: string, to: string) {
+/** Redirect matching destinations in one pass, preserving rule order. */
+function swap(plan: Plan, from: ReadonlySet<string>, to: string) {
   for (const table of plan.tables) {
     for (const line of table.lines) {
-      if (line.target === from) line.target = to;
+      if (from.has(line.target)) line.target = to;
     }
-    if (table.rest === from) table.rest = to;
+    if (from.has(table.rest)) table.rest = to;
   }
 }
 
@@ -387,12 +407,19 @@ export function moveLine(plan: Plan, unit: string, from: string, to: string): Pl
   return tidyPlan(next);
 }
 
+/** With active rules the remaining traffic always needs a destination. */
+export function requiredRest(line: Line | undefined) {
+  return line !== undefined && !line.quiet && !line.sets.length && line.target === DIRECT;
+}
+
 /** Removing a default exit must not silently turn it into a direct route. */
+export const removedRest = (target: string) => target === REJECT || target === DIRECT ? DIRECT : REJECT;
+
 export function unlink(plan: Plan, unit: string, target: string): Plan {
   const next = copy(plan);
   const table = tableIn(next, unit);
   table.lines = table.lines.filter(line => line.target !== target);
-  if (table.rest === target) table.rest = target === REJECT || target === DIRECT ? DIRECT : REJECT;
+  if (table.rest === target) table.rest = removedRest(target);
   return tidyPlan(next);
 }
 
@@ -404,54 +431,30 @@ export function reorderLine(plan: Plan, unit: string, from: number, to: number):
   return tidyPlan(next);
 }
 
-/** A group with no members yet, of fleet nodes until one joins. */
-export function addGroup(plan: Plan, name: string, id = newGroupID()): Plan {
-  const next = copy(plan);
-  next.groups.push({ id, name, kind: 'fleet', mode: 'urltest', members: [] });
-  return next;
-}
-
-const kindOf = (catalog: Catalog, id: string): RoutingGroup['kind'] => (catalog.fleet.has(id) ? 'fleet' : 'imported');
-
 /**
- * A group made from a node takes its place: lines to the node go to the
- * group, and a fleet node's table becomes the group's.
+ * Make a group or add to an existing one. A new or empty group can inherit
+ * one routing table. Never silently discard a table, or apply one to an
+ * existing group's other members, just because a card was dropped on it.
  */
-function groupFromIn(plan: Plan, catalog: Catalog, node: string, name: string, id: string): RoutingGroup {
-  const group: RoutingGroup = { id, name, kind: kindOf(catalog, node), mode: 'urltest', members: [node] };
-  plan.groups.push(group);
-  const own = plan.tables.find(each => each.unit === node);
-  if (own) own.unit = id;
-  swap(plan, node, id);
-  return group;
-}
-
-export function groupFrom(plan: Plan, catalog: Catalog, node: string, name: string, id = newGroupID()): Plan {
+export function groupNodes(
+  plan: Plan, catalog: Catalog, members: readonly string[], id: string, name: string,
+): Plan | null {
+  const selected = new Set(members);
   const next = copy(plan);
-  groupFromIn(next, catalog, node, name, id);
+  let group = next.groups.find(each => each.id === id);
+  if (!group) {
+    group = { id, name, kind: 'fleet', mode: 'urltest', members: [] };
+    next.groups.push(group);
+  }
+  const incoming = next.tables.filter(table => selected.has(table.unit));
+  if (incoming.length) {
+    if (incoming.length > 1 || group.members.length || next.tables.some(table => table.unit === id)) return null;
+    incoming[0]!.unit = id;
+  }
+  if (!group.members.length && members.length) group.kind = catalog.fleet.has(members[0]!) ? 'fleet' : 'imported';
+  group.members.push(...members);
+  swap(next, selected, id);
   return tidyPlan(next);
-}
-
-/**
- * A node joins a group, or a new group made from the node it is dropped
- * on: lines to the node go to the group, and its own table goes, since the
- * group routes for it.
- */
-export function join(
-  plan: Plan,
-  catalog: Catalog,
-  node: string,
-  into: string,
-  name: string,
-  id = newGroupID(),
-): { plan: Plan; group: string } {
-  const next = copy(plan);
-  const group = next.groups.find(each => each.id === into) ?? groupFromIn(next, catalog, into, name, id);
-  if (group.members.length === 0) group.kind = kindOf(catalog, node);
-  swap(next, node, group.id);
-  next.tables = next.tables.filter(each => each.unit !== node);
-  group.members.push(node);
-  return { plan: tidyPlan(next), group: group.id };
 }
 
 /** A member leaves its group and stands on its own, with no table of its own. */
@@ -471,12 +474,12 @@ export function ungroup(plan: Plan, group: string): { plan: Plan; first: string 
   const [first] = found.members;
   const own = next.tables.find(each => each.unit === group);
   if (first) {
-    swap(next, group, first);
+    swap(next, new Set([group]), first);
     if (own && found.kind === 'fleet') own.unit = first;
     else next.tables = next.tables.filter(each => each !== own);
   } else {
     next.tables = next.tables.filter(each => each !== own);
-    swap(next, group, REJECT);
+    swap(next, new Set([group]), REJECT);
   }
   return { plan: tidyPlan(next), first: first ?? null };
 }

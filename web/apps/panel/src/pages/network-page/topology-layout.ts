@@ -48,41 +48,27 @@ export function widthOf(id: string): number {
   return stubOf(id) ? SW : CW;
 }
 
-const clamp = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
-
 /** Lines meet a card's edge around its middle, each at its own height. */
 function spread(index: number, count: number, height: number, step: number) {
   return height / 2 + (count > 1 ? (index - (count - 1) / 2) * Math.min(step, (height - 20) / (count - 1)) : 0);
-}
-
-/**
- * Where lines touch an edge: level with where they come from or go to when
- * the edge reaches that far, in order and apart.
- */
-export function ports(want: readonly number[], top: number, height: number): number[] {
-  const count = want.length;
-  const step = Math.min(12, (height - 24) / Math.max(1, count - 1));
-  const low = top + 12;
-  const high = top + height - 12;
-  const blocks: { v: number; n: number }[] = [];
-  want.forEach((value, index) => {
-    let block = { v: clamp(low, value, high) - index * step, n: 1 };
-    while (blocks.length > 0 && blocks.at(-1)!.v > block.v) {
-      const previous = blocks.pop()!;
-      block = { v: (previous.v * previous.n + block.v * block.n) / (previous.n + block.n), n: previous.n + block.n };
-    }
-    blocks.push(block);
-  });
-  return blocks.flatMap(block => Array.from<number>({ length: block.n }).fill(block.v))
-    .map((value, index) => clamp(low, value, Math.max(low, high - (count - 1) * step)) + index * step);
 }
 
 interface Segment {
   a: string;
   b: string;
   line: Line;
-  last: boolean;
   first: boolean;
+}
+
+function groupBy<T>(items: readonly T[], keyOf: (item: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
 }
 
 function median(values: number[]) {
@@ -101,11 +87,13 @@ function median(values: number[]) {
  */
 export function layoutSheet(sheet: Sheet): Positions {
   const { lines, on } = sheet;
+  const incoming = groupBy(lines, line => line.to);
+  const outgoing = groupBy(lines, line => line.unit);
   const hop = new Map<string, number>();
   const lay = (id: string): number => {
     if (hop.has(id)) return hop.get(id)!;
     hop.set(id, 1);
-    const feeding = lines.filter(line => line.to === id);
+    const feeding = incoming.get(id) ?? [];
     hop.set(id, id === CLIENT ? 0 : feeding.length > 0 ? Math.max(...feeding.map(line => lay(line.unit) + 1)) : 1);
     return hop.get(id)!;
   };
@@ -125,7 +113,7 @@ export function layoutSheet(sheet: Sheet): Positions {
     seen.add(id);
     const at = 2 * hop.get(id)!;
     put(at, id);
-    for (const line of lines.filter(each => each.unit === id)) {
+    for (const line of outgoing.get(id) ?? []) {
       const chain = [id, labelID(line.key)];
       put(at + 1, labelID(line.key));
       for (let column = at + 2; column < 2 * hop.get(line.to)!; column++) {
@@ -135,8 +123,7 @@ export function layoutSheet(sheet: Sheet): Positions {
       via.set(line.key, chain.slice(2));
       chain.push(line.to);
       for (let index = 0; index < chain.length - 1; index++) {
-        const last = index === chain.length - 2;
-        segments.push({ a: chain[index]!, b: chain[index + 1]!, line, first: index === 0, last });
+        segments.push({ a: chain[index]!, b: chain[index + 1]!, line, first: index === 0 });
       }
       visit(line.to);
     }
@@ -144,23 +131,14 @@ export function layoutSheet(sheet: Sheet): Positions {
   if (on.has(CLIENT)) visit(CLIENT);
   for (const id of on) visit(id);
 
-  const ins = new Map<string, Segment[]>();
-  const outs = new Map<string, Segment[]>();
-  for (const segment of segments) {
-    ins.set(segment.b, [...ins.get(segment.b) ?? [], segment]);
-    outs.set(segment.a, [...outs.get(segment.a) ?? [], segment]);
-  }
+  const ins = groupBy(segments, segment => segment.b);
+  const outs = groupBy(segments, segment => segment.a);
   const h = (id: string) => height.get(id)!;
   const outY = (segment: Segment) => segment.first
     ? spread(segment.line.index, segment.line.count, h(segment.a), 12)
     : h(segment.a) / 2;
-  const inY = (segment: Segment) => {
-    if (!segment.last) return h(segment.b) / 2;
-    const feeding = ins.get(segment.b)!;
-    if (feeding.length < 2) return h(segment.b) / 2;
-    const order = [...feeding].sort((p, q) => y.get(p.a)! - y.get(q.a)!);
-    return spread(order.indexOf(segment), feeding.length, h(segment.b), 16);
-  };
+  const portsBySegment = new Map<Segment, number>();
+  const inY = (segment: Segment) => portsBySegment.get(segment) ?? h(segment.b) / 2;
   const room = (id: string) => (isLane(id) ? 14 : isLabel(id) ? 12 : stubOf(id) ? 32 : 28);
   const gap = (p: string, q: string) => {
     if (isLabel(p) && isLabel(q) && p.split('>')[0] !== q.split('>')[0]) return 24;
@@ -202,74 +180,81 @@ export function layoutSheet(sheet: Sheet): Positions {
     if (!leaving) return [y.get(id)!, 0.2];
     return [median(leaving.map(segment => y.get(segment.b)! + inY(segment) - outY(segment))), 1];
   };
-  // Labels follow the order of the cards they leave, and within a card the order it tries its lines.
-  const labels = () => {
-    for (let index = 1; index < columns.length; index += 2) {
-      columns[index] = columns[index - 1]!.flatMap(id => (outs.get(id) ?? []).map(segment => segment.b));
-    }
+  // The labels in each gap follow the cards to their left, in rule order.
+  const ranks = (column: string[]) => new Map(column.map((id, position) => [id, position]));
+  const labelsBefore = (index: number) => {
+    const labels = columns[index - 2]!.flatMap(id => (outs.get(id) ?? []).map(segment => segment.b));
+    columns[index - 1] = labels;
+    return ranks(labels);
   };
-  const place = () => {
-    labels();
-    for (const column of columns) {
-      let top = 0;
-      for (const id of column) {
-        y.set(id, top);
-        top += h(id) + 28;
+  const arrivals = (id: string, at: Map<string, number>) =>
+    (ins.get(id) ?? []).map(segment => at.get(segment.a)!);
+  for (let i = 2; i < columns.length; i += 2) {
+    const at = labelsBefore(i);
+    const weights = new Map(columns[i]!.map(id => [id, ins.has(id) ? median(arrivals(id, at)) : at.size]));
+    columns[i]!.sort((a, b) => weights.get(a)! - weights.get(b)!);
+  }
+
+  // Exchanging neighbours can only change crossings between their own
+  // lines. Compare those endpoint ranks on both sides, then pack just once.
+  const improvement = (first: number[], second: number[]) => {
+    let saved = 0;
+    for (const a of first) {
+      for (const b of second) saved += Math.sign(a - b);
+    }
+    return saved;
+  };
+  // Break ties by the mean relative position in each neighbouring column.
+  const mean = (ends: number[], total: number) =>
+    ends.length ? ends.reduce((sum, rank) => sum + rank, 0) / (ends.length * total) : 0;
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    for (let i = 2; i < columns.length; i += 2) {
+      const column = columns[i]!;
+      if (column.length < 2) continue;
+      const before = labelsBefore(i);
+      const after = ranks(columns[i + 2] ?? []);
+      const ends = new Map(column.map((id) => {
+        const from = arrivals(id, before);
+        // Every intermediate label or lane continues to exactly one place.
+        const to = (outs.get(id) ?? []).map(({ b }) => after.get(outs.get(b)![0]!.b)!);
+        const center = from.length ? mean(from, before.size) + mean(to, after.size) : Infinity;
+        return [id, { from, to, center }];
+      }));
+      for (let j = 1; j < column.length; j++) {
+        const index = pass % 2 ? column.length - j : j;
+        const a = column[index - 1]!;
+        const b = column[index]!;
+        const p = ends.get(a)!;
+        const q = ends.get(b)!;
+        const gain = improvement(p.from, q.from) + improvement(p.to, q.to);
+        if (gain < 0 || (gain === 0 && p.center <= q.center)) continue;
+        column[index - 1] = b;
+        column[index] = a;
+        changed = true;
       }
     }
-    for (let round = 0; round < 4; round++) {
-      for (let index = 1; index < columns.length; index++) pack(columns[index]!, forward);
-      for (let index = columns.length - 2; index >= 0; index--) pack(columns[index]!, backward);
-    }
-  };
-  // How tangled it reads: first the lines that cross, then how far they climb.
-  const cost = () => {
-    let crossings = 0;
-    let climb = 0;
-    for (let index = 1; index < columns.length; index += 2) {
-      const at = new Map(columns[index + 1]?.map((id, position) => [id, position]));
-      const order = columns[index]!.flatMap(id => (outs.get(id) ?? []).map(segment => at.get(segment.b) ?? 0));
-      order.forEach((position, j) => {
-        for (let k = 0; k < j; k++) {
-          if (order[k]! > position) crossings++;
-        }
-      });
-    }
-    for (const segment of segments) {
-      climb += Math.abs(y.get(segment.a)! + outY(segment) - y.get(segment.b)! - inY(segment));
-    }
-    return crossings * 1e5 + climb;
-  };
-  for (let index = 2; index < columns.length; index += 2) {
-    labels();
-    const at = new Map(columns[index - 1]!.map((id, position) => [id, position]));
-    const weightOf = (id: string, position: number) => ins.has(id)
-      ? median(ins.get(id)!.map(segment => at.get(segment.a) ?? 0))
-      : 1e3 + position;
-    const weight = new Map(columns[index]!.map((id, position) => [id, weightOf(id, position)]));
-    columns[index]!.sort((p, q) => weight.get(p)! - weight.get(q)!);
+    if (!changed) break;
   }
-  place();
-  let best = cost();
-  let left = 240;
-  for (let better = true; better && left > 0;) {
-    better = false;
-    for (let index = 2; index < columns.length; index += 2) {
-      const column = columns[index]!;
-      for (let j = 0; j < column.length - 1 && left-- > 0; j++) {
-        [column[j], column[j + 1]] = [column[j + 1]!, column[j]!];
-        place();
-        const value = cost();
-        if (value < best - 0.5) {
-          best = value;
-          better = true;
-        } else {
-          [column[j], column[j + 1]] = [column[j + 1]!, column[j]!];
-        }
-      }
+  for (let i = 2; i < columns.length; i += 2) labelsBefore(i);
+  for (const column of columns) {
+    let top = 0;
+    for (const id of column) {
+      y.set(id, top);
+      top += h(id) + 28;
     }
   }
-  place();
+  // Packing changes coordinates but keeps each column's order. Sort a
+  // shared input port only once, after ordering.
+  for (const [id, feeding] of ins) {
+    if (feeding.length < 2) continue;
+    feeding.sort((p, q) => y.get(p.a)! - y.get(q.a)!);
+    feeding.forEach((segment, index) => portsBySegment.set(segment, spread(index, feeding.length, h(id), 18)));
+  }
+  for (let round = 0; round < 4; round++) {
+    for (let index = 1; index < columns.length; index++) pack(columns[index]!, forward);
+    for (let index = columns.length - 2; index >= 0; index--) pack(columns[index]!, backward);
+  }
   const positions: Positions = new Map();
   let x = 0;
   columns.forEach((column, index) => {
@@ -302,8 +287,8 @@ function clearSpot(positions: Positions, sheet: Sheet, at: Box, id: string): Box
 /**
  * Keeps where the user put things: what is gone leaves, what is new comes in
  * where the layout would put it or the nearest free spot below, and each
- * card's labels keep their places beside it in its order, preserving the offset
- * of a direct or reject card from its label.
+ * card's labels keep their places beside it in its order. Every terminal
+ * moves independently, including when the source's priority changes.
  */
 export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Positions {
   const positions: Positions = new Map([...kept].filter(([id]) => laid.has(id) && !isLabel(id)));
@@ -311,8 +296,7 @@ export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Posi
     if (positions.has(id) || isLabel(id) || isLane(id) || !sheet.on.has(id)) continue;
     positions.set(id, clearSpot(positions, sheet, box, id));
   }
-  const units = new Map<string, Line[]>();
-  for (const line of sheet.lines) units.set(line.unit, [...units.get(line.unit) ?? [], line]);
+  const units = groupBy(sheet.lines, line => line.unit);
   for (const [unit, lines] of units) {
     const card = positions.get(unit);
     if (!card) continue;
@@ -327,10 +311,7 @@ export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Posi
       positions.set(label, { ...kept.get(label) ?? laid.get(label), x, y: ys[index]! });
       if (!stubOf(line.to)) return;
       const stub = kept.get(line.to);
-      const previous = kept.get(label);
-      if (stub) {
-        positions.set(line.to, { x: stub.x, y: stub.y + (previous ? ys[index]! - previous.y : 0) });
-      } else {
+      if (!stub) {
         const spot = { x: x + LW + TAIL, y: ys[index]! + (LH - SH) / 2 };
         positions.set(line.to, clearSpot(positions, sheet, spot, line.to));
       }
@@ -364,63 +345,85 @@ export function curveTo([start, from]: [number, number], [x, y]: [number, number
   };
 }
 
-export interface Drawn {
-  d: string;
-  label: Box;
-  /** Where the line meets its target. */
-  end: { x: number; y: number };
+export interface Inlet {
+  y: number;
+  id: string;
 }
 
-/** A rule follows its curve unless the user is dragging the rule itself. */
-export function drawLines(sheet: Sheet, at: (id: string) => Box | undefined, sorting?: string): Map<string, Drawn> {
-  interface Course { line: Line; y?: number; target: Box; stops: [number, number, number][] }
-  const courses: Course[] = [];
+export interface Course {
+  lanes: Box[];
+  inlet?: Inlet;
+}
+
+/** Static layout metadata. React Flow supplies live endpoints as a card moves. */
+export function lineCourses(sheet: Sheet, at: (id: string) => Box | undefined) {
+  const incoming = new Map<string, { key: string; y: number; lanes: Box[] }[]>();
   for (const line of sheet.lines) {
-    const a = at(line.unit);
-    const label = at(labelID(line.key));
-    const target = at(line.to);
-    if (!a || !label || !target) continue;
-    const stops: [number, number, number][] = [
-      [a.x + CW, a.x + CW, a.y + sheet.cardHeight(line.unit) / 2],
-      [label.x, label.x + LW, label.y + LH / 2],
-    ];
-    for (const lane of label.via ?? []) {
-      const box = at(lane);
-      if (box?.w === undefined || box.x < stops.at(-1)![1] || box.x + box.w >= target.x) continue;
-      stops.push([box.x, box.x + box.w, box.y]);
+    const label = at(labelID(line.key))!;
+    const lanes = (label.via ?? []).flatMap(id => at(id) ?? []);
+    const into = incoming.get(line.to) ?? [];
+    into.push({ key: line.key, y: lanes.at(-1)?.y ?? label.y + LH / 2, lanes });
+    incoming.set(line.to, into);
+  }
+  const courses = new Map<string, Course>();
+  const inlets = new Map<string, Inlet[]>();
+  for (const [id, into] of incoming) {
+    const height = heightOf(sheet, id);
+    into.sort((p, q) => p.y - q.y);
+    // Give React Flow the same endpoint used to draw each arrow. Otherwise
+    // every reconnect gesture on a shared destination grabs the last edge.
+    const ports = into.length > 1
+      ? into.map(({ key }, index) => ({ id: key, y: spread(index, into.length, height, 18) }))
+      : [];
+    if (ports.length) inlets.set(id, ports);
+    into.forEach(({ key, lanes }, index) => courses.set(key, { inlet: ports[index], lanes }));
+  }
+  return { courses, inlets };
+}
+
+/**
+ * Keep the label horizontal on the same cubic as the arrow, including on
+ * a reversed or very short link. Long automatic routes may have waypoints.
+ */
+export function drawCourse(course: Course, sourceX: number, sourceY: number, targetX: number, targetY: number) {
+  const end: Box = { x: targetX, y: targetY };
+  let d = `M${sourceX} ${sourceY}`;
+  let label: Box | undefined;
+  let from: [number, number] = [sourceX, sourceY];
+  for (const stop of [...course.lanes, end]) {
+    const width = stop.w ?? 0;
+    if (stop !== end && (stop.x <= from[0] || stop.x + width >= end.x)) continue;
+    const curve = curveTo(from, [stop.x, stop.y]);
+    d += curve.d;
+    label ??= { x: curve.x - LW / 2, y: curve.y - LH / 2 };
+    if (width > 0) d += `H${stop.x + width}`;
+    from = [stop.x + width, stop.y];
+  }
+  return { d, end, label: label! };
+}
+
+export type Arrangement = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom' | 'spaceX' | 'spaceY';
+
+/** Align the actual outlines, including shorter terminals and expanded groups. */
+export function arrange(positions: Positions, sheet: Sheet, ids: ReadonlySet<string>, action: Arrangement): Positions {
+  const axis = ['left', 'centerX', 'right', 'spaceX'].includes(action) ? 'x' : 'y';
+  const items = [...ids].map(id => ({
+    id, box: positions.get(id)!, size: axis === 'x' ? widthOf(id) : heightOf(sheet, id),
+  })).sort((a, b) => a.box[axis] - b.box[axis]);
+  const start = items[0]!.box[axis];
+  const end = Math.max(...items.map(item => item.box[axis] + item.size));
+  const gap = (end - start - items.reduce((total, item) => total + item.size, 0)) / (items.length - 1);
+  const next = new Map(positions);
+  let cursor = start;
+  for (const { id, box, size } of items) {
+    let value = start;
+    if (action === 'right' || action === 'bottom') value = end - size;
+    if (action === 'centerX' || action === 'centerY') value = (start + end - size) / 2;
+    if (action === 'spaceX' || action === 'spaceY') {
+      value = cursor;
+      cursor += size + Math.max(0, gap);
     }
-    courses.push({ line, stops, target });
+    next.set(id, { ...box, [axis]: value });
   }
-  const group = (key: (course: Course) => string) => {
-    const out = new Map<string, Course[]>();
-    for (const course of courses) out.set(key(course), [...out.get(key(course)) ?? [], course]);
-    return out;
-  };
-  for (const [id, into] of group(course => course.line.to)) {
-    into.sort((p, q) => p.stops.at(-1)![2] - q.stops.at(-1)![2]);
-    const ends = ports(into.map(course => course.stops.at(-1)![2]), into[0]!.target.y, heightOf(sheet, id));
-    ends.forEach((value, index) => {
-      into[index]!.y = value;
-    });
-  }
-  const out = new Map<string, Drawn>();
-  for (const course of courses) {
-    const { stops, target } = course;
-    const slot = stops[1]!;
-    let label = { x: slot[0], y: slot[2] - LH / 2 };
-    const follow = sorting !== labelID(course.line.key);
-    if (follow) stops.splice(1, 1);
-    stops.push([target.x, target.x, course.y!]);
-    let d = `M${stops[0]![0]} ${stops[0]![2]}`;
-    for (let index = 1; index < stops.length; index++) {
-      const from = stops[index - 1]!;
-      const [left, right, y] = stops[index]!;
-      const curve = curveTo([from[1], from[2]], [left, y]);
-      d += curve.d;
-      if (follow && index === 1) label = { x: curve.x - LW / 2, y: curve.y - LH / 2 };
-      if (right > left) d += `H${right}`;
-    }
-    out.set(course.line.key, { d, end: { x: target.x, y: course.y! }, label });
-  }
-  return out;
+  return next;
 }

@@ -74,9 +74,21 @@ type RoutingTable struct {
 // Routing is the network's routing. Tables holds the client's table first,
 // then the tables of fleet nodes and fleet groups that send traffic on.
 type Routing struct {
-	Groups    []RoutingGroup `json:"groups"`
-	Tables    []RoutingTable `json:"tables"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Groups     []RoutingGroup     `json:"groups"`
+	Tables     []RoutingTable     `json:"tables"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+	Unresolved *RoutingReferences `json:"unresolved,omitempty"`
+}
+
+// RoutingReferences is present only on the editor endpoint when resolving
+// the document hides references. Keep the original lines separate from the
+// effective routes: a missing target and an intentional reject can merge.
+type RoutingReferences struct {
+	Groups       []RoutingGroup `json:"groups"`
+	Tables       []RoutingTable `json:"tables"`
+	MissingNodes []string       `json:"missing_nodes"`
+	MissingSets  []string       `json:"missing_sets"`
+	Unavailable  []string       `json:"unavailable"`
 }
 
 // SaveRoutingRequest replaces the routing read at ExpectedUpdatedAt, which
@@ -84,6 +96,7 @@ type Routing struct {
 type SaveRoutingRequest struct {
 	Groups            []RoutingGroup `json:"groups"`
 	Tables            []RoutingTable `json:"tables"`
+	Cleanup           []string       `json:"cleanup,omitempty"`
 	ExpectedUpdatedAt time.Time      `json:"-"`
 }
 
@@ -372,7 +385,11 @@ func resolveRouting(stored store.Routing, world routingWorld) (Routing, error) {
 	if err := json.Unmarshal(stored.Document, &document); err != nil {
 		return Routing{}, fmt.Errorf("decode routing: %w", err)
 	}
-	routing := Routing{Groups: []RoutingGroup{}, Tables: []RoutingTable{}, UpdatedAt: stored.UpdatedAt}
+	return document.resolve(world, stored.UpdatedAt), nil
+}
+
+func (document routingDocument) resolve(world routingWorld, updatedAt time.Time) Routing {
+	routing := Routing{Groups: []RoutingGroup{}, Tables: []RoutingTable{}, UpdatedAt: updatedAt}
 	groups := map[string]bool{}
 	for _, group := range document.Groups {
 		known := world.fleet
@@ -433,7 +450,7 @@ func resolveRouting(stored store.Routing, world routingWorld) (Routing, error) {
 		routing.Tables = append(routing.Tables, resolved)
 	}
 	routing.Tables = append([]RoutingTable{client}, routing.Tables...)
-	return routing, nil
+	return routing
 }
 
 func (routing Routing) document() routingDocument {

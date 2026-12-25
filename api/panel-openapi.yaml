@@ -1283,10 +1283,10 @@ paths:
         rest goes. A place is direct, which leaves where the traffic is by
         that place's own routing, reject, a fleet node, an imported node, or a
         policy group of either kind; a node in a group is reached only through
-        it. A unit without a table sends everything direct. A rule set or node
-        that is gone leaves the routing: its line's traffic is rejected and a
-        rest that went to it is rejected. updated_at is the version for
-        If-Match.
+        it. A unit without a table sends everything direct. Missing sets are
+        skipped and missing destinations reject their traffic, including the
+        default destination. The editor also receives unresolved references
+        when present. updated_at is the version for If-Match.
       responses:
         "200":
           $ref: "#/components/responses/Routing"
@@ -1295,9 +1295,11 @@ paths:
     put:
       operationId: saveRouting
       description: >-
-        Replaces the routing at the version If-Match names. Every rule set and
-        node it names must exist; a table goes to one place once and names a
-        set once; a group holds nodes of its kind, each in one group; no table
+        Replaces the routing at the version If-Match names. New references must
+        exist. Existing links to temporarily unavailable nodes may be retained.
+        If a missing ID listed in cleanup has recovered, the save returns 409.
+        A table goes to one place once and names a set once. A group holds
+        nodes of its kind, each in one group. No table
         may send traffic back to its unit through others, which answers 422
         subscription_invalid at tables with routing_loop. Tables that send
         everything direct are dropped. Managed nodes require a published manual
@@ -3853,6 +3855,20 @@ components:
           description: The client's table first, then the others that do not send everything direct.
           items: {$ref: "#/components/schemas/RoutingTable"}
         updated_at: {type: string, format: date-time}
+        unresolved:
+          type: object
+          additionalProperties: false
+          description: >-
+            Original groups and tables for editing when the effective routing
+            excludes references. Unavailable nodes have temporarily lost their
+            host or applied revision and must not be cleaned up.
+          required: [groups, tables, missing_nodes, missing_sets, unavailable]
+          properties:
+            groups: {type: array, items: {$ref: "#/components/schemas/RoutingGroup"}}
+            tables: {type: array, items: {$ref: "#/components/schemas/RoutingTable"}}
+            missing_nodes: {type: array, items: {type: string}}
+            missing_sets: {type: array, items: {type: string}}
+            unavailable: {type: array, items: {type: string}}
     RoutingSave:
       type: object
       additionalProperties: false
@@ -3860,6 +3876,11 @@ components:
       properties:
         groups: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/RoutingGroup"}}
         tables: {type: array, maxItems: 512, items: {$ref: "#/components/schemas/RoutingTable"}}
+        cleanup:
+          type: array
+          items: {type: string}
+          uniqueItems: true
+          description: IDs of missing nodes and rule sets being removed. A recovered reference aborts the save.
     Network:
       type: object
       additionalProperties: false

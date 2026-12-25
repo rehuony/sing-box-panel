@@ -130,7 +130,7 @@ func (application *Service) planPool(inputs store.SubscriptionPoolInputs) (store
 			return store.SubscriptionPoolSynchronization{}, err
 		}
 		plan.Nodes = append(plan.Nodes, store.SubscriptionPoolNodeInput{
-			ID: poolNodeID(originInbound, inbound.NodeID, key), NodeID: inbound.NodeID, OriginKey: key,
+			InboundID: poolNodeID(originInbound, inbound.NodeID, key), NodeID: inbound.NodeID, OriginKey: key,
 			OriginName: inbound.Node.OriginName, DisplayName: inbound.NodeName + " · " + inbound.Node.OriginName,
 			Protocol: inbound.Node.Type, Outbound: outbound,
 		})
@@ -149,7 +149,7 @@ func (application *Service) planPool(inputs store.SubscriptionPoolInputs) (store
 				return store.SubscriptionPoolSynchronization{}, err
 			}
 			plan.Nodes = append(plan.Nodes, store.SubscriptionPoolNodeInput{
-				ID: poolNodeID(originSource, source.ID, item.OriginKey), SourceID: source.ID, OriginKey: item.OriginKey,
+				SourceID: source.ID, OriginKey: item.OriginKey,
 				OriginName: item.Name, DisplayName: item.Name, Protocol: item.Protocol, Outbound: outbound,
 			})
 		}

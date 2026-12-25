@@ -30,6 +30,7 @@ export function usePlaceName() {
 export function usePlaceMeta() {
   const { i18n, t } = useTranslation();
   return (model: NetModel, place: Place): string => {
+    if (place.issue) return t(`network.canvas.${place.issue}`);
     if (place.kind === 'client') return t('network.topology.users', { count: model.users.length });
     if (place.kind === 'group') return t(`network.topology.mode.${place.group!.mode}`);
     const node = model.nodes.get(place.id);

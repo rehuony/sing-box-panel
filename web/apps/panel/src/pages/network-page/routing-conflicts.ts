@@ -48,8 +48,8 @@ export function conflictsOf(
     return counts.get(key)!;
   };
   const out: Conflict[] = [];
-  for (const place of graph.places()) {
-    const order = graph.ruled(place.id).flatMap(line => line.sets.map(set => ({ line, set })));
+  for (const { unit } of graph.plan.tables) {
+    const order = graph.ruled(unit).flatMap(line => line.sets.map(set => ({ line, set })));
     order.forEach(({ line, set }, j) => {
       for (let i = 0; i < j; i++) {
         const earlier = order[i]!;
@@ -57,7 +57,7 @@ export function conflictsOf(
         const n = count(set, earlier.set);
         if (n === 0) continue;
         const full = n >= 0.9 * (totals.get(set) ?? n);
-        out.push({ by: earlier.set, count: n, full, line: line.key, set, to: earlier.line.to, unit: place.id });
+        out.push({ by: earlier.set, count: n, full, line: line.key, set, to: earlier.line.to, unit });
       }
     });
   }

@@ -7,12 +7,13 @@ import { toast } from '@shared/components/ui/toast-manager';
 import { ArrowLeft, ChevronDown, ChevronRight, Ellipsis, GripVertical, Plus, Server, Trash2, X } from 'lucide-react';
 
 import { IconAction } from '@/components/icon-action';
+import { nodeWindowPath } from '@/utils/shell-windows';
 
 import type { Hop } from './trace-panel';
 import type { Choice } from './topology-picker';
 import type { Line, Place } from './routing-graph';
 import type { Conflict } from './routing-conflicts';
-import type { TopologyActions } from './topology-view';
+import type { TopologyActions } from './use-topology-actions';
 import type { NetNode, RouteFocus, TopologyPick } from './network-model';
 
 import { StateMark } from './map-mark';
@@ -24,10 +25,10 @@ import { NodeDetails, NodeHead } from './node-parts';
 import { LinkHead, LinkHeadline } from './link-parts';
 import { RouteChain, TracePanel } from './trace-panel';
 import { Hint, Name, Panel, PanelBody, PanelHead, Part } from './panel-parts';
-import { changeGroup, CLIENT, DIRECT, REJECT, stubOf } from './routing-graph';
 import { dataFace, endAction, panelRow, rowClass, toneText } from './panel-text';
 import { kindColor, linksOf, usePlaceMeta, usePlaceName } from './topology-names';
-import { ArrowIcon, GroupIcon, PlaceMark, RestIcon, SetIcon } from './topology-sheet';
+import { ArrowIcon, GroupIcon, PlaceMark, RestIcon, SetIcon } from './routing-icons';
+import { changeGroup, CLIENT, DIRECT, REJECT, requiredRest, stubOf } from './routing-graph';
 
 const clamp = (low: number, value: number, high: number) => Math.max(low, Math.min(high, value));
 /** A row that opens nothing as a whole, in line with those that do. */
@@ -303,7 +304,7 @@ function PlacePanel({ actions, choose, place }: {
   const close = () => actions.pick(null);
   const users = t('network.topology.users', { count: model.users.length });
   // An imported node the saved routing does not use is only in the catalog.
-  const node: NetNode | undefined = place.kind === 'fleet' || place.kind === 'imported'
+  const node: NetNode | undefined = !place.issue && (place.kind === 'fleet' || place.kind === 'imported')
     ? model.nodes.get(id) ?? { id, imported: place.kind === 'imported', name: place.name, online: true }
     : undefined;
   const ruled = graph.ruled(id);
@@ -320,7 +321,9 @@ function PlacePanel({ actions, choose, place }: {
               actions={group ? <DeleteAction label={t('network.panel.ungroup')} onClick={() => actions.ungroup(id)} /> : null}
               mark={<PlaceMark place={place} />}
               onClose={close}
-              state={group ? t('network.topology.kind.group') : users}
+              open={place.issue && graph.catalog.fleet.has(id) ? nodeWindowPath(id, 'overview') : undefined}
+              state={place.issue ? metaOf(model, place) : group ? t('network.topology.kind.group') : users}
+              stateColor={place.issue ? toneText.warn : undefined}
               title={group
                 ? <GroupName actions={actions} id={id} key={group.name} name={group.name} />
                 : name(graph, id)}
@@ -355,15 +358,15 @@ function PlacePanel({ actions, choose, place }: {
                       }}
                       render={(member, index) => {
                         const each = model.nodes.get(member);
-                        const tone = each ? stateOf(each).tone : 'imported';
                         const memberPlace = graph.node(member);
+                        const tone = memberPlace?.issue ? 'warn' : each ? stateOf(each).tone : 'imported';
                         return (
                           <div className={plainRow}>
                             <StateMark className='justify-self-center' tone={tone} />
                             <Name>{graph.nameOf(member)}</Name>
                             <span className='flex items-center gap-2 text-xs text-muted-foreground'>
                               {index === 0 && group.mode === 'select' ? <span>{t('network.panel.default')}</span> : null}
-                              <span className={cn(tone === 'off' && toneText.off)}>{memberPlace ? metaOf(model, memberPlace) : ''}</span>
+                              <span className={cn(toneText[tone])}>{memberPlace ? metaOf(model, memberPlace) : ''}</span>
                               <RemoveAction label={t('network.panel.removeMember', { node: graph.nameOf(member) })} onClick={() => actions.leave(id, member)} />
                             </span>
                           </div>
@@ -421,7 +424,20 @@ function PlacePanel({ actions, choose, place }: {
               </Part>
             )
           : null}
-        {graph.routes(id)
+        {place.issue && rest && !rest.quiet && (
+          <Part title={t('network.panel.out')}>
+            <div className='px-1'>
+              {graph.lines(id).map(line => (
+                <button className={cn(rowClass, panelRow)} key={line.key} onClick={() => actions.pick({ key: line.key, kind: 'line' })} type='button'>
+                  <SetIcon className={setIcon} icon={model.sets.get(line.sets[0]!)?.icon} />
+                  <Name>{namesOf(line) || t('network.topology.restTraffic')}</Name>
+                  <Name>{name(graph, line.to)}</Name>
+                </button>
+              ))}
+            </div>
+          </Part>
+        )}
+        {!place.issue && graph.routes(id)
           ? (
               <Part
                 end={<SectionAction label={t('network.panel.addLine')} onOpen={anchor => choose({ anchor, kind: 'add', unit: id })} />}
@@ -495,7 +511,9 @@ function LinePanel({ actions, choose, line }: {
   const reaches = (set: string) => line.unit === CLIENT || graph.pathOf(set).places.has(line.unit);
   const falls = [...model.sets.values()].filter(set => !named.has(set.id) && reaches(set.id));
   const problems = links.filter(link => link.problem);
-  const removable = line.quiet || line.sets.length > 0 || line.target !== DIRECT;
+  const sourceIssue = graph.catalog.issues?.get(line.unit);
+  const issue = sourceIssue ?? graph.catalog.issues?.get(line.target);
+  const removable = !requiredRest(line);
   const end = stubOf(line.to)?.end;
   const group = graph.group(line.to);
   const close = () => actions.pick(null);
@@ -543,6 +561,7 @@ function LinePanel({ actions, choose, line }: {
           )}
       {link ? <LinkHeadline link={link} /> : null}
       <PanelBody rows>
+        {issue && <p className={cn('px-4 pt-2 text-compact', toneText.warn)}>{t(`network.canvas.${issue}`)}</p>}
         {problems.map(link => (
           <p className='px-4 pt-2 text-compact text-[var(--color-text-secondary)]' key={link.key}>
             {t(`network.problem.${link.problem!}`, { from: graph.nameOf(link.from), node: graph.nameOf(link.to) })}
@@ -558,15 +577,17 @@ function LinePanel({ actions, choose, line }: {
                   <SetIcon className={setIcon} icon={set?.icon} />
                   <span className='truncate'>{set?.name ?? id}</span>
                   <span className='flex min-w-0 items-center gap-2 text-xs text-muted-foreground'>
-                    {conflict
-                      ? (
-                          <Hint className='min-w-0' label={conflictText(conflict)}>
-                            <span className={cn('truncate', conflict.full && toneText.warn)}>
-                              {t('network.panel.takenBy', { count: conflict.count, target: name(graph, conflict.to) })}
-                            </span>
-                          </Hint>
-                        )
-                      : <span className={cn(dataFace, 'tabular-nums')}>{(actions.totals.get(id) ?? 0).toLocaleString()}</span>}
+                    {graph.catalog.missingSets?.has(id)
+                      ? <span className={toneText.warn}>{t('network.canvas.missingSet')}</span>
+                      : conflict
+                        ? (
+                            <Hint className='min-w-0' label={conflictText(conflict)}>
+                              <span className={cn('truncate', conflict.full && toneText.warn)}>
+                                {t('network.panel.takenBy', { count: conflict.count, target: name(graph, conflict.to) })}
+                              </span>
+                            </Hint>
+                          )
+                        : <span className={cn(dataFace, 'tabular-nums')}>{(actions.totals.get(id) ?? 0).toLocaleString()}</span>}
                     <RemoveAction label={t('network.panel.removeSet', { set: set?.name ?? id })} onClick={() => actions.dropSet(line.unit, id)} />
                   </span>
                 </div>
@@ -587,21 +608,23 @@ function LinePanel({ actions, choose, line }: {
                   </div>
                 )
               : null}
-            <AddRow onOpen={anchor => actions.addSet(anchor, line)}>{t('network.panel.addSet')}</AddRow>
+            {!issue && <AddRow onOpen={anchor => actions.addSet(anchor, line)}>{t('network.panel.addSet')}</AddRow>}
           </div>
         </Part>
-        <div className='mt-2 border-t px-2 pt-1'>
-          <Target full label={t('network.panel.target')} onOpen={anchor => choose({ anchor, follow: true, key: line.key, kind: 'target' })} value={name(graph, line.to)} />
-          {ruled.length > 1 && index >= 0 && (
-            <Target
-              full
-              label={t('network.panel.order')}
-              onOpen={anchor => choose({ anchor, key: line.key, kind: 'order' })}
-              value={t('network.panel.orderValue', { count: ruled.length, index: index + 1 })}
-            />
-          )}
-          {count > 1 && <p className='px-2 pt-1 text-xs text-muted-foreground'>{t('network.panel.affects', { count })}</p>}
-        </div>
+        {!sourceIssue && (
+          <div className='mt-2 border-t px-2 pt-1'>
+            <Target full label={t('network.panel.target')} onOpen={anchor => choose({ anchor, follow: true, key: line.key, kind: 'target' })} value={name(graph, line.to)} />
+            {ruled.length > 1 && index >= 0 && (
+              <Target
+                full
+                label={t('network.panel.order')}
+                onOpen={anchor => choose({ anchor, key: line.key, kind: 'order' })}
+                value={t('network.panel.orderValue', { count: ruled.length, index: index + 1 })}
+              />
+            )}
+            {count > 1 && <p className='px-2 pt-1 text-xs text-muted-foreground'>{t('network.panel.affects', { count })}</p>}
+          </div>
+        )}
       </PanelBody>
     </>
   );

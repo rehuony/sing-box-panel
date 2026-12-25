@@ -120,11 +120,17 @@ the client's table in the routing chooses which nodes a subscription carries. Th
 the pool's saved order, without pagination; dragging a card saves the new order
 and the fleet's nodes keep their places.
 
-A new node's ID derives by one rule from its origin: `sn_` and a digest of
-the origin kind, the origin's ID and the node's key within the origin, followed
-by `-2`, `-3` and so on while another node holds it. An inbound's key is its type and tag with the identity of its credential, so a
-multi-user inbound yields one node per user, named `tag (user)`; a source node's key is its name in the
-source, with `#2`, `#3` and so on for later nodes of the same name.
+A new imported node gets a persistent random `sn_` ID when it enters the pool.
+Existing IDs survive upgrades. A provider's key identifies a record within
+that source during synchronization. The key is the original name with `#2`,
+`#3` and so on for later occurrences. Removing a record and later importing
+another with the same key gives it a fresh ID, so old routes cannot silently
+attach to it. The local display name plays no part in matching.
+
+An inbound's initial pool ID is `sn_` and a digest of the origin kind, fleet
+node ID and inbound key, with a numeric suffix if taken. The key includes the
+type, tag and credential identity. A multi-user inbound yields a node per
+user, named `tag (user)`.
 Synchronization pairs each node its inputs yield with the existing node of the
 same origin it continues: the node with the same key and outbound, then one with
 the same outbound, then one with the same key. A node therefore keeps its ID
@@ -165,8 +171,8 @@ any source. Synchronization
    name, each node's inbounds in configuration order, then sources by creation
    time, each source's nodes in content order.
 
-Nothing about a removed node is kept, so a node that returns later is new: it
-joins the end of the order and no group or line. A source whose stored content no
+A removed import that returns later joins the end of the order without
+any group or line. A source whose stored content no
 longer reads keeps its nodes and records the failure in `last_error`, which a
 later synchronization that reads it clears unless a refresh failed since; a
 fleet node whose public host is not known keeps its nodes the same way, as
@@ -407,9 +413,9 @@ its table. A unit without a table sends everything direct, so a fleet node
 without one is an exit, and with no routing at all clients go direct. The
 routing holds at most 64 groups and 512 tables of 64 lines each.
 
-`GET /routing` reads the routing; `PUT /routing` replaces it at its version, as
-the rules are. Every set and node it names must exist, a table goes to one place
-once and names a set once, a node belongs to one group of its kind, and no table
+`GET /routing` reads the effective routing. `PUT /routing` replaces it at its
+version. Each new reference must exist. A table goes to one place once and
+names a set once. A node belongs to one group of its kind. No table
 may send traffic back to its unit through others, which answers 422 with
 `routing_loop`. Tables that send everything direct are dropped. A set or node
 that is gone lets the routing go of it as it is read: a member leaves its group,
@@ -417,6 +423,15 @@ a group without members and a table whose unit is gone go, and traffic for a
 place that is gone is rejected. This includes a missing default destination.
 If the last exit disappears, a key can still download the resulting rejection
 policy. A fresh panel with an empty pool and no such policy still returns 503.
+
+When resolving the saved document hides references, the editor also gets
+`unresolved` with the original groups and tables, missing node and rule set IDs,
+and nodes whose host or applied revision cannot currently be verified. The
+editor preserves existing routes to temporarily unavailable nodes while the
+runtime continues to reject traffic to unavailable exits. A cleanup save
+includes the missing IDs in `cleanup`. The panel verifies them again in the
+write transaction. A recovered ID returns 409 even if the routing version
+has stayed the same.
 
 Each fleet node another fleet node sends traffic to gets a network inbound:
 VLESS with Reality and the `xtls-rprx-vision` flow, on a port from 20000 to
@@ -473,7 +488,7 @@ the rest where the rest went; backups and exceptions are dropped.
 
 ### Topology
 
-The topology opens on the saved routes, arranged by hop from the client. With
+The React Flow canvas opens on saved routes arranged by hop from the client. With
 no routes the sheet starts empty and traffic goes direct. The node library on
 the left separates cards on the canvas from those available to add. Within
 each section, servers mark managed nodes and globes mark imported exits.
@@ -488,21 +503,41 @@ or moving a card alone leaves the routing unchanged.
 Drag from a card's output to a destination, or tap the output and then the
 destination. Choose a rule set or the rest of the traffic to finish the line.
 Each source has its own direct and reject exits. Sets going to the same
-destination share a line. Drag its end to change the destination or its label
-to change the order in which the source tries its lines. A card's panel shows
+destination share a line. Each incoming line has its own arrow. Drag its end
+to change the destination. Drop its label on another label from the same
+source to change the order in which it tries its lines. Moving the cards
+preserves that order. A card's panel shows
 its details, incoming traffic and outgoing lines in match order. A line opens
 with its sets, destination and order. When a set shares entries with one on
 an earlier line to another destination, the panel counts the entries the
 earlier line takes.
 
-Create a group in the library and add members in its panel or drop nodes of
-one kind onto it. Dropping one node onto another of its kind on the sheet
-also creates a group. A group needs at least one member before saving.
+Shift-drag a rectangle, use the multiple selection tool, or Shift-, Ctrl- or
+Command-click individual cards and lines. Ctrl/Command+A selects all cards.
+Drag the selected cards together or align, distribute or fit them from the
+selection toolbar. Delete or Backspace removes the selection from the draft,
+including links to removed cards. The underlying nodes stay in the library.
+Escape clears the selection. Ctrl/Command+Z undoes a batch in one step,
+and adding Shift redoes it.
+
+Create a group in the library and add members in its panel or drag nodes of
+one kind onto it. To form a group from several cards, select nodes of the same
+kind and choose **Create group from selection**. A new or empty group can inherit one member's
+routing table. Resolve conflicting tables before grouping. A group needs at
+least one member before saving.
+
+**Clean up canvas** removes isolated cards and references that the panel has
+confirmed are invalid. A managed route with its own incoming proxy remains
+valid even when the client cannot reach it. Offline nodes and temporarily
+unverified inbounds retain their links. Cleanup removes missing members and
+rule sets, drops empty groups and preserves rejection for lost destinations.
+When it affects routing, review the counts and confirm to stage the change.
+Placement, grouping, routing and cleanup share one undo history. Layout and
+loose cards stay local to the Network window.
 
 The strip's search traces a domain or address or finds a node or group by
-name. Opening a set from Rules follows its path. Routing and group edits
-share a draft with undo and redo. **Save and apply** commits them together and
-queues the network update. If the routing changed elsewhere the draft stays
+name. Opening a set from Rules follows its path. **Save and apply** commits
+routing and group edits together and queues the network update. If the routing changed elsewhere the draft stays
 and saving again replaces the newer routing.
 
 ### Places, traces and link measurements

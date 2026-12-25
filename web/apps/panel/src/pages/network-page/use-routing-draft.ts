@@ -11,15 +11,16 @@ import { toastFailure } from '@/components/error-notice';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 
 import type { Plan } from './routing-graph';
+import type { Workspace } from './topology-workspace';
 
 import { DIRECT, tidyPlan } from './routing-graph';
 
 interface Draft {
-  plan: Plan;
-  /** The version the draft saves over. */
   base: string;
-  redo: Plan[];
-  undo: Plan[];
+  original: Plan;
+  redo: Workspace[];
+  undo: Workspace[];
+  current: Workspace;
 }
 
 const HISTORY = 80;
@@ -27,10 +28,11 @@ const HISTORY = 80;
 /** What one unit or group holds: its table and its group, as text to compare. */
 function signatures(plan: Plan): Map<string, string> {
   const out = new Map<string, string>();
-  const ids = new Set([...plan.tables.map(table => table.unit), ...plan.groups.map(group => group.id)]);
-  for (const id of ids) {
-    const table = plan.tables.find(each => each.unit === id);
-    const group = plan.groups.find(each => each.id === id);
+  const tables = new Map(plan.tables.map(table => [table.unit, table]));
+  const groups = new Map(plan.groups.map(group => [group.id, group]));
+  for (const id of new Set([...tables.keys(), ...groups.keys()])) {
+    const table = tables.get(id);
+    const group = groups.get(id);
     out.set(id, JSON.stringify([table?.lines ?? [], table?.rest ?? DIRECT, group ?? null]));
   }
   return out;
@@ -54,66 +56,96 @@ export function useRoutingDraft(saved: Routing | undefined) {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
+  const original = useMemo(() => {
+    const document = saved?.unresolved ?? saved;
+    return document ? tidyPlan(document) : null;
+  }, [saved]);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const savedPlan = useMemo(() => (saved ? tidyPlan({ groups: saved.groups, tables: saved.tables }) : null), [saved]);
-  const plan = draft?.plan ?? savedPlan;
-  const changes = draft && savedPlan ? countChanges(draft.plan, savedPlan) : 0;
+  const initial = useMemo<Draft | null>(() => original && saved
+    ? ({
+        base: saved.updated_at, original, redo: [], undo: [],
+        current: { plan: original, keep: new Set<string>(), kept: null, cleanup: [] },
+      })
+    : null, [original, saved]);
+  const current = draft?.current ?? initial?.current;
+  const previous = draft?.original;
+  const plan = current?.plan;
+  const changes = useMemo(() => plan && previous ? countChanges(plan, previous) : 0, [plan, previous]);
+
+  // A local move must never turn a newer remote document into a draft.
+  if (draft && initial && !changes && draft.original !== initial.original) {
+    setDraft({ ...initial, current: { ...initial.current, keep: draft.current.keep, kept: draft.current.kept } });
+  }
 
   const save = useMutation({
-    mutationFn: (next: Draft) => client.saveRouting(tidyPlan(next.plan), next.base),
+    mutationFn: ({ current, base }: Draft) => client.saveRouting({
+      ...tidyPlan(current.plan),
+      ...(current.cleanup.length && { cleanup: current.cleanup }),
+    }, base),
     onSuccess: (routing) => {
       cache.setQueryData(['routing'], routing);
       void cache.invalidateQueries({ queryKey: ['network'] });
-      setDraft(null);
+      const original = tidyPlan(routing.unresolved ?? routing);
+      setDraft(value => value && {
+        base: routing.updated_at, original, redo: [], undo: [],
+        current: { ...value.current, plan: original, cleanup: [] },
+      });
       toast.add({ title: t('network.edit.saved'), type: 'success' });
     },
-    onError: async (error) => {
+    onError: async (error, { current }) => {
       if (error instanceof ApiRequestError && error.status === 412) {
         toast.add({ title: t('network.edit.stale'), type: 'warning' });
         const latest = await cache.fetchQuery({ queryKey: ['routing'], queryFn: () => client.getRouting(), staleTime: 0 }).catch(() => null);
         if (latest) setDraft(value => value && { ...value, base: latest.updated_at });
         return;
       }
+      if (error instanceof ApiRequestError && error.status === 409 && current.cleanup.length) {
+        for (const key of ['routing', 'network', 'nodes', 'rules']) void cache.invalidateQueries({ queryKey: [key] });
+        toast.add({ title: t('network.canvas.changed'), type: 'warning' });
+        return;
+      }
       toastFailure(t('network.edit.saveFailed'), error);
     },
   });
 
-  const start = (value: Draft | null): Draft | null => {
-    if (value) return value;
-    return saved && savedPlan ? { base: saved.updated_at, plan: savedPlan, redo: [], undo: [] } : null;
-  };
-
-  /** Applies a change; one that returns the same plan changes nothing and is not remembered. */
-  function edit(change: (plan: Plan) => Plan) {
+  function edit(change: (workspace: Workspace) => Workspace) {
+    if (save.isPending) return;
     setDraft((value) => {
-      const current = start(value);
-      if (!current) return value;
-      const next = change(current.plan);
-      if (next === current.plan) return value;
-      return { ...current, plan: next, redo: [], undo: [...current.undo, current.plan].slice(-HISTORY) };
+      const state = value ?? initial;
+      if (!state) return value;
+      const next = change(state.current);
+      if (next === state.current) return value;
+      return { ...state, current: next, redo: [], undo: [...state.undo, state.current].slice(-HISTORY) };
     });
   }
 
   function step(back: boolean) {
+    if (save.isPending) return;
     setDraft((value) => {
       if (!value) return value;
       const from = back ? value.undo : value.redo;
       if (from.length === 0) return value;
-      const plan = from.at(-1)!;
+      const current = from.at(-1)!;
       const kept = from.slice(0, -1);
-      const pushed = [...(back ? value.redo : value.undo), value.plan];
-      return back ? { ...value, plan, redo: pushed, undo: kept } : { ...value, plan, redo: kept, undo: pushed };
+      const pushed = [...(back ? value.redo : value.undo), value.current];
+      return back ? { ...value, current, redo: pushed, undo: kept } : { ...value, current, redo: kept, undo: pushed };
     });
   }
 
   function discard() {
-    if (savedPlan) edit(() => savedPlan);
+    if (!initial || !draft || save.isPending) return;
+    setDraft({
+      ...initial, undo: [...draft.undo, draft.current].slice(-HISTORY),
+      current: { ...initial.current, keep: draft.current.keep, kept: draft.current.kept },
+    });
   }
   // Switching between the map and the topology keeps the draft.
   useUnsavedChanges(changes > 0, () => setDraft(null), save.isPending, { allowSamePathNavigation: true });
 
   return {
     plan,
+    workspace: current,
+    unresolved: saved?.unresolved,
     changes,
     saving: save.isPending,
     canUndo: (draft?.undo.length ?? 0) > 0,

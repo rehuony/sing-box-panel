@@ -20,7 +20,7 @@ import { Name } from './panel-parts';
 import { cityOf } from './network-model';
 import { useNodeState } from './use-node-state';
 import { DIRECT, REJECT } from './routing-graph';
-import { ArrowIcon, PlaceMark } from './topology-sheet';
+import { ArrowIcon, PlaceMark } from './routing-icons';
 import { usePlaceMeta, usePlaceName } from './topology-names';
 
 interface Entry {
@@ -108,12 +108,11 @@ export function TopologyLibrary({ empty, graph, model, on, onAdd, onClose, onCre
     if (event.pointerType !== 'touch' && event.button === 0) onStart(event, id);
   };
 
-  function renderEntry({ id, kind, name, icon, detail, state, type }: Entry, placed: boolean, previous?: Entry) {
+  function renderEntry({ id, kind, name, icon, detail, state, type }: Entry, placed: boolean) {
     const action = t(placed ? 'network.topology.library.locate' : 'network.topology.library.add', { name });
-    const divider = kind === 'imported' && previous?.kind === 'fleet';
     const Action = placed ? LocateFixed : Plus;
     return (
-      <li className={cn(divider && 'mt-1 border-t pt-1')} key={id}>
+      <li key={id}>
         <Tooltip>
           <TooltipTrigger
             aria-current={selected === id || undefined}
@@ -218,7 +217,7 @@ export function TopologyLibrary({ empty, graph, model, on, onAdd, onClose, onCre
                   <RailCount>{items.length}</RailCount>
                 </header>
                 <ul>
-                  {items.map((entry, index) => renderEntry(entry, placed, items[index - 1]))}
+                  {items.map(entry => renderEntry(entry, placed))}
                 </ul>
               </section>
             ))}

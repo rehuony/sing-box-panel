@@ -42,11 +42,11 @@ func TestRulesAndRoutingSaveAtTheirVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	document := json.RawMessage(`{"groups":[],"tables":[{"unit":"client","lines":[],"rest":"reject"}]}`)
-	replaced, err := db.ReplaceRouting(ctx, document, nil, routing.UpdatedAt, now)
+	replaced, err := db.ReplaceRouting(ctx, document, nil, routing.UpdatedAt, now, nil)
 	if err != nil || string(replaced.Document) != string(document) {
 		t.Fatalf("routing = %s, %v", replaced.Document, err)
 	}
-	if _, err := db.ReplaceRouting(ctx, document, nil, routing.UpdatedAt, now); !errors.Is(err, ErrSubscriptionConflict) {
+	if _, err := db.ReplaceRouting(ctx, document, nil, routing.UpdatedAt, now, nil); !errors.Is(err, ErrSubscriptionConflict) {
 		t.Fatalf("stale routing save: %v", err)
 	}
 }
