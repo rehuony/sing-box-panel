@@ -16,6 +16,7 @@ installer_component=""
 installer_binary_name=""
 installer_show_help=false
 installer_assume_yes=false
+installer_network_tuning=ask
 installer_architecture=""
 installer_binary_path=""
 installer_settings_path=""
@@ -27,6 +28,7 @@ installer_temporary_directory=""
 installer_usage() {
   cat <<'EOF'
 usage: installer.sh [--component panel|node] [--version vMAJOR.MINOR.PATCH] [--yes]
+                    [--tune-network | --no-tune-network]
 
 Install one component of a signed sing-box-panel Linux release for the
 current effective user:
@@ -36,12 +38,17 @@ current effective user:
 
 options:
   --component NAME   install panel or node; without it the installer asks
+  --tune-network     apply and persist host network tuning (node as root)
+  --no-tune-network  skip the network tuning prompt
   --version VERSION  install one exact published release (for example v0.1.0)
   -y, --yes          replace an existing binary without prompting
   -h, --help         show this help
 
 Without --version, the installer selects the latest stable GitHub Release.
 An explicit version must name a stable release, such as v1.2.3.
+
+A root node install offers optional host-wide network changes. Enter, --yes
+alone and unattended runs skip them. Use --tune-network to opt in explicitly.
 
 The installer first reports which components are installed for this user and
 the state of their systemd services. It verifies the signed checksum manifest,
@@ -52,11 +59,13 @@ finds what earlier releases left behind and removes an installation.
 EOF
 }
 
+installer_use_color() { [[ -t 2 && -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]]; }
+
 # installer_label prints a level label, colored on a terminal, padded so
 # every message starts in the same column.
 installer_label() {
   local level="$1" color="$2"
-  if [[ -t 2 && -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]]; then
+  if installer_use_color; then
     printf '\033[%sm%-7s\033[0m ' "${color}" "${level}" >&2
   else
     printf '%-7s ' "${level}" >&2
@@ -146,6 +155,7 @@ installer_parse_args() {
   installer_requested_component=""
   installer_show_help=false
   installer_assume_yes=false
+  installer_network_tuning=ask
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -167,6 +177,18 @@ installer_parse_args() {
       ;;
     -y | --yes)
       installer_assume_yes=true
+      shift
+      ;;
+    --tune-network | --no-tune-network)
+      if [[ "${installer_network_tuning}" != ask ]]; then
+        installer_error "choose only one network tuning option"
+        return 2
+      fi
+      if [[ "$1" == --tune-network ]]; then
+        installer_network_tuning=yes
+      else
+        installer_network_tuning=no
+      fi
       shift
       ;;
     -h | --help)
@@ -736,6 +758,161 @@ installer_print_next_steps() {
   fi
 }
 
+# procps prints the three TCP buffer values separated by tabs.
+installer_read_sysctl() {
+  local value
+  value="$(sysctl -n "$1")" || return
+  printf '%s\n' "${value//$'\t'/ }"
+}
+
+# Keep the kernel's TCP minima and defaults, larger limits and active MTU
+# probing. Only select congestion control already available on this host.
+installer_tuning_target() {
+  local key="$1" current="$2" available
+  case "${key}" in
+  net.core.default_qdisc) printf 'fq\n' ;;
+  net.ipv4.tcp_congestion_control)
+    available="$(sysctl -n net.ipv4.tcp_available_congestion_control)" || return
+    [[ " ${available} " == *" bbr "* ]] || return 1
+    printf 'bbr\n'
+    ;;
+  net.ipv4.tcp_[rw]mem)
+    [[ "${current}" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || return 1
+    if (( BASH_REMATCH[3] < 33554432 )); then
+      printf '%s %s 33554432\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    else
+      printf '%s\n' "${current}"
+    fi
+    ;;
+  net.core.[rw]mem_max)
+    [[ "${current}" =~ ^[0-9]+$ ]] || return 1
+    if (( current < 16777216 )); then printf '16777216\n'; else printf '%s\n' "${current}"; fi
+    ;;
+  net.ipv4.tcp_mtu_probing)
+    case "${current}" in
+    0 | 1) printf '1\n' ;;
+    2) printf '2\n' ;;
+    *) return 1 ;;
+    esac
+    ;;
+  esac
+}
+
+installer_tuning_row() {
+  local color="$1" start="" end=""
+  if installer_use_color; then
+    printf -v start '\033[%sm' "${color}"
+    end=$'\033[0m'
+  fi
+  printf '  %-32s  %-21s  %s%s%s\n' "$2" "$3" "${start}" "$4" "${end}" >&2
+}
+
+# Apply just the reviewed changes. Keep the transaction's traps local to
+# this subshell so the installer's download cleanup remains in effect.
+installer_apply_tuning() (
+  local destination="$1" directory="${1%/*}" staged index key applied=0
+  if [[ ! -d "${directory}" ]]; then
+    mkdir -m 0755 -- "${directory}" || return
+  fi
+  staged="$(mktemp "${directory}/.sing-box-node.XXXXXX")" || return
+  trap 'installer_finish_tuning' EXIT
+  trap 'exit 130' HUP INT TERM
+  printf '# sing-box-node host network settings. Previous runtime values are in comments.\n' >"${staged}" || return
+  for index in "${!keys[@]}"; do
+    key="${keys[index]}"
+    printf '# Previous: %s = %s\n%s = %s\n' "${key}" "${before[index]}" "${key}" "${after[index]}" >>"${staged}" || return
+  done
+  chmod 0644 "${staged}" || return
+
+  for index in "${!keys[@]}"; do
+    key="${keys[index]}"
+    if [[ "$(installer_read_sysctl "${key}")" != "${before[index]}" ]]; then
+      installer_error "${key} changed after the preview. Review the settings again."
+      return 1
+    fi
+    applied=$((index + 1))
+    sysctl -q -w "${key}=${after[index]}" || return
+    if [[ "$(installer_read_sysctl "${key}")" != "${after[index]}" ]]; then
+      installer_error "Could not verify ${key} after writing it."
+      return 1
+    fi
+  done
+  # Publish atomically without replacing an administrator's existing file.
+  ln -n -- "${staged}" "${destination}" || return
+)
+
+installer_finish_tuning() {
+  local i value
+  if [[ ! "${staged}" -ef "${destination}" && "${applied}" -gt 0 ]]; then
+    installer_warn "Restoring the previous network settings."
+    for ((i = applied - 1; i >= 0; i--)); do
+      value="$(installer_read_sysctl "${keys[i]}")" || value=""
+      [[ "${value}" == "${before[i]}" ]] && continue
+      if [[ "${value}" != "${after[i]}" ]] || ! sysctl -q -w "${keys[i]}=${before[i]}" ||
+        [[ "$(installer_read_sysctl "${keys[i]}")" != "${before[i]}" ]]; then
+        installer_error "Check ${keys[i]} manually. Its previous value was ${before[i]}."
+      fi
+    done
+  fi
+  rm -f -- "${staged}"
+}
+
+installer_tune_network() {
+  local destination="$1" key current target answer
+  local keys=() before=() after=()
+  [[ "${installer_component}" == node && "${installer_service_scope}" == system ]] || return 0
+  [[ "${installer_network_tuning}" != no ]] || return 0
+  if [[ "${installer_network_tuning}" == ask ]]; then
+    [[ "${installer_assume_yes}" == false ]] && installer_has_tty || return 0
+  fi
+  if [[ -e "${destination}" || -L "${destination}" ]]; then
+    installer_info "Kept existing ${destination}. No network settings changed."
+    return 0
+  fi
+  if ! command -v sysctl >/dev/null; then
+    installer_warn "Network tuning skipped. Install sysctl to review host settings."
+    return 0
+  fi
+
+  printf '\n' >&2
+  installer_log NETWORK '1;36' 'Optional Linux network tuning'
+  printf '  Raise buffer limits to at least 32 MiB for TCP and 16 MiB for sockets.\n  Buffer values below are in bytes.\n\n' >&2
+  installer_tuning_row '1;36' Parameter Current Proposed
+  for key in net.ipv4.tcp_congestion_control net.core.default_qdisc \
+    net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.core.rmem_max net.core.wmem_max net.ipv4.tcp_mtu_probing; do
+    if ! current="$(installer_read_sysctl "${key}" 2>/dev/null)"; then
+      installer_tuning_row 33 "${key}" unavailable skip
+    elif ! target="$(installer_tuning_target "${key}" "${current}" 2>/dev/null)"; then
+      installer_tuning_row 33 "${key}" "${current}" 'skip (unsupported)'
+    elif [[ "${target}" == "${current}" ]]; then
+      installer_tuning_row 2 "${key}" "${current}" keep
+    else
+      installer_tuning_row 32 "${key}" "${current}" "${target}"
+      keys+=("${key}")
+      before+=("${current}")
+      after+=("${target}")
+    fi
+  done
+  printf '\n' >&2
+  if [[ ${#keys[@]} == 0 ]]; then
+    installer_info "No network settings to change."
+    return 0
+  fi
+  installer_warn "Applies to all services on this host, now and at boot."
+  printf '        Configuration file  %s\n' "${destination}" >&2
+  if [[ "${installer_network_tuning}" == ask ]]; then
+    installer_ask "Apply these network changes? [y/N]" answer || answer=""
+    case "${answer}" in
+    y | Y | yes | YES) ;;
+    *) installer_info "Network settings unchanged."; return 0 ;;
+    esac
+  fi
+  installer_apply_tuning "${destination}" || return
+  installer_success "Verified ${#keys[@]} network changes and saved ${destination}."
+  installer_info "New TCP sockets use the new defaults. Existing interface queues are unchanged."
+  printf '\n' >&2
+}
+
 installer_main() {
   local release_version
   local release_asset
@@ -772,6 +949,16 @@ installer_main() {
     return "${choice_status}"
   fi
   installer_resolve_layout "${installer_component}" "${EUID}" "${HOME:-}" "${XDG_CONFIG_HOME:-}" "${XDG_DATA_HOME:-}" || return
+  if [[ "${installer_network_tuning}" == yes ]]; then
+    if [[ "${installer_component}" != node || "${installer_service_scope}" != system ]]; then
+      installer_error "--tune-network requires a node installation as root"
+      return 2
+    fi
+    if ! command -v sysctl >/dev/null; then
+      installer_error "--tune-network requires sysctl"
+      return 1
+    fi
+  fi
   case "$(installer_service_state "${installer_component}")" in
   "systemd unavailable" | "no "*" service") ;;
   *) service_installed=true ;;
@@ -819,6 +1006,10 @@ installer_main() {
   installer_info "Installing binary at ${installer_binary_path}"
   installer_install_binary "${release_binary}" "${installer_binary_path}"
   installer_verify_binary_version "${installer_binary_path}" "${release_version}"
+  if ! installer_tune_network /etc/sysctl.d/90-sing-box-node.conf; then
+    installer_error "The node binary was installed, but network tuning failed."
+    return 1
+  fi
   installer_print_next_steps "${release_version}" "${service_installed}"
 }
 

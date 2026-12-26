@@ -18,10 +18,13 @@ export const editorTheme = [
     '.cm-line::selection, .cm-line ::selection': { color: 'var(--foreground)' },
     '.cm-foldPlaceholder': { color: 'var(--muted-foreground)', backgroundColor: 'var(--color-surface-raised)', borderColor: 'var(--border)' },
     '.cm-panels': { color: 'var(--foreground)', backgroundColor: 'var(--color-surface)' },
-    // The search panel floats below the tool cluster instead of pushing the document down.
+    // Keep search close to the header and give it its own row on phones.
     '.cm-panels.cm-panels-top': {
-      position: 'absolute', top: 'calc(var(--control-height-xs) + 20px)', right: '8px', left: 'auto',
+      position: 'absolute', top: '8px', right: '8px', left: 'auto',
       width: 'min(440px, calc(100% - 16px))', border: '0', background: 'transparent',
+    },
+    '@media (max-width: 639.98px)': {
+      'div.cm-panels.cm-panels-top': { position: 'static', width: '100%' },
     },
     '.cm-textfield': { color: 'var(--foreground)', background: 'var(--color-surface-raised)', border: '1px solid var(--border)', borderRadius: '4px' },
     '.cm-button': { color: 'var(--foreground)', background: 'var(--color-surface-raised)', border: '1px solid var(--border)', borderRadius: '4px' },

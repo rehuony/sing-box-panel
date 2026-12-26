@@ -7,6 +7,7 @@ export const common = {
   close: '关闭',
   copy: '复制',
   create: '创建',
+  fileTools: '文件工具',
   dateTime: {
     placeholder: '选择日期和时间',
     previousMonth: '上个月',

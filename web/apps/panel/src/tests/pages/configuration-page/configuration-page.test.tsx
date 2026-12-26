@@ -2,10 +2,10 @@ import { EditorView } from '@codemirror/view';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@shared/components/ui/toast-manager';
 import { TooltipProvider } from '@shared/components/ui/tooltip';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { ApiClient, ConfigurationCompile, ConfigurationFile, ConfigurationSchemaContract } from '@/api/api-client';
 
@@ -152,10 +152,15 @@ describe('configurationPage', () => {
     expect(screen.getByRole('combobox', { name: 'Configuration version' })).toHaveTextContent('None');
     expect(screen.getByRole('button', { name: 'Validate configuration' })).toBeDisabled();
     expect(client.getConfigurationSchema).not.toHaveBeenCalled();
+    const tools = within(screen.getByRole('group', { name: 'File tools' }));
+    expect(tools.queryByRole('button', { name: 'Find / replace' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: 'Advanced JSON' }));
     // Let the real lazy editor load before starting the DOM assertion's timeout.
     await act(() => vi.dynamicImportSettled());
     const editor = await screen.findByLabelText('sing-box configuration JSON');
+    await user.click(tools.getByRole('button', { name: 'Find / replace' }));
+    expect(screen.getByRole('textbox', { name: 'Find' })).toHaveFocus();
+    await user.keyboard('{Escape}');
     changeEditor(editor, '{"log":{"level":"debug"}}');
     await user.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(client.saveConfigurationFile).toHaveBeenCalledWith({

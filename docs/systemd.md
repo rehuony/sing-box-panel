@@ -276,47 +276,52 @@ Review customized units before replacement.
 
 ## Node host network settings
 
-The node cannot change kernel settings: it runs sing-box as an unprivileged
-user without `CAP_NET_ADMIN`, and its system unit also sets
-`ProtectKernelTunables`. Set these host-wide values as root on each node host.
-They raise throughput and lower latency; they do not repair a configuration
-that cannot connect.
+A root installation of `sing-box-node` offers optional Linux network tuning.
+The [installer](../scripts/README.md#optional-node-network-tuning) previews
+the running values and asks before changing them. Press Enter to skip.
+The changes affect **all services on the host**. Neither the panel nor the
+node can apply them later. The system unit retains `ProtectKernelTunables`
+and runs without `CAP_NET_ADMIN`.
 
-| Setting | Value | Reason |
+| Parameter | Proposed change | Scope |
 | --- | --- | --- |
-| `net.core.rmem_max`, `net.core.wmem_max` | `8388608` | sing-box's QUIC protocols, such as Hysteria2 and TUIC, ask for 8 MiB UDP receive and send buffers. Without `CAP_NET_ADMIN` the kernel caps them at these limits, about 208 KiB by default, which holds back QUIC on fast or distant links. |
-| `net.core.default_qdisc`, `net.ipv4.tcp_congestion_control` | `fq`, `bbr` | BBR congestion control for TCP inbounds, such as AnyTLS, and for the node's TCP connections to destinations. QUIC protocols run their own congestion control. |
-| `net.ipv4.tcp_fastopen` | `3` | Needed only when an inbound sets `tcp_fast_open`. The default, `1`, enables Fast Open for outgoing connections only. |
-| `net.ipv4.tcp_mtu_probing` | `1` | Probes a smaller packet size when a path blocks the ICMP messages that report oversized packets, instead of stalling connections. |
+| `net.ipv4.tcp_congestion_control` | `bbr` when listed in `tcp_available_congestion_control` | Default for new TCP sockets. QUIC uses its own congestion control. |
+| `net.core.default_qdisc` | `fq` | Default queue for newly configured interfaces. Existing queues stay in place. |
+| `net.ipv4.tcp_rmem`, `net.ipv4.tcp_wmem` | Raise the last value to 32 MiB (33554432 bytes) if smaller | TCP buffer limits for high bandwidth and long round trips. The minimum and initial sizes stay unchanged. |
+| `net.core.rmem_max`, `net.core.wmem_max` | Raise each limit to 16 MiB (16777216 bytes) if smaller | Limits on socket buffer requests, including UDP for Hysteria2 and TUIC. |
+| `net.ipv4.tcp_mtu_probing` | Change `0` to `1` | Probe smaller packets when TCP detects a path MTU black hole. Preserve mode `2`. |
 
-Save them in a file of their own, apply them, and restart the node so its core
-opens new sockets with the larger buffers. The restart briefly interrupts the
-proxy.
+These values are starting points for measurement. Compare throughput, latency
+under load and memory use before and after on the same path. Larger limits
+allow more memory use under concurrency. The installer leaves Fast Open
+alone. Consider `net.ipv4.tcp_fastopen=3` separately if an inbound explicitly
+enables `tcp_fast_open`.
 
-```sh
-sudo tee /etc/sysctl.d/90-sing-box-node.conf >/dev/null <<'EOF'
-net.core.rmem_max = 8388608
-net.core.wmem_max = 8388608
-net.core.default_qdisc = fq
-net.ipv4.tcp_congestion_control = bbr
-net.ipv4.tcp_fastopen = 3
-net.ipv4.tcp_mtu_probing = 1
-EOF
-sudo sysctl --system
-sudo sing-box-node systemd restart
-```
+Only changed keys are written, verified and saved to
+`/etc/sysctl.d/90-sing-box-node.conf`. The file records the previous runtime
+values in comments. The installer skips unreadable parameters, does not run
+`modprobe` or reload other sysctl files, and never overwrites an existing
+file at that path. If applying a change fails, the installer attempts to
+restore the values it changed and reports any that need manual attention.
 
-`fq` becomes the queueing discipline of interfaces set up after the change;
-reboot to use it on existing interfaces. Check the result with the commands
-below, using a QUIC inbound's port. `tcp_congestion_control` reads `bbr` only
-when the kernel provides it. `ss` shows the socket's buffers as `rb` and `tb`
-in its `skmem` field; the kernel reports twice the size it grants, so
-`16777216` means sing-box received the full 8 MiB.
+The installer leaves running services alone. Test with fresh sockets, and
+check again after boot because later sysctl files or module availability
+may affect the result. Use the actual QUIC inbound port for the last command.
 
 ```sh
-sysctl net.ipv4.tcp_congestion_control net.core.rmem_max net.ipv4.tcp_fastopen
+sysctl net.ipv4.tcp_available_congestion_control net.ipv4.tcp_congestion_control
+sysctl net.core.default_qdisc net.ipv4.tcp_mtu_probing
+sysctl net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.core.rmem_max net.core.wmem_max
+tc qdisc show
 ss -uamn 'sport = :443'
 ```
+
+In `ss` output, `rb` and `tb` under `skmem` show twice the granted buffer
+size, so `16777216` represents 8 MiB. To undo the tuning, review the file
+and any later administrator changes, then move the file out of
+`/etc/sysctl.d/`. Restore the recorded values with `sudo sysctl -w` for each
+affected key or reboot to use the remaining boot configuration. Removing
+the file alone leaves current values in effect.
 
 The file-descriptor limit needs no change, because Go raises its soft limit to
 the hard limit systemd sets. `net.ipv4.ip_forward` matters only for TUN and

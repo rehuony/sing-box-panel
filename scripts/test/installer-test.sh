@@ -63,6 +63,7 @@ test_arguments_and_versions() {
   expect_failure installer_parse_args --unknown
   expect_failure installer_parse_args --component
   expect_failure installer_parse_args --component server
+  expect_failure installer_parse_args --tune-network --no-tune-network
 
   installer_validate_version v0.1.0 || fail "stable version was rejected"
   installer_validate_version v10.20.30 || fail "multi-digit stable version was rejected"
@@ -289,6 +290,9 @@ test_binary_only_installation() (
   installer_service_state() { printf 'no user service\n'; }
   installer_download_asset() { cp -- "${assets}/$2" "$3"; }
   installer_download_public_key() { cp -- "${assets}/key" "$1"; }
+  expect_failure installer_main --component node --tune-network --version v1.2.3
+  expect_failure installer_main --component panel --tune-network --version v1.2.3
+  [[ ! -e "${fixture_dir}/bin" ]] || fail "an invalid tuning request installed a binary"
   output="$(installer_main --component panel --version v1.2.3 2>&1)" || fail "binary-only install failed"
   [[ -x "${fixture_dir}/bin/sing-box-panel" ]] || fail "binary not installed"
   [[ ! -e "${fixture_dir}/bin/sing-box-node" ]] || fail "the node was installed with the panel"
@@ -372,7 +376,97 @@ test_leftover_detection() {
   pass
 }
 
+# Use files for both the running kernel and the persistent configuration.
+# No test should need privileges or invoke the host's sysctl.
+# shellcheck disable=SC2034
+test_network_tuning() (
+  local host="${test_root}/network" answer_from_tty="" output file
+  mkdir -p "${host}"
+  file="${host}/sysctl.d/90-sing-box-node.conf"
+  installer_component=node
+  installer_service_scope=system
+  installer_has_tty() { return 0; }
+  installer_read_tty() { printf -v "$1" '%s' "${answer_from_tty}"; }
+  sysctl() {
+    local assignment key
+    if [[ "$1" == -n ]]; then
+      cat "${host}/$2"
+      return
+    fi
+    [[ "$1 $2" == '-q -w' ]] || fail "unexpected sysctl invocation: $*"
+    assignment="$3"
+    key="${assignment%%=*}"
+    [[ "${key}" != "${fail_on:-}" ]] || return 1
+    printf '%s\n' "${assignment#*=}" >"${host}/${key}"
+    printf '%s\n' "${assignment}" >>"${host}/writes"
+  }
+  echo cubic >"${host}/net.ipv4.tcp_congestion_control"
+  echo 'reno cubic bbr' >"${host}/net.ipv4.tcp_available_congestion_control"
+  echo fq_codel >"${host}/net.core.default_qdisc"
+  printf '4096\t87380\t6291456\n' >"${host}/net.ipv4.tcp_rmem"
+  echo '4096 16384 67108864' >"${host}/net.ipv4.tcp_wmem"
+  echo 212992 >"${host}/net.core.rmem_max"
+  echo 67108864 >"${host}/net.core.wmem_max"
+  echo 0 >"${host}/net.ipv4.tcp_mtu_probing"
+
+  installer_parse_args --component node
+  output="$(installer_tune_network "${file}" 2>&1)"
+  [[ "${output}" == *'Current'*'Proposed'*'[y/N]'* && "${output}" != *$'\033'* ]] || fail "missing or colored plain text preview"
+  answer_from_tty=y
+  installer_parse_args --component node --yes
+  installer_tune_network "${file}"
+  installer_parse_args --component node --no-tune-network
+  installer_tune_network "${file}"
+  installer_parse_args --component node
+  installer_service_scope=user
+  installer_tune_network "${file}"
+  installer_service_scope=system
+  installer_component=panel
+  installer_tune_network "${file}"
+  installer_component=node
+  [[ ! -e "${host}/writes" && ! -e "${file}" ]] || fail "network settings changed without consent"
+
+  # A late error must not leave live or boot-time changes behind.
+  fail_on=net.core.rmem_max
+  expect_failure installer_tune_network "${file}"
+  [[ -s "${host}/writes" && ! -e "${file}" ]] || fail "failed tuning did not roll back"
+  assert_equal cubic "$(<"${host}/net.ipv4.tcp_congestion_control")" "restored congestion control"
+  assert_equal fq_codel "$(<"${host}/net.core.default_qdisc")" "restored default queue"
+  assert_equal '4096 87380 6291456' "$(<"${host}/net.ipv4.tcp_rmem")" "restored TCP limits"
+
+  unset fail_on
+  installer_tune_network "${file}" 2>"${host}/output"
+  [[ "$(<"${host}/net.ipv4.tcp_congestion_control")" == bbr ]] || fail "BBR not applied"
+  assert_equal '4096 87380 33554432' "$(<"${host}/net.ipv4.tcp_rmem")" "preserved TCP minimum and default"
+  assert_equal 16777216 "$(<"${host}/net.core.rmem_max")" "socket limit"
+  assert_equal 1 "$(<"${host}/net.ipv4.tcp_mtu_probing")" "black hole detection"
+  output="$(<"${file}")"
+  [[ "${output}" == *'net.ipv4.tcp_rmem = 4096 87380 33554432'* && "${output}" != *wmem* ]] || fail "wrong persistent settings"
+
+  echo 'admin edits' >"${file}"
+  : >"${host}/writes"
+  echo cubic >"${host}/net.ipv4.tcp_congestion_control"
+  installer_parse_args --component node --yes --tune-network
+  installer_tune_network "${file}" 2>/dev/null
+  [[ ! -s "${host}/writes" && "$(<"${file}")" == 'admin edits' ]] || fail "existing configuration replaced"
+
+  installer_has_tty() { return 1; }
+  file="${host}/new.conf"
+  installer_parse_args --component node
+  installer_tune_network "${file}"
+  [[ ! -e "${file}" && ! -s "${host}/writes" ]] || fail "unattended install tuned the kernel"
+  echo 'reno cubic' >"${host}/net.ipv4.tcp_available_congestion_control"
+  echo 2 >"${host}/net.ipv4.tcp_mtu_probing"
+  echo 212992 >"${host}/net.core.rmem_max"
+  installer_parse_args --component node --yes --tune-network
+  installer_tune_network "${file}" 2>"${host}/output"
+  assert_equal 'net.core.rmem_max=16777216' "$(<"${host}/writes")" "explicit tuning with BBR unavailable and MTU probing active"
+  [[ "$(<"${host}/output")" == *'unsupported'* ]] || fail "unsupported algorithm not reported"
+)
+
 test_entrypoints
+test_network_tuning
+pass
 test_leftover_detection
 test_arguments_and_versions
 test_architectures_and_layouts

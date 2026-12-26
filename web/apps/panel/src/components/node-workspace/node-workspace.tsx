@@ -64,13 +64,17 @@ function NodeLayout({ node }: { node: FleetNode }) {
         the region reaches into the shell's margin, as the shell's own does,
         so its scrollbar runs beside the view.
       */}
-      <ScrollArea
-        className='flex-1 max-sm:-mx-1 sm:-me-[var(--shell-edge)]'
-        contentClassName='flex flex-col max-sm:px-1 sm:pe-[var(--shell-edge)]'
-        viewportRef={scrollRef}
-      >
-        {node.state === 'online' || settings ? <Outlet /> : <NodeUnavailable node={node} />}
-      </ScrollArea>
+      {settings
+        ? <Outlet />
+        : (
+            <ScrollArea
+              className='flex-1 max-sm:-mx-1 sm:-me-[var(--shell-edge)]'
+              contentClassName='flex flex-col max-sm:px-1 sm:pe-[var(--shell-edge)]'
+              viewportRef={scrollRef}
+            >
+              {node.state === 'online' ? <Outlet /> : <NodeUnavailable node={node} />}
+            </ScrollArea>
+          )}
     </div>
   );
 }

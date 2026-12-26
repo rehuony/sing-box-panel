@@ -142,6 +142,29 @@ describe('application routes', () => {
     expect(screen.getByRole('textbox', { name: 'Published host' })).toHaveValue('edge.example.com');
   });
 
+  it('confirms removal over the current node settings and keeps the draft on cancel', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    const route = `/nodes/${testNode.id}/settings#node-general`;
+    renderRoutes(route, client);
+    const host = await screen.findByRole('textbox', { name: 'Published host' });
+    await user.clear(host);
+    await user.type(host, 'edge.example.com');
+    const rail = screen.getByRole('navigation', { name: 'Settings' });
+    const remove = within(rail).getByRole('button', { name: 'Remove node' });
+    await user.click(remove);
+    const dialog = await screen.findByRole('alertdialog', { name: `Remove ${testNode.name}?` });
+    expect(screen.getByLabelText('Current route')).toHaveTextContent(route);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(client.deleteNode).not.toHaveBeenCalled();
+    expect(await screen.findByRole('textbox', { name: 'Published host' })).toHaveValue('edge.example.com');
+
+    await user.click(remove);
+    await user.click(await screen.findByRole('button', { name: `Remove ${testNode.name}` }));
+    expect(client.deleteNode).toHaveBeenCalledExactlyOnceWith(testNode.id);
+    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/nodes$/));
+  });
+
   it('keeps the shared saved appearance when signing out and loading login again', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();

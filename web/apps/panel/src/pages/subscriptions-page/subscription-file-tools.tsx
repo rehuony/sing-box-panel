@@ -2,12 +2,12 @@ import type { RefObject } from 'react';
 import type { EditorView } from '@codemirror/view';
 
 import { useEffect } from 'react';
+import { WrapText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { openSearchPanel } from '@codemirror/search';
-import { foldAll, unfoldAll } from '@codemirror/language';
-import { FoldVertical, Search, UnfoldVertical, WrapText } from 'lucide-react';
 
 import { IconAction } from '@/components/icon-action';
+import { EditorTools } from '@/components/code-editor';
 
 export function SubscriptionFileTools({ active, disabled, editorRef, wrapping, onWrap }: {
   active: boolean;
@@ -32,16 +32,7 @@ export function SubscriptionFileTools({ active, disabled, editorRef, wrapping, o
   }, [active, disabled, editorRef]);
 
   return (
-    <>
-      <IconAction
-        aria-keyshortcuts='Control+f Meta+f'
-        disabled={disabled}
-        label={t('configuration.advanced.find')}
-        onClick={() => editorRef.current && openSearchPanel(editorRef.current)}
-        variant='flat'
-      >
-        <Search aria-hidden />
-      </IconAction>
+    <EditorTools disabled={disabled} editorRef={editorRef} searchLabel={t('configuration.advanced.find')}>
       <IconAction
         aria-pressed={wrapping}
         disabled={disabled}
@@ -51,22 +42,6 @@ export function SubscriptionFileTools({ active, disabled, editorRef, wrapping, o
       >
         <WrapText aria-hidden />
       </IconAction>
-      <IconAction
-        disabled={disabled}
-        label={t('configuration.advanced.fold')}
-        onClick={() => editorRef.current && foldAll(editorRef.current)}
-        variant='flat'
-      >
-        <FoldVertical aria-hidden />
-      </IconAction>
-      <IconAction
-        disabled={disabled}
-        label={t('configuration.advanced.unfold')}
-        onClick={() => editorRef.current && unfoldAll(editorRef.current)}
-        variant='flat'
-      >
-        <UnfoldVertical aria-hidden />
-      </IconAction>
-    </>
+    </EditorTools>
   );
 }

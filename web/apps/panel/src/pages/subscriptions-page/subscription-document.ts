@@ -109,10 +109,6 @@ export const documentTheme = [
     '&.cm-editor .cm-foldPlaceholder': {
       padding: '0 5px', color: 'var(--primary)', background: 'var(--accent)', border: 'none', borderRadius: '4px',
     },
-    '&.cm-editor .cm-panels.cm-panels-top': { top: '8px' },
-    '@media (max-width: 639.98px)': {
-      'div.cm-panels.cm-panels-top': { position: 'static', width: '100%' },
-    },
   }),
 ];
 

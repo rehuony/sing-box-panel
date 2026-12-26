@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +7,7 @@ import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
 import { formatDateTime } from '@shared/lib/format-time';
 import { toast } from '@shared/components/ui/toast-manager';
+import { Network, Server, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 import {
@@ -23,8 +24,10 @@ import {
 import type { FleetNode, NodeSettings } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
+import { useHashTab } from '@/hooks/use-hash-tab';
 import { ApiRequestError } from '@/api/api-client';
 import { messageLine } from '@/utils/message-line';
+import { IconAction } from '@/components/icon-action';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
@@ -32,7 +35,9 @@ import { MAX_TAGS, TagInput } from '@/components/tag-input';
 import { useCurrentNode } from '@/stores/current-node.store';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
+import { settingsNavigation } from '@/components/settings-navigation';
 import { useEnrollmentDialog } from '@/stores/enrollment-dialog.store';
+import { useUnsavedChangesContext } from '@/stores/unsaved-changes.store';
 import { SettingsCard, SettingsCardState, SettingsField } from '@/components/settings-field';
 
 import { NodeNetworkCard } from './node-network-card';
@@ -75,7 +80,7 @@ function invalidField(draft: Draft): DraftField | null {
   return null;
 }
 
-function SettingsForm({ node, settings }: { node: FleetNode; settings: NodeSettings }) {
+function SettingsForm({ node, settings, picker }: { node: FleetNode; settings: NodeSettings; picker: ReactNode }) {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
@@ -118,7 +123,7 @@ function SettingsForm({ node, settings }: { node: FleetNode; settings: NodeSetti
       cache.invalidateQueries({ queryKey: ['fleetStatus'] }),
     ]),
   });
-  useUnsavedChanges(dirty, () => setDraft(saved), save.isPending);
+  useUnsavedChanges(dirty, () => setDraft(saved), save.isPending, { allowSamePathNavigation: true });
 
   function update<Field extends DraftField>(field: Field, value: Draft[Field]) {
     setDraft(current => ({ ...current, [field]: value }));
@@ -150,8 +155,9 @@ function SettingsForm({ node, settings }: { node: FleetNode; settings: NodeSetti
   // The bar's one line: why saving failed or what it refused, otherwise how many rows wait to be saved.
   const line = message ? messageLine(message) : unsaved > 0 ? t('node.settings.unsaved', { count: unsaved }) : '';
   return (
-    <form className='min-w-0' noValidate onSubmit={submit}>
+    <form className='grid min-h-0 min-w-0 grid-rows-1' noValidate onSubmit={submit}>
       <SettingsCard
+        picker={picker}
         footer={(
           <>
             <p className={message && invalid !== null ? 'min-w-0 flex-1 truncate text-sm text-[var(--color-danger-text)]' : 'min-w-0 flex-1 truncate text-sm text-muted-foreground'} role='status' title={message ? line : undefined}>{line}</p>
@@ -215,7 +221,7 @@ function SettingsForm({ node, settings }: { node: FleetNode; settings: NodeSetti
  * update while the panel's release differs and a failed attempt below it,
  * and its enrollment with re-enrollment.
  */
-function ProfileCard({ node }: { node: FleetNode }) {
+function ProfileCard({ node, picker }: { node: FleetNode; picker: ReactNode }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const client = useApiClient();
@@ -246,7 +252,7 @@ function ProfileCard({ node }: { node: FleetNode }) {
   const stacked = 'flex min-w-0 flex-1 flex-col *:truncate';
   const meta = 'text-xs text-muted-foreground';
   return (
-    <SettingsCard title={t('node.profile.title')}>
+    <SettingsCard picker={picker} title={t('node.profile.title')}>
       <SettingsField id='node-hostname' label={t('node.profile.hostname')}>
         <output className={`flex min-h-10 min-w-0 items-center ${value}`} id='node-hostname'><span className='truncate'>{node.hostname || '—'}</span></output>
       </SettingsField>
@@ -319,58 +325,46 @@ function ProfileCard({ node }: { node: FleetNode }) {
   );
 }
 
-/** The node's removal from the panel, apart from everything else and confirmed in danger. */
-function RemoveCard({ node }: { node: FleetNode }) {
+function RemoveNodeDialog({ node, open, onClose }: { node: FleetNode; open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
   const navigate = useNavigate();
-  const [confirming, setConfirming] = useState(false);
+  const { skipGuard } = useUnsavedChangesContext();
   const remove = useMutation({
     mutationFn: () => client.deleteNode(node.id),
     onSuccess: async () => {
-      setConfirming(false);
+      onClose();
       toast.add({ title: t('node.danger.removed', { name: node.name }), type: 'success' });
-      await navigate('/nodes', { replace: true });
+      skipGuard(() => void navigate('/nodes', { replace: true }));
       await cache.invalidateQueries({ queryKey: ['fleetStatus'] });
     },
   });
   return (
-    <SettingsCard danger title={t('node.danger.title')}>
-      <SettingsField help={t('node.danger.removeDescription')} id='node-remove' label={t('node.danger.remove')}>
-        <div className='flex min-h-10 items-center justify-end' id='node-remove'>
-          <Button onClick={() => {
-            remove.reset();
-            setConfirming(true);
-          }} size='sm' type='button' variant='destructive'>
-            {t('node.danger.remove')}
-          </Button>
-        </div>
-      </SettingsField>
-      <AlertDialog onOpenChange={(open) => {
-        if (!open && !remove.isPending) setConfirming(false);
-      }} open={confirming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('node.danger.removeTitle', { name: node.name })}</AlertDialogTitle>
-            <AlertDialogDescription>{t('node.danger.removeConfirm', { name: node.name })}</AlertDialogDescription>
-          </AlertDialogHeader>
-          {remove.error ? <p className='text-sm text-[var(--color-danger-text)]' role='alert'>{describeRequestError(remove.error)}</p> : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => {
-              if (!remove.isPending) remove.mutate();
-            }} variant='destructive'>
-              {t(remove.isPending ? 'node.danger.removing' : 'node.danger.removeAction', { name: node.name })}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </SettingsCard>
+    <AlertDialog onOpenChange={(next) => {
+      if (next || remove.isPending) return;
+      remove.reset();
+      onClose();
+    }} open={open}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t('node.danger.removeTitle', { name: node.name })}</AlertDialogTitle>
+          <AlertDialogDescription>{t('node.danger.removeConfirm', { name: node.name })}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {remove.error ? <p className='text-sm text-[var(--color-danger-text)]' role='alert'>{describeRequestError(remove.error)}</p> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+          <AlertDialogAction onClick={() => {
+            if (!remove.isPending) remove.mutate();
+          }} variant='destructive'>
+            {t(remove.isPending ? 'node.danger.removing' : 'node.danger.removeAction', { name: node.name })}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
-/** The node's settings beside its profile, which carries its update and re-enrollment, and its removal apart. */
 export function NodeSettingsPage() {
   const { t } = useTranslation();
   const node = useCurrentNode();
@@ -378,26 +372,74 @@ export function NodeSettingsPage() {
   const settings = useQuery(queries.nodeSettings(client));
   const network = useQuery(queries.network(client));
   const inbound = network.data?.inbounds.find(each => each.node_id === node.id);
+  const items = [
+    { id: 'general', title: t('node.settings.title'), icon: SlidersHorizontal },
+    ...(inbound ? [{ id: 'inbound', title: t('network.inbound.title'), icon: Network }] : []),
+    { id: 'profile', title: t('node.profile.title'), icon: Server },
+  ];
+  const [section, select] = useHashTab('node-', items.map(item => item.id), 'general');
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const showRemoval = () => setConfirmingRemoval(true);
+  const { rail, picker: sectionPicker } = settingsNavigation({
+    label: t('node.tabs.settings'),
+    items,
+    section,
+    select,
+    bottom: (
+      <Button
+        aria-haspopup='dialog'
+        className='w-full justify-start px-2.5 text-[var(--color-danger-text)] hover:bg-[var(--color-danger-soft)]'
+        onClick={showRemoval}
+        type='button'
+        variant='flat'
+      >
+        <Trash2 aria-hidden='true' />
+        {t('node.danger.remove')}
+      </Button>
+    ),
+  });
+  const picker = (
+    <>
+      {sectionPicker}
+      <IconAction
+        aria-haspopup='dialog'
+        className='hidden text-[var(--color-danger-text)] hover:bg-[var(--color-danger-soft)] @max-3xl/settings:inline-flex'
+        label={t('node.danger.remove')}
+        onClick={showRemoval}
+        variant='flat'
+      >
+        <Trash2 aria-hidden='true' />
+      </IconAction>
+    </>
+  );
+
   return (
-    <section className='grid min-w-0 flex-none items-start gap-3 @5xl:grid-cols-2'>
+    <section className='@container/settings flex min-h-0 flex-1 flex-col'>
       <h1 className='sr-only'>{t('node.tabs.settings')}</h1>
-      <div className='flex min-w-0 flex-col gap-3'>
-        {settings.data
-          ? <SettingsForm key={`${settings.data.revision}:${node.name}`} node={node} settings={settings.data} />
-          : (
-              // As tall as the form's six rows and action bar, so nothing moves when they arrive.
-              <SettingsCardState footer rows={6} title={t('node.settings.title')}>
-                {settings.isError
-                  ? <RegionError className='min-h-0 flex-1' error={settings.error} reload={() => void settings.refetch()} title={t('node.settings.unavailable')} />
-                  : <LoadingState className='min-h-0 flex-1' label={t('node.settings.loading')} fullScreen={false} />}
-              </SettingsCardState>
-            )}
-        {inbound ? <NodeNetworkCard inbound={inbound} key={`${inbound.port}:${inbound.server_name}`} /> : null}
+      <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-[var(--workspace-content-gap)] @max-3xl/settings:grid-cols-1'>
+        {rail}
+        <div className='grid min-h-0 min-w-0 grid-rows-1 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
+          {/* Keep independent drafts mounted when switching sections. */}
+          <div className='grid min-h-0 grid-rows-1' hidden={section !== 'general'}>
+            {settings.data
+              ? <SettingsForm key={`${settings.data.revision}:${node.name}`} node={node} picker={picker} settings={settings.data} />
+              : (
+                  <SettingsCardState picker={picker} title={t('node.settings.title')}>
+                    {settings.isError
+                      ? <RegionError className='min-h-0 flex-1' error={settings.error} reload={() => void settings.refetch()} title={t('node.settings.unavailable')} />
+                      : <LoadingState className='min-h-0 flex-1' label={t('node.settings.loading')} fullScreen={false} />}
+                  </SettingsCardState>
+                )}
+          </div>
+          {inbound && (
+            <div className='grid min-h-0 grid-rows-1' hidden={section !== 'inbound'}>
+              <NodeNetworkCard inbound={inbound} key={`${inbound.port}:${inbound.server_name}`} picker={picker} />
+            </div>
+          )}
+          {section === 'profile' && <ProfileCard node={node} picker={picker} />}
+        </div>
       </div>
-      <div className='flex min-w-0 flex-col gap-3'>
-        <ProfileCard node={node} />
-        <RemoveCard node={node} />
-      </div>
+      <RemoveNodeDialog node={node} onClose={() => setConfirmingRemoval(false)} open={confirmingRemoval} />
     </section>
   );
 }

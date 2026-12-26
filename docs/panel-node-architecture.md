@@ -416,7 +416,7 @@ imports and may use any package.
 ## Packaging
 
 - One module and one release build both binaries for `linux/amd64` and `linux/arm64`; the signed `SHA256SUMS` covers both.
-- The installer takes `--component panel|node`, or asks which when neither is given, reports what is already installed, and installs only that binary.
+- The installer reports the current installation, takes `--component panel|node` or asks which one to install, and installs the selected binary. A root node installation can also apply [host network settings](systemd.md#node-host-network-settings) with explicit consent. Neither service can request these changes.
 - Each service has its own systemd unit and dedicated account, installed by its own binary's `systemd` commands over one shared lifecycle. The node unit carries the privileges sing-box needs; the panel unit drops them because it runs no sing-box.
 - A node reports its build version in each session; the panel records it and returns it with the node in the management API, with whether it differs from the panel's release.
 - Both binaries embed the release key and update themselves only to a signed release newer than the running version. The panel updates from the latest stable GitHub release, from its settings or with `sing-box-panel update`; an enrolled node updates to the panel's own release, from the panel or with `sing-box-node update`, and never contacts GitHub, so both run one version; a node without a panel updates from the latest stable GitHub release with `sing-box-node update`.

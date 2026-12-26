@@ -86,11 +86,9 @@ export const node = {
     remove: 'Remove node',
     removeAction: 'Remove {{name}}',
     removeConfirm: '{{name}} is removed from the panel with its key, settings and recorded traffic, and its session ends. Its runtime keeps the configuration it applied.',
-    removeDescription: 'Remove the node and its key from the panel.',
     removed: '{{name}} removed',
     removeTitle: 'Remove {{name}}?',
     removing: 'Removing…',
-    title: 'Removal',
   },
   lastSeen: 'Last seen {{time}}',
   profile: {

@@ -279,6 +279,10 @@ cleanup_scan_component() {
 
   if cleanup_system_scope; then
     cleanup_scan_units system "${cleanup_root}/etc/systemd/system" "${name}"
+    if [[ "${component}" == node ]]; then
+      settings="${cleanup_root}/etc/sysctl.d/90-sing-box-node.conf"
+      cleanup_exists "${settings}" && cleanup_add advice note "${settings}" "host-wide network settings are kept. Review them before removing the file."
+    fi
     for settings in "${cleanup_root}/etc/sysusers.d/${name}.conf" "${cleanup_root}/etc/tmpfiles.d/${name}.conf"; do
       cleanup_exists "${settings}" && cleanup_add install file "${settings}" "service account and directory declaration"
     done

@@ -507,7 +507,7 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
           operationRef.current++;
         }
       }}>
-        <DialogContent size={issued?.kind === 'viewed' ? 'wide' : 'default'}>
+        <DialogContent className='w-[calc(100%-2rem)]' size={issued?.kind === 'viewed' ? 'wide' : 'default'}>
           {issued
             ? (
                 <IssuedKey
@@ -615,8 +615,8 @@ function IssuedKey({ issued, state, copied, onCopy, onDone, formatDate, formatTi
           </DialogTitle>
           <DialogDescription className='sr-only'>{t('subscriptions.keys.key')}</DialogDescription>
         </DialogHeader>
-        <div className='grid min-w-0 gap-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-6 max-sm:[&>svg]:justify-self-center'>
-          <div className='flex min-w-0 flex-col justify-between gap-3'>
+        <div className='grid min-w-0 items-center gap-5 sm:grid-cols-[minmax(0,1fr)_auto] max-sm:[&>svg]:justify-self-center'>
+          <div className='flex min-w-0 flex-col gap-3'>
             <span className='text-compact font-medium text-muted-foreground'>{t('subscriptions.keys.link')}</span>
             <Tabs onValueChange={value => setLinkClient(value as SubscriptionClient | '')} value={linkClient}>
               <TabsList

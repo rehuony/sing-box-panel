@@ -24,7 +24,7 @@ import { usePageVisible } from '@/hooks/use-page-visible';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { describeRequestError } from '@/components/error-notice';
-import { CardToolbar, StripDivider } from '@/components/title-strip';
+import { FileToolbar, StripAction, StripDivider } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { CodeEditor, EditorSearchPanel, SearchPanelHost } from '@/components/code-editor';
 
@@ -36,8 +36,6 @@ import { SubscriptionSettingsDialog } from './subscription-settings-dialog';
 import { documentSections, documentTheme, loon, rememberDocument, rememberSearch, restoreDocument, revealSection, trackSection } from './subscription-document';
 
 const languages = { 'sing-box': 'json', 'mihomo': 'yaml', 'loon': 'plain' } as const;
-const clientNames = { 'sing-box': 'sing-box', 'mihomo': 'Mihomo', 'loon': 'Loon' };
-const clientOptions = subscriptionClients.map(value => ({ value, label: clientNames[value] }));
 
 /** Group omitted nodes by reason and show their protocol alongside the name. */
 function PreviewIssues({ diagnostics }: { diagnostics: SubscriptionPreviewDiagnostic[] }) {
@@ -159,21 +157,35 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
   return (
     <section aria-label={t('subscriptions.profile.preview')} className='flex h-full min-w-0 flex-col'>
       <ToolbarActions active={active} target={toolbarTarget}>
-        <Button
+        <StripAction
           aria-haspopup='dialog'
-          aria-label={t('subscriptions.profile.settings')}
-          className='@max-[12rem]/strip-actions:px-1.5'
+          icon={<SlidersHorizontal aria-hidden data-icon='inline-start' />}
+          label={t('subscriptions.profile.settings')}
+          shortLabel={t('nav.settings')}
           onClick={() => setSettings(true)}
-          size='sm'
-          type='button'
-          variant='flat'
-        >
-          <SlidersHorizontal aria-hidden className='@max-[6rem]/strip-actions:hidden' />
-          <span className='@max-[10.5rem]/strip-actions:hidden'>{t('subscriptions.profile.settings')}</span>
-          <span className='@min-[10.5rem]/strip-actions:hidden'>{t('nav.settings')}</span>
-        </Button>
+        />
       </ToolbarActions>
-      <CardToolbar className='min-h-11 border-[var(--color-border-strong)] px-2 max-sm:gap-x-1 max-sm:px-1'>
+      <FileToolbar
+        tools={(
+          <SubscriptionFileTools
+            active={active && !settings}
+            disabled={!preview.data}
+            editorRef={editorRef}
+            wrapping={wrapping}
+            onWrap={setWrap}
+          />
+        )}
+        copy={(
+          <IconAction
+            disabled={!preview.data}
+            label={t('subscriptions.profile.copy')}
+            onClick={() => void copyPreview()}
+            variant='flat'
+          >
+            <Copy aria-hidden />
+          </IconAction>
+        )}
+      >
         {phone
           ? (
               <Popover onOpenChange={setPopoverOpen} open={popoverOpen}>
@@ -204,14 +216,14 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
         <StripDivider className='max-sm:hidden' />
         {phone
           ? (
-              <Select items={clientOptions} onValueChange={next => next && selectClient(next)} value={previewClient}>
+              <Select<SubscriptionClient> onValueChange={next => next && selectClient(next)} value={previewClient}>
                 <SelectTrigger aria-label={t('subscriptions.profile.client')} className='px-1.5 font-medium text-foreground' variant='flat'>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {clientOptions.map(({ value, label }) => (
-                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    {subscriptionClients.map(value => (
+                      <SelectItem key={value} value={value}>{value}</SelectItem>
                     ))}
                   </SelectGroup>
                 </SelectContent>
@@ -220,32 +232,14 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
           : (
               <Tabs onValueChange={next => selectClient(next as SubscriptionClient)} value={previewClient}>
                 <TabsList aria-label={t('subscriptions.profile.client')} variant='pill'>
-                  {clientOptions.map(({ value, label }) => (
-                    <TabsTrigger key={value} value={value}>{label}</TabsTrigger>
+                  {subscriptionClients.map(value => (
+                    <TabsTrigger key={value} value={value}>{value}</TabsTrigger>
                   ))}
                 </TabsList>
               </Tabs>
             )}
         {omitted.length > 0 && <PreviewIssues diagnostics={omitted} />}
-        <div className='ms-auto flex items-center justify-end gap-1 max-sm:gap-0 @max-[21rem]:basis-full @max-[27rem]:pointer-coarse:basis-full'>
-          <SubscriptionFileTools
-            active={active && !settings}
-            disabled={!preview.data}
-            editorRef={editorRef}
-            wrapping={wrapping}
-            onWrap={setWrap}
-          />
-          <StripDivider className='mx-1 max-sm:hidden' />
-          <IconAction
-            disabled={!preview.data}
-            label={t('subscriptions.profile.copy')}
-            onClick={() => void copyPreview()}
-            variant='flat'
-          >
-            <Copy aria-hidden />
-          </IconAction>
-        </div>
-      </CardToolbar>
+      </FileToolbar>
       {preview.data
         ? (
             <div className='flex min-h-0 flex-1'>

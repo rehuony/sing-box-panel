@@ -122,7 +122,11 @@ test_legacy_keeps_the_installation() {
 test_purge_one_component() {
   local host="${test_root}/node-only"
   make_host "${host}"
+  mkdir -p "${host}/etc/sysctl.d"
+  echo 'net.core.default_qdisc = fq' >"${host}/etc/sysctl.d/90-sing-box-node.conf"
   run_cleanup "${host}" purge --component node --yes || fail "node purge failed: $(<"${test_root}/stderr")"
+  grep -q '90-sing-box-node.conf' "${test_root}/stdout" || fail "network settings were not reported"
+  assert_present "${host}/etc/sysctl.d/90-sing-box-node.conf" "host network settings"
   for path in etc/systemd/system/sing-box-node.service usr/local/bin/sing-box-node etc/sing-box-node var/lib/sing-box-node; do
     assert_absent "${host}/${path}" "the node"
   done

@@ -14,7 +14,6 @@ export const network = {
     offline: 'Offline',
     imported: 'Imported',
     destination: 'Destination',
-    link: 'Link',
     trace: 'Trace',
     broken: 'Broken',
     unplaced: 'Not located',

@@ -14,7 +14,6 @@ export const network = {
     offline: '离线',
     imported: '导入',
     destination: '目标',
-    link: '线路',
     trace: '追踪',
     broken: '异常',
     unplaced: '未定位',

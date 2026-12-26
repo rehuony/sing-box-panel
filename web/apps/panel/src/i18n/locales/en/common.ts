@@ -7,6 +7,7 @@ export const common = {
   close: 'Close',
   copy: 'Copy',
   create: 'Create',
+  fileTools: 'File tools',
   dateTime: {
     placeholder: 'Choose a date and time',
     previousMonth: 'Previous month',

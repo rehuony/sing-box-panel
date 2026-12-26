@@ -86,11 +86,9 @@ export const node = {
     remove: '移除节点',
     removeAction: '移除 {{name}}',
     removeConfirm: '{{name}} 及其密钥、设置和已记录的流量将从面板移除，会话随之结束。其运行时保留已应用的配置。',
-    removeDescription: '从面板移除该节点及其密钥。',
     removed: '已移除 {{name}}',
     removeTitle: '移除 {{name}}？',
     removing: '正在移除…',
-    title: '移除',
   },
   lastSeen: '最后在线：{{time}}',
   profile: {

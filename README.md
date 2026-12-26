@@ -90,8 +90,8 @@ curl -fsSL https://raw.githubusercontent.com/rehuony/sing-box-panel/main/scripts
 sudo sing-box-panel systemd install --scope=system --now
 ```
 
-The installer verifies the release signature and the binary's checksum and
-writes only the binary; see [scripts](scripts/README.md#release-installer).
+The [installer](scripts/README.md#release-installer) verifies the release
+signature and the binary's checksum before installing the selected component.
 
 **2. Publish it over HTTPS.** The panel listens on `127.0.0.1:3000`. Put a
 reverse proxy with a trusted certificate in front of it on the same host, as in
@@ -112,8 +112,10 @@ sudo sing-box-node systemd install --scope=system --now
 sudo sing-box-node enroll --code sbp2....
 ```
 
-Then apply the [recommended network settings](docs/systemd.md#node-host-network-settings)
-on that host.
+When run as root, the node installer offers a preview of optional
+[host network settings](docs/systemd.md#node-host-network-settings).
+Press Enter to leave the host unchanged or answer `y` to apply the changes
+to all services on that host and save them for future boots.
 
 **4. Run sing-box.** In the node's *cores* window install a sing-box version,
 write its configuration in *configuration*, and start it from the node's title

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { FleetNode } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
+import { IconAction } from '@/components/icon-action';
 import { useApiClient } from '@/api/api-client-context';
 import { SearchField } from '@/components/search-field';
 import { LoadingState } from '@/components/loading-state';
@@ -192,22 +193,19 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
 
   return (
     <>
-      {/* In the bar's secondary colour at rest, as the version select beside it. */}
-      <Button
-        className='font-normal text-[var(--color-text-secondary)] hover:text-foreground [&_svg]:text-muted-foreground'
+      <IconAction
+        aria-haspopup='dialog'
+        label={t('configuration.copy.action')}
         disabled={disabled}
         onClick={() => {
           setSource(NO_SOURCE);
           setSearch('');
           setOpen(true);
         }}
-        size='sm'
-        type='button'
         variant='flat'
       >
-        <Copy aria-hidden='true' data-icon='inline-start' />
-        <span className='max-sm:sr-only'>{t('configuration.copy.action')}</span>
-      </Button>
+        <Copy aria-hidden />
+      </IconAction>
       <Dialog onOpenChange={setOpen} open={open}>
         <DialogContent className='flex h-[min(44rem,calc(100dvh-2rem))] flex-col overflow-hidden max-sm:gap-4 max-sm:[--dialog-inset:1rem]' initialFocus={titleRef} size='workspace'>
           <DialogHeader>

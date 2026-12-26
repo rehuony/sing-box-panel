@@ -81,7 +81,7 @@ describe('subscriptionsPage', () => {
     }));
     const preview = await screen.findByRole('region', { name: 'Preview' });
     for (const [target, key] of [['sing-box', '"rules":'], ['mihomo', 'rules:'], ['loon', '[Rule]']] as const) {
-      await user.click(screen.getByRole('tab', { name: new RegExp(`^${target}$`, 'i') }));
+      await user.click(screen.getByRole('tab', { name: target }));
       const reader = await within(preview).findByRole('textbox', { name: target });
       if (target !== 'loon') expect(screen.queryByRole('button', { name: /omitted/ })).not.toBeInTheDocument();
       expect(reader).toHaveAttribute('aria-readonly', 'true');
@@ -140,7 +140,7 @@ describe('subscriptionsPage', () => {
     expect(folded).toBeGreaterThan(0);
     await user.keyboard('{Control>}f{/Control}');
     await user.type(await screen.findByRole('textbox', { name: 'Find' }), 'rules');
-    await user.click(screen.getByRole('tab', { name: 'Mihomo' }));
+    await user.click(screen.getByRole('tab', { name: 'mihomo' }));
     expect((await reader('mihomo')).lineWrapping).toBe(true);
     expect(await screen.findByRole('textbox', { name: 'Find' })).toHaveValue('rules');
     await user.keyboard('{Escape}');

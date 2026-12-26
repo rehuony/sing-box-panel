@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,7 +29,7 @@ function invalidField(port: string, serverName: string): Field | null {
  * Where the node's network inbound listens and the site whose handshake it
  * borrows. The panel applies changes to both ends of active links.
  */
-export function NodeNetworkCard({ inbound }: { inbound: NetworkInbound }) {
+export function NodeNetworkCard({ inbound, picker }: { inbound: NetworkInbound; picker: ReactNode }) {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
@@ -57,7 +57,7 @@ export function NodeNetworkCard({ inbound }: { inbound: NetworkInbound }) {
     },
     onError: error => setMessage(describeRequestError(error)),
   });
-  useUnsavedChanges(unsaved > 0, reset, save.isPending);
+  useUnsavedChanges(unsaved > 0, reset, save.isPending, { allowSamePathNavigation: true });
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -86,8 +86,9 @@ export function NodeNetworkCard({ inbound }: { inbound: NetworkInbound }) {
 
   const line = message ? messageLine(message) : unsaved > 0 ? t('node.settings.unsaved', { count: unsaved }) : '';
   return (
-    <form className='min-w-0' noValidate onSubmit={submit}>
+    <form className='grid min-h-0 min-w-0 grid-rows-1' noValidate onSubmit={submit}>
       <SettingsCard
+        picker={picker}
         footer={(
           <>
             <p className={message && invalid !== null ? 'min-w-0 flex-1 truncate text-sm text-[var(--color-danger-text)]' : 'min-w-0 flex-1 truncate text-sm text-muted-foreground'} role='status' title={message ? line : undefined}>{line}</p>

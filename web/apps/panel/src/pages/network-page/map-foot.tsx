@@ -23,7 +23,6 @@ const pressable = 'inline-flex h-7 flex-none cursor-pointer items-center rounded
 export interface Legend {
   /** Some line has no link left that works. */
   cut: boolean;
-  links: boolean;
   broken: boolean;
   preview: boolean;
   tracing: boolean;
@@ -69,7 +68,7 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
   const [width, setWidth] = useState(0);
   const tones = ORDER.filter(tone => legend.tones.has(tone));
   // How much the legend gives up starts over whenever what it holds or the room it has changes.
-  const holds = [phone, t('network.legend.users'), ...tones, legend.links, legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, geo?.city_release, geo?.last_error, width].join();
+  const holds = [phone, t('network.legend.users'), ...tones, legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, geo?.city_release, geo?.last_error, width].join();
   const [fit, setFit] = useState({ holds: '', level: 0 });
   const [least, most] = phone ? [2, 3] : [0, 2];
   const level = fit.holds === holds ? fit.level : least;
@@ -104,7 +103,6 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
   const lines = level > 0
     ? []
     : [
-        legend.links && <Item key='link' mark={<LineMark kind='link' />}>{t('network.legend.link')}</Item>,
         legend.preview && <Item key='preview' mark={<LineMark kind='preview' />}>{t('network.map.newLink')}</Item>,
         legend.broken && <Item key='broken' mark={<LineMark kind={legend.cut ? 'cut' : 'broken'} />}>{t('network.legend.broken')}</Item>,
         legend.tracing && <Item key='trace' mark={<LineMark kind='trace' />}>{t('network.legend.trace')}</Item>,

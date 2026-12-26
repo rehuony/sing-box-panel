@@ -27,6 +27,10 @@ describe('node settings', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Published host' }), 'edge.example.com');
     expect(screen.getByText('1 unsaved change')).toBeVisible();
 
+    await user.click(screen.getByRole('button', { name: 'Node profile' }));
+    await user.click(screen.getByRole('button', { name: 'Node settings' }));
+    expect(screen.getByRole('textbox', { name: 'Published host' })).toHaveValue('edge.example.com');
+    await user.click(screen.getByRole('button', { name: 'Node profile' }));
     const profile = screen.getByRole('region', { name: 'Node profile' });
     expect(profile).toHaveTextContent('linux/arm64');
     expect(within(profile).getByRole('button', { name: 'Update' })).toBeVisible();

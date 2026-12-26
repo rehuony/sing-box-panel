@@ -15,7 +15,7 @@ import { useApiClient } from '@/api/api-client-context';
 import { LoadingState } from '@/components/loading-state';
 import { describeRequestError } from '@/components/error-notice';
 import { RegionError, RegionState } from '@/components/region-state';
-import { CardToolbar, StripDivider } from '@/components/title-strip';
+import { FileToolbar, StripDivider } from '@/components/title-strip';
 import { useOptionalSharedTelemetry } from '@/components/node-workspace';
 import { useConfigurationSessionStore } from '@/stores/configuration-session.store';
 
@@ -61,6 +61,7 @@ export function ConfigurationPage() {
     : null;
   const schema = useConfigurationSchema(schemaArtifact);
   const [checking, setChecking] = useState(false);
+  const [toolsTarget, setToolsTarget] = useState<HTMLDivElement | null>(null);
   const [linkedInbound] = useState(() => new URLSearchParams(window.location.search).get('inbound'));
   const [selectedEditor, setSelectedEditor] = useHashTab('configuration-', ['visual', 'advanced'] as const, 'visual');
   const checkControllerRef = useRef<AbortController | null>(null);
@@ -221,7 +222,16 @@ export function ConfigurationPage() {
         <h1 className='sr-only'>{t('configuration.title')}</h1>
         <section className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)] [--configuration-inset:24px] @max-[40rem]:[--configuration-inset:16px]' aria-label={t('configuration.title')} aria-busy={loading}>
           <Tabs className='min-h-0 flex-1 gap-0' value={editor} onValueChange={setSelectedEditor}>
-            <CardToolbar>
+            <FileToolbar
+              tools={editor === 'advanced' && fileReady ? <div className='contents' ref={setToolsTarget} /> : null}
+              copy={(
+                <ConfigurationCopyDialog
+                  disabled={locked}
+                  draft={canonical.state.content}
+                  onReplace={canonical.updateText}
+                />
+              )}
+            >
               <TabsList aria-label={t('configuration.sections')} className='flex-none' variant='pill'>
                 {installed.status === 'ready' && !noInstalledVersions && schema.status === 'unavailable'
                   ? (
@@ -249,36 +259,29 @@ export function ConfigurationPage() {
                     )}
                 <TabsTrigger disabled={!fileReady} value='advanced'>{t('configuration.tab.advanced')}</TabsTrigger>
               </TabsList>
-              <div className='ms-auto flex max-w-full min-w-0 items-center gap-1'>
-                <ConfigurationCopyDialog
-                  disabled={locked}
-                  draft={canonical.state.content}
-                  onReplace={canonical.updateText}
-                />
-                <StripDivider />
-                <Select
-                  disabled={installed.status !== 'ready' || noInstalledVersions}
-                  value={schemaVersion || null}
-                  onValueChange={value => setSelectedSchemaVersion(value)}
-                >
-                  {/* Secondary at rest like the bar's other controls; the version, the datum, in the text colour. */}
-                  <SelectTrigger className='w-auto max-w-full gap-2 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:min-w-14 *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-none *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
-                    {/* A phone shows the version alone; the label still names the select. */}
-                    <span className='min-w-0 truncate @max-[40rem]:hidden' id='configuration-schema-version-label'>
-                      {t('configuration.schema.version')}
-                    </span>
-                    <SelectValue placeholder={t('configuration.schema.noInstalledOption')} />
-                  </SelectTrigger>
-                  <SelectContent align='end'>
-                    <SelectGroup>
-                      {installed.versions.map(version => (
-                        <SelectItem key={version} value={version}>{version}</SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-            </CardToolbar>
+              <StripDivider className='max-sm:hidden' />
+              <Select
+                disabled={installed.status !== 'ready' || noInstalledVersions}
+                value={schemaVersion || null}
+                onValueChange={value => setSelectedSchemaVersion(value)}
+              >
+                {/* Secondary at rest like the bar's other controls; the version, the datum, in the text colour. */}
+                <SelectTrigger className='w-auto max-w-full gap-2 @max-[24rem]:gap-1 @max-[24rem]:px-1 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:min-w-14 *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-none *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
+                  {/* A phone shows the version alone; the label still names the select. */}
+                  <span className='min-w-0 truncate @max-[40rem]:hidden' id='configuration-schema-version-label'>
+                    {t('configuration.schema.version')}
+                  </span>
+                  <SelectValue placeholder={t('configuration.schema.noInstalledOption')} />
+                </SelectTrigger>
+                <SelectContent align='end'>
+                  <SelectGroup>
+                    {installed.versions.map(version => (
+                      <SelectItem key={version} value={version}>{version}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </FileToolbar>
             {schema.status === 'error' && (
               <div className='flex items-center gap-3 border-b px-(--configuration-inset) py-2' role='alert'>
                 <p className='m-0 min-w-0 flex-1 text-xs text-[var(--color-text-secondary)] wrap-anywhere'>
@@ -311,11 +314,12 @@ export function ConfigurationPage() {
                                 )
                               : null}
                     </TabsContent>
-                    <TabsContent className='min-h-0 flex-1 overflow-hidden px-(--configuration-inset) pt-2' value='advanced'>
+                    <TabsContent className='min-h-0 flex-1 overflow-hidden' value='advanced'>
                       {editor === 'advanced' && (fileReady
                         ? (
                             <Suspense fallback={loadingEditor}>
                               <AdvancedConfigurationEditor
+                                toolbarTarget={toolsTarget}
                                 disabled={locked} text={canonical.state.content}
                                 error={canonical.editorError} onChange={canonical.updateText}
                               />

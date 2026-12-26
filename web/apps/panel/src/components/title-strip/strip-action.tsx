@@ -27,24 +27,34 @@ export function StripTooltip({ children, label }: { children: ReactNode; label: 
 }
 
 /**
- * A bar's action, in a title strip, a card's toolbar or a card's title bar:
- * a flat compact button with its icon and label. On a phone, in a toolbar's
- * actions narrower than 24rem, or where its bar hides the label for room, it
- * keeps only its icon, square, the label still naming it and a tooltip
- * showing it.
+ * Page and object commands keep their labels when space permits. A command
+ * that needs words even on a phone can supply a shorter visible label.
  */
-export function StripAction({ className, icon, label, labelClassName, ...props }: Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'variant'> & {
+export function StripAction({ className, icon, label, shortLabel, labelClassName, ...props }: Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'variant'> & {
   /** The icon, marked `aria-hidden` and `data-icon='inline-start'`. */
   icon: ReactNode;
   label: string;
+  shortLabel?: string;
   /** Hides the label where the bar runs short of room, as by a container query; pair it with a square `className`. */
   labelClassName?: string;
 }) {
+  const compact = shortLabel
+    ? '@max-[12rem]/strip-actions:px-1.5 @max-[6rem]/strip-actions:[&_svg]:hidden'
+    : 'max-sm:w-(--control-height-sm) max-sm:px-0 @max-[24rem]/strip-actions:w-(--control-height-sm) @max-[24rem]/strip-actions:px-0';
   return (
     <StripTooltip label={label}>
-      <TooltipTrigger render={<Button className={cn('max-sm:w-(--control-height-sm) max-sm:px-0 @max-[24rem]/strip-actions:w-(--control-height-sm) @max-[24rem]/strip-actions:px-0', className)} size='sm' type='button' variant='flat' {...props} />}>
+      <TooltipTrigger render={<Button aria-label={shortLabel ? label : undefined} className={cn(compact, className)} size='sm' type='button' variant='flat' {...props} />}>
         {icon}
-        <span className={cn('max-sm:sr-only @max-[24rem]/strip-actions:sr-only', labelClassName)} data-slot='strip-label'>{label}</span>
+        <span className={cn(!shortLabel && 'max-sm:sr-only @max-[24rem]/strip-actions:sr-only', labelClassName)} data-slot='strip-label'>
+          {shortLabel
+            ? (
+                <>
+                  <span className='@max-[10.5rem]/strip-actions:hidden'>{label}</span>
+                  <span className='@min-[10.5rem]/strip-actions:hidden'>{shortLabel}</span>
+                </>
+              )
+            : label}
+        </span>
       </TooltipTrigger>
     </StripTooltip>
   );

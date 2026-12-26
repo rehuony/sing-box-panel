@@ -20,7 +20,7 @@ export function QRCode({ label, value }: { label: string; value: string }) {
   return (
     <svg
       aria-label={label}
-      className='block size-37 flex-none rounded-[var(--radius-control)]'
+      className='block size-32 flex-none rounded-[var(--radius-control)]'
       role='img'
       shapeRendering='crispEdges'
       viewBox={`0 0 ${size} ${size}`}

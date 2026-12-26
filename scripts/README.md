@@ -36,7 +36,7 @@ The node's settings are at `/etc/sing-box-node/setting.json` for root and
 under the XDG configuration home otherwise; its data directory holds its
 enrollment.
 
-Installation only writes the binary. Settings and data are neither read nor
+By default installation only writes the binary. Settings and data are neither read nor
 validated nor initialized, so malformed leftovers do not block replacement. An
 existing binary requires interactive confirmation; use `--yes` for unattended
 replacement. Questions are answered on the line that asks them. Declining
@@ -55,7 +55,27 @@ earlier release may have written with other arguments, before `systemd restart`.
 When an earlier release left a kept binary, its lock file or, in system scope,
 its update helper unit, the summary gives the `cleanup.sh legacy` command.
 The installer does not modify shell profiles or configure, start, stop, or
-restart systemd. Run its network-independent contract tests locally with:
+restart systemd.
+
+### Optional node network tuning
+
+After verifying the installed node binary, an interactive root installation
+previews [Linux network changes](../docs/systemd.md#node-host-network-settings)
+for the entire host. Green values would change, `keep` preserves the current
+value and yellow `skip` marks an unavailable setting. Press Enter to skip
+tuning or answer `y` to apply and persist the changes. The prompt reads
+`/dev/tty`, including when the installer is piped into Bash.
+
+- `--no-tune-network` skips the prompt. An unattended install or `--yes`
+  alone also skips tuning.
+- `--tune-network` gives explicit consent without a prompt. It requires
+  `--component node` (or selecting node), root and `sysctl`. It does not
+  authorize replacing a binary. Pass `--yes` separately for that.
+- An existing `/etc/sysctl.d/90-sing-box-node.conf` is always left alone.
+  A write or verification failure returns an error after attempting to
+  restore earlier values. The verified node binary stays installed.
+
+Run the network-independent contract tests locally with
 
 ```sh
 bash scripts/test/installer-test.sh
@@ -83,6 +103,10 @@ of accounts from UID 1000), otherwise only the caller's own.
 
 Every mode covers both components unless `--component panel` or
 `--component node` names one.
+
+The root node scan reports `/etc/sysctl.d/90-sing-box-node.conf` for review.
+Even a purge leaves host-wide settings in place because other services may
+rely on them.
 
 | Group | What it looks for |
 | --- | --- |

@@ -1,12 +1,9 @@
-import type { KeyboardEvent } from 'react';
-
 import { useTranslation } from 'react-i18next';
 import { useLayoutEffect, useRef } from 'react';
 import { CircleArrowUp, Database, DatabaseBackup, Palette, Server, UserRound } from 'lucide-react';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '@shared/components/ui/select';
 
 import { useHashTab } from '@/hooks/use-hash-tab';
-import { Rail, RailItem } from '@/components/rail';
+import { settingsNavigation } from '@/components/settings-navigation';
 
 const sections = [
   { id: 'interface', label: 'appearanceGroup', icon: Palette, fields: ['theme', 'accent-color', 'radius', 'language'] },
@@ -51,62 +48,5 @@ export function useSettingsNavigation(changed: ReadonlySet<string>, invalidField
     );
     return { id, title: t(`panelSettings.${label}`), icon, marker };
   });
-  const current = items.find(item => item.id === section)!;
-  const CurrentIcon = current.icon;
-  const rail = (
-    <Rail className='@max-3xl/settings:hidden' label={t('panelSettings.title')}>
-      {items.map(({ id, title, icon: Icon, marker }, index) => (
-        <RailItem
-          className='h-(--control-height) focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]'
-          current={id === section}
-          icon={<Icon />}
-          item={id === 'retention' ? { className: 'mt-1.5 border-t pt-1.5' } : undefined}
-          key={id}
-          marker={marker}
-          name={title}
-          onClick={() => select(id)}
-          onKeyDown={event => moveFocus(event, index)}
-          tabIndex={id === section ? 0 : -1}
-        />
-      ))}
-    </Rail>
-  );
-  const picker = (
-    <div className='hidden min-w-0 flex-1 @max-3xl/settings:block'>
-      <Select value={section} onValueChange={value => value && select(value)}>
-        <SelectTrigger aria-label={t('panelSettings.title')} className='-ms-2.5 max-w-full font-medium text-foreground' variant='flat'>
-          <CurrentIcon aria-hidden='true' className='text-muted-foreground' />
-          <span className='truncate'>{current.title}</span>
-          {current.marker}
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {items.map(({ id, title, icon: Icon, marker }) => (
-              <SelectItem key={id} value={id}>
-                <Icon aria-hidden='true' className='text-muted-foreground' />
-                {title}
-                {marker}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </div>
-  );
-  return { section, reveal, rail, picker };
-}
-
-function moveFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const last = sections.length - 1;
-  const position: Record<string, number> = {
-    ArrowUp: index === 0 ? last : index - 1,
-    ArrowDown: index === last ? 0 : index + 1,
-    Home: 0,
-    End: last,
-  };
-  const next = position[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  event.currentTarget.closest('ul')!.querySelectorAll('button')[next]!.focus();
+  return { section, reveal, ...settingsNavigation({ label: t('panelSettings.title'), items, section, select, divider: 'retention' }) };
 }
