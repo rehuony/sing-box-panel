@@ -243,7 +243,7 @@ describe('network page', () => {
     expect(rejects()[0]).toHaveAttribute('aria-pressed', 'true');
     expect(rejects()[1]).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(rejects()[1]!, { shiftKey: true });
-    expect(screen.getByText('2 selected')).toBeVisible();
+    expect(rejects()[1]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.keyDown(library.getByRole('searchbox'), { key: 'Backspace' });
     expect(rejects()).toHaveLength(2);
     fireEvent.keyDown(document.body, { key: 'Delete' });
@@ -252,7 +252,12 @@ describe('network page', () => {
     fireEvent.keyDown(document.body, { key: 'z', metaKey: true });
     expect(rejects()).toHaveLength(2);
     fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
-    expect(screen.getByText('3 selected')).toBeVisible();
+    expect(canvas.getByRole('button', { name: /^Client,/ })).toHaveAttribute('aria-pressed', 'true');
+    const tools = within(screen.getByRole('toolbar', { name: 'Canvas actions' }));
+    await user.click(tools.getByRole('button', { name: 'More' }));
+    expect(await screen.findByRole('menuitem', { name: 'Remove selection' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(tools.getByRole('button', { name: 'Clear selection' })).toBeVisible();
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Clean up canvas' }));
     expect(rejects()).toHaveLength(0);
@@ -422,6 +427,47 @@ describe('network page', () => {
       </TestRouter>,
     );
   }
+
+  it('pans with the middle button over a rule without moving the cards or changing the selection', async () => {
+    renderSharedDestination();
+    const line = await screen.findByRole('button', { name: /Ads/ });
+    const viewport = line.closest<HTMLElement>('.react-flow__viewport')!;
+    const before = viewport.style.transform;
+    // jsdom rejects Vitest's Window proxy in MouseEventInit. The drag uses the event's view for capture.
+    const mouse = (type: string, init: MouseEventInit) =>
+      Object.defineProperty(new MouseEvent(type, { bubbles: true, ...init }), 'view', { value: window });
+    fireEvent(line, mouse('mousedown', { button: 1, buttons: 4, clientX: 50, clientY: 60 }));
+    fireEvent(window, mouse('mousemove', { buttons: 4, clientX: 100, clientY: 120 }));
+    fireEvent(window, mouse('mouseup', { button: 1, clientX: 100, clientY: 120 }));
+    expect(viewport.style.transform).not.toBe(before);
+    expect(line).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  });
+
+  it('keeps tool shortcuts out of search and highlights a path only after picking it', async () => {
+    const user = userEvent.setup();
+    renderSharedDestination();
+    const client = await screen.findByRole('button', { name: /^Client, \d+ user/ });
+    const line = screen.getByRole('button', { name: /Ads/ });
+    const tools = within(screen.getByRole('toolbar', { name: 'Canvas actions' }));
+    const pointer = tools.getByRole('button', { name: 'Select · V' });
+    const hand = tools.getByRole('button', { name: 'Pan · H' });
+    expect(pointer).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('h');
+    const library = within(screen.getByRole('region', { name: 'Node library' }));
+    await user.type(library.getByRole('searchbox'), 'v');
+    expect(hand).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(document.body, { key: 'v' });
+    expect(pointer).toHaveAttribute('aria-pressed', 'true');
+    await user.hover(client);
+    expect(line).not.toHaveAttribute('data-highlight');
+    await user.hover(line);
+    expect(line).not.toHaveAttribute('data-highlight');
+    await user.click(line);
+    expect(line).toHaveAttribute('data-highlight');
+    await user.keyboard('{Escape}');
+    expect(line).not.toHaveAttribute('data-highlight');
+  });
 
   it('opens a rule set directly from Rules and clears its path on Escape', async () => {
     renderSharedDestination('/network?set=ads#network-topology');

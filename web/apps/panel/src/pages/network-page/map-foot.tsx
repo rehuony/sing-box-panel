@@ -1,8 +1,9 @@
 import type { ReactNode, Ref } from 'react';
 
 import { cn } from '@shared/lib/utils';
-import { ChevronUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ChevronUp, ExternalLink, Info } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@shared/components/ui/popover';
 import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import type { NetworkPlaces } from '@/api/api-client';
@@ -117,9 +118,21 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
         </button>
       )
     : null;
-  // The geolocation source, credited by the link back its licence asks for, or the download it waits for or lost.
+  // DB-IP Lite requires a link on the map that uses its results.
   const credit = geo?.city_release
-    ? <a aria-label={t('network.attribution')} className={cn(pressable, '-mx-2 px-2 whitespace-nowrap text-muted-foreground')} href='https://db-ip.com' key='credit' rel='noreferrer' target='_blank'>DB-IP</a>
+    ? (
+        <Popover>
+          <PopoverTrigger aria-label={t('network.map.info')} className={cn(pressable, '-mx-2 px-2 text-muted-foreground aria-expanded:bg-[var(--color-hover)]')}>
+            <Info aria-hidden className='size-4' />
+          </PopoverTrigger>
+          <PopoverContent align='start' aria-label={t('network.map.info')} className='w-auto p-1' side='top' sideOffset={12}>
+            <a className='flex h-(--control-height-sm) items-center gap-2 rounded-md px-2 text-compact text-primary outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)]' href='https://db-ip.com' rel='noreferrer' target='_blank'>
+              {t('network.attribution')}
+              <ExternalLink aria-hidden className='size-3.5' />
+            </a>
+          </PopoverContent>
+        </Popover>
+      )
     : null;
   const wait = geo && !geo.city_release
     ? (

@@ -17,19 +17,13 @@
   max-width: none;
 }
 
-.topology-flow .react-flow__attribution {
-  margin: 0 0 6px 8px;
-  background: transparent;
+/* In hand mode the pane receives drags even over cards, handles and labels. */
+.topology-hand .react-flow__pane::before {
+  z-index: 10;
 }
 
-.topology-flow .react-flow__attribution a {
-  color: var(--color-muted-foreground);
-}
-
-@container (width < 26rem) {
-  .topology-flow .react-flow__attribution {
-    bottom: 3rem;
-  }
+.topology-flow .react-flow__pane.selection:not(.dragging)::before {
+  cursor: default;
 }
 
 .topology-flow .topology-port {
@@ -69,6 +63,6 @@
   cursor: crosshair;
 }
 
-[data-compact] .topology-flow [data-label]:not(:hover, :focus-visible, [aria-pressed='true'], [data-highlight]) {
+[data-compact] .topology-flow [data-label]:not(:focus-visible, [aria-pressed='true'], [data-highlight]) {
   visibility: hidden;
 }

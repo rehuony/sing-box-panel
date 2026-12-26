@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { createPortal } from 'react-dom';
@@ -14,6 +14,7 @@ import { IconAction } from '@/components/icon-action';
 import { RegionState } from '@/components/region-state';
 import { useCommandSession } from '@/stores/command-session.store';
 
+import type { CanvasMode } from './topology-tools';
 import type { RoutingDraft } from './use-routing-draft';
 import type { Box, Positions, Sheet } from './topology-layout';
 import type { Line, RoutingGraph, Walk } from './routing-graph';
@@ -78,9 +79,7 @@ interface TopologyProps {
   sync: NetworkSync | null;
   pick: TopologyPick | null;
   drawing: Pick<Sheet, 'on' | 'lines'>;
-  zoomRef: RefObject<HTMLSpanElement | null>;
   onPick: (pick: TopologyPick | null) => void;
-  controls: RefObject<TopologyControls | null>;
 }
 
 export function TopologyView(props: TopologyProps) {
@@ -88,10 +87,12 @@ export function TopologyView(props: TopologyProps) {
 }
 
 function WorkspaceView({
-  controls, draft, drawing, empty, graph, model, onCloseRoute, onPick, pick, route, rules, sync, zoomRef,
+  draft, drawing, empty, graph, model, onCloseRoute, onPick, pick, route, rules, sync,
 }: TopologyProps) {
   const { t } = useTranslation();
   const placeName = usePlaceName();
+  const zoomRef = useRef<HTMLSpanElement>(null);
+  const controlsRef = useRef<TopologyControls>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const lightsRef = useRef<HTMLDivElement>(null);
@@ -108,15 +109,13 @@ function WorkspaceView({
   } | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [anchor, setAnchor] = useState<{ id: string; y: number } | null>(null);
-  const [hoverNode, setHoverNode] = useState<string | null>(null);
-  const [hover, setHover] = useState<string | null>(null);
 
   const [wire, setWire] = useState<string | null>(null);
   const [draggingWire, setDraggingWire] = useState(false);
   const [ranking, setRanking] = useState<{ key: string; target?: string } | null>(null);
   const [joining, setJoining] = useState<string | null>(null);
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
-  const [selecting, setSelecting] = useState(false);
+  const [mode, setMode] = useState<CanvasMode>('select');
   const [confirmClean, setConfirmClean] = useState(false);
   const cleanup = useMemo(
     () => confirmClean ? cleanWorkspace(workspace, graph, draft.unresolved) : null,
@@ -162,7 +161,7 @@ function WorkspaceView({
     return out;
   }, [graph, model]);
 
-  // What a pick or a route lights; the rest fades. A line under the pointer lights softly.
+  // Only an explicit pick or a traced route lights the path.
   const lit = useMemo<Pick<Walk, 'lines' | 'places'> | null>(() => {
     if (pick?.kind === 'line') return lineFocus(lines, pick.key);
     if (pick?.kind === 'node') return nodeFocus(lines, pick.id);
@@ -186,12 +185,7 @@ function WorkspaceView({
     return line.sets.length > 0 && line.count > 1 ? t('network.topology.lineNth', { index: line.index + 1, text }) : text;
   };
 
-  const focus = useMemo(() => {
-    if (wire || preview || selection.size || ranking) return null;
-    if (lit) return lit;
-    if (hover) return lineFocus(lines, hover);
-    return hoverNode ? nodeFocus(lines, hoverNode) : null;
-  }, [hover, hoverNode, lines, lit, preview, ranking, selection, wire]);
+  const focus = wire || preview || selection.size || ranking ? null : lit;
 
   // Each reading with traffic sends its light along its line, in the sheet's own coordinates.
   useEffect(() => {
@@ -222,11 +216,15 @@ function WorkspaceView({
     setSelection(ids);
   }
   function clear() {
-    setSelecting(false);
+    setMode('select');
     select(new Set());
   }
+  function changeMode(next: CanvasMode) {
+    setWire(null);
+    setMode(next);
+  }
   function toggle(event: MouseEvent, id: string) {
-    if (!selecting && !event.metaKey && !event.ctrlKey && !event.shiftKey) return false;
+    if (mode !== 'multi' && !event.metaKey && !event.ctrlKey && !event.shiftKey) return false;
     const next = new Set(selection);
     if (pick) next.add(pick.kind === 'node' ? pick.id : pick.key);
     if (!next.delete(id)) next.add(id);
@@ -378,7 +376,6 @@ function WorkspaceView({
     setPreview(null);
     setRanking(null);
     setWire(null);
-    setHover(null);
     if (boxRef.current) boxRef.current.style.cursor = '';
   };
   const track = (
@@ -413,7 +410,7 @@ function WorkspaceView({
   // Reordering is an explicit gesture between labels of the same source.
   // Their visual order can differ from priority after moving a card.
   const startOrder = (event: ReactPointerEvent) => {
-    if (event.button || event.shiftKey || event.metaKey || event.ctrlKey || selecting || wire) return;
+    if (event.button || event.shiftKey || event.metaKey || event.ctrlKey || mode !== 'select' || wire) return;
     const label = (event.target as Element).closest<HTMLElement>('[data-label]');
     if (!label) return;
     const line = byKey.get(label.dataset.label!);
@@ -484,7 +481,7 @@ function WorkspaceView({
     }
   }
 
-  useImperativeHandle(controls, () => ({
+  useImperativeHandle(controlsRef, () => ({
     home: () => camera.fit(),
     tidy,
     zoomIn: () => camera.zoom(1.25),
@@ -523,7 +520,9 @@ function WorkspaceView({
         selectAll();
       } else if (mod) {
         return;
-      } else if (event.key === 'Escape' && (wire || pick || route || count || selecting)) {
+      } else if (key === 'v' || key === 'h') {
+        changeMode(key === 'v' ? 'select' : 'hand');
+      } else if (event.key === 'Escape' && (wire || pick || route || count || mode !== 'select')) {
         clear();
       } else if ((event.key === 'Delete' || event.key === 'Backspace') && (pick || count)) {
         removeSelected();
@@ -692,7 +691,7 @@ function WorkspaceView({
         model={model}
         on={on}
         sync={sync}
-        controls={controls}
+        controls={controlsRef}
         selected={pick?.kind === 'node' ? pick.id : undefined}
       />
       {preview && createPortal(
@@ -714,16 +713,6 @@ function WorkspaceView({
       <div
         className={cn('@container relative min-w-0 flex-1 select-none', preview && 'cursor-grabbing')}
         ref={boxRef}
-        onPointerOver={(event) => {
-          if (event.pointerType === 'touch' || wire || event.buttons || !sheetRef.current?.contains(event.target as Node)) return;
-          const target = event.target as Element;
-          setHover(target.closest<HTMLElement>('[data-line]')?.dataset.line ?? null);
-          setHoverNode(target.closest<HTMLElement>('[data-card]')?.dataset.card ?? null);
-        }}
-        onPointerLeave={() => {
-          setHover(null);
-          setHoverNode(null);
-        }}
       >
         <div
           aria-label={t('network.topology.cards')}
@@ -737,7 +726,7 @@ function WorkspaceView({
             edges={edges}
             nodes={nodes}
             lightsRef={lightsRef}
-            selecting={selecting}
+            panning={mode === 'hand' && !preview}
             canConnect={canConnect}
             onMove={camera.update}
             onNavigate={() => {
@@ -747,8 +736,6 @@ function WorkspaceView({
             onBackground={() => select(new Set())}
             onBox={select}
             onDrag={(event, ids) => {
-              setHover(null);
-              setHoverNode(null);
               setJoining(ids.length === 1 ? groupAt(event, ids[0]!) : null);
             }}
             onDrop={drop}
@@ -761,32 +748,33 @@ function WorkspaceView({
           />
         </div>
         {!on.size && !preview && <RegionState className='pointer-events-none absolute inset-0' icon={Network} title={t('network.topology.start')} />}
-        {!pick && !route && !wire && (
-          <TopologyTools
-            cards={selectedCards.size}
-            count={count}
-            canGroup={canGroup}
-            selecting={selecting}
-            onMode={() => setSelecting(!selecting)}
-            onClean={clean}
-            onAll={selectAll}
-            onClear={clear}
-            onDelete={removeSelected}
-            onFit={() => {
-              const targets = new Set(selectedCards);
-              for (const key of selectedLines) {
-                const line = byKey.get(key)!;
-                targets.add(line.unit);
-                targets.add(line.to);
-              }
-              camera.fit(targets);
-            }}
-            onGroup={() => createGroup([...selectedCards])}
-            onArrange={action => draft.edit(current => ({
-              ...current, kept: arrange(positions, sheet, selectedCards, action),
-            }))}
-          />
-        )}
+        <TopologyTools
+          controls={controlsRef}
+          zoomRef={zoomRef}
+          draft={draft}
+          cards={selectedCards.size}
+          count={count}
+          canGroup={canGroup}
+          mode={mode}
+          onMode={changeMode}
+          onClean={clean}
+          onAll={selectAll}
+          onClear={clear}
+          onDelete={removeSelected}
+          onFit={() => {
+            const targets = new Set(selectedCards);
+            for (const key of selectedLines) {
+              const line = byKey.get(key)!;
+              targets.add(line.unit);
+              targets.add(line.to);
+            }
+            camera.fit(targets);
+          }}
+          onGroup={() => createGroup([...selectedCards])}
+          onArrange={action => draft.edit(current => ({
+            ...current, kept: arrange(positions, sheet, selectedCards, action),
+          }))}
+        />
         {cleanup && (
           <CleanupDialog
             result={cleanup}

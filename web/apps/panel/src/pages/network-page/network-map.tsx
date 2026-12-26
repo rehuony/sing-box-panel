@@ -21,9 +21,9 @@ import { MapList } from './map-list';
 import { LinkEnd } from './link-parts';
 import { WorldMap } from './world-map';
 import { NetworkPanel } from './network-panel';
-import { Tool, ViewTools } from './view-tools';
 import { useNodeState } from './use-node-state';
 import { linesOf, pairLinks } from './map-lines';
+import { Tool, ViewBar, ZoomTools } from './view-tools';
 import { cityOf, sceneAlong, sceneAround, sceneOf, SITE } from './network-model';
 import { citiesOf, gather, placesOf, reachOf, signatureOf, worstFirst } from './map-marks';
 
@@ -420,11 +420,10 @@ export function NetworkMap({
         unplaced={waiting ? 0 : unplaced.length}
         unplacedOpen={kept && topic?.kind === 'unplaced'}
       >
-        <ViewTools
-          controls={mapRef}
-          trailing={<Tool label={t('network.tools.names')} onClick={() => onNames(!names)} pressed={names}><Tags aria-hidden='true' /></Tool>}
-          zoomRef={zoomRef}
-        />
+        <ViewBar aria-label={t('network.tools.label')} className='ms-auto gap-0.5 rounded-xl p-1 max-sm:gap-0' role='toolbar'>
+          <ZoomTools controls={mapRef} zoomRef={zoomRef} />
+          <Tool label={t('network.tools.names')} onClick={() => onNames(!names)} pressed={names}><Tags aria-hidden='true' /></Tool>
+        </ViewBar>
       </MapFoot>
     </div>
   );

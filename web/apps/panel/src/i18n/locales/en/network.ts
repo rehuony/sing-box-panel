@@ -31,6 +31,7 @@ export const network = {
   },
   tools: { label: 'View tools', names: 'Show names', undo: 'Undo', redo: 'Redo', fit: 'Fit to view', tidy: 'Rearrange', zoomOut: 'Zoom out', zoomIn: 'Zoom in' },
   map: {
+    info: 'Map information',
     marks: 'Users and nodes on the map',
     user: 'User',
     loadFailed: 'Could not read the node locations',
@@ -53,7 +54,9 @@ export const network = {
   },
   canvas: {
     tools: 'Canvas actions',
-    select: 'Multi-select · Shift-drag to select',
+    select: 'Select · V',
+    hand: 'Pan · H',
+    multi: 'Multi-select',
     all: 'Select all',
     selected: '{{count}} selected',
     clear: 'Clear selection',

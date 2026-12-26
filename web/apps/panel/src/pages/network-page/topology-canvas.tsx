@@ -64,7 +64,6 @@ function RouteEdgeView({ data, sourceX, sourceY, targetX, targetY }: EdgeProps<R
       <path
         className='pointer-events-auto cursor-pointer fill-none [stroke-width:14] [stroke:transparent]'
         d={path.d}
-        data-line={line.key}
         onClick={onOpen}
       />
       {lit && <circle className='pointer-events-none fill-primary stroke-popover' cx={path.end.x - 8} cy={path.end.y} r={5} strokeWidth={2} />}
@@ -104,14 +103,14 @@ const nodeTypes = { place: PlaceNodeView };
 const edgeTypes = { route: RouteEdgeView };
 
 export function TopologyCanvas({
-  nodes, edges, positions, lightsRef, selecting, onBackground, onBox, onDrag, onDrop,
+  nodes, edges, positions, lightsRef, panning, onBackground, onBox, onDrag, onDrop,
   onStart, onEnd, onConnect, canConnect, onMove, onNavigate,
 }: {
   nodes: PlaceNode[];
   positions: Positions;
   edges: RouteEdge[];
   lightsRef: RefObject<HTMLDivElement | null>;
-  selecting: boolean;
+  panning: boolean;
   onBackground: () => void;
   onBox: (ids: Set<string>) => void;
   onDrag: (event: MouseEvent | TouchEvent, ids: string[]) => void;
@@ -189,9 +188,8 @@ export function TopologyCanvas({
 
   return (
     <ReactFlow<PlaceNode, RouteEdge>
-      attributionPosition='bottom-left'
       autoPanOnNodeFocus={false}
-      className='topology-flow'
+      className={cn('topology-flow', panning && 'topology-hand')}
       connectionDragThreshold={4}
       connectionLineComponent={ConnectionPreview}
       connectionRadius={12}
@@ -269,7 +267,7 @@ export function TopologyCanvas({
           onBox(next);
         }
       }}
-      onPaneClick={onBackground}
+      onPaneClick={panning ? undefined : onBackground}
       onReconnect={(edge, { source, target }) => {
         if (!canceledRef.current) onConnect(source, target, edge.id);
       }}
@@ -281,12 +279,13 @@ export function TopologyCanvas({
       onSelectionEnd={() => {
         selectingBoxRef.current = null;
       }}
-      panOnDrag={selecting ? [1, 2] : true}
+      panOnDrag={panning ? true : [1]}
+      proOptions={{ hideAttribution: true }}
       reconnectRadius={8}
       selectNodesOnDrag={false}
-      selectionKeyCode='Shift'
+      selectionKeyCode={null}
       selectionMode={SelectionMode.Partial}
-      selectionOnDrag={selecting}
+      selectionOnDrag={!panning}
     >
       <svg aria-hidden className='pointer-events-none absolute' height='0' width='0'>
         <defs>

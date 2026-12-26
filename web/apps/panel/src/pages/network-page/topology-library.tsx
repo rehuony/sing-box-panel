@@ -158,10 +158,10 @@ export function TopologyLibrary({ empty, graph, model, on, onAdd, onClose, onCre
 
   return (
     <section aria-label={t('network.topology.library.title')} className='flex min-h-0 flex-1 flex-col select-none' onKeyDown={moveFocus} role='region'>
-      <header className='flex h-11 flex-none items-center gap-1 ps-4 pe-2'>
-        <h2 className='me-auto min-w-0 truncate text-sm font-semibold'>{t('network.topology.library.title')}</h2>
+      <header className='grid flex-none grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1'>
+        <h2 className='ms-4 h-11 content-center truncate text-sm font-semibold'>{t('network.topology.library.title')}</h2>
         {status}
-        <IconAction label={t('network.topology.library.close')} onClick={onClose}><PanelLeftClose aria-hidden='true' /></IconAction>
+        <IconAction className='col-start-3 me-2' label={t('network.topology.library.close')} onClick={onClose}><PanelLeftClose aria-hidden='true' /></IconAction>
       </header>
       <div className='flex shrink-0 flex-col gap-2.5 border-b px-2.5 pb-2.5'>
         <div className='flex'>

@@ -512,17 +512,23 @@ with its sets, destination and order. When a set shares entries with one on
 an earlier line to another destination, the panel counts the entries the
 earlier line takes.
 
-Shift-drag a rectangle, use the multiple selection tool, or Shift-, Ctrl- or
-Command-click individual cards and lines. Ctrl/Command+A selects all cards.
-Drag the selected cards together or align, distribute or fit them from the
-selection toolbar. Delete or Backspace removes the selection from the draft,
+The toolbar sits at the bottom of the canvas. In **Select** (V), click a
+card or line to inspect it and highlight its path. Drag across empty space to
+select a region. Drag with the middle mouse button to pan, or switch to
+**Pan** (H) to pan with the left button even over cards and lines.
+Use **Multi-select** or Shift-, Ctrl- or Command-click individual cards and
+lines to add or remove them from the selection. Ctrl/Command+A selects all cards.
+Drag the selected cards together or use the toolbar to fit, align, distribute
+or clear the selection. On phones these actions take the place of zoom.
+**More** keeps the canvas actions available and lists **Remove selection**
+last. Delete or Backspace also removes the selection from the draft,
 including links to removed cards. The underlying nodes stay in the library.
 Escape clears the selection. Ctrl/Command+Z undoes a batch in one step,
 and adding Shift redoes it.
 
 Create a group in the library and add members in its panel or drag nodes of
 one kind onto it. To form a group from several cards, select nodes of the same
-kind and choose **Create group from selection**. A new or empty group can inherit one member's
+kind and choose **More** → **Create group from selection**. A new or empty group can inherit one member's
 routing table. Resolve conflicting tables before grouping. A group needs at
 least one member before saving.
 
@@ -551,7 +557,7 @@ directory: it looks every hour, takes a month's release once it is out, falls
 back to the previous month's while nothing is held, keeps what it holds when a
 download fails, and tries again after six hours. A failed download is recorded
 as an operation. Private addresses are not placed, and host names are resolved
-by the panel and kept for an hour. The map's legend credits DB-IP with a link.
+by the panel and kept for an hour. Map information in the legend links to DB-IP.
 `GET /network/places` answers the places and the databases' state.
 
 `GET /network/trace?target=` takes a domain or an address and answers the sets

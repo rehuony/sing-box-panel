@@ -83,8 +83,7 @@ export function Card({
         className={cn(
           'cursor-grab active:cursor-grabbing overflow-hidden rounded-xl border border-border bg-popover select-none has-[:focus-visible]:border-primary!',
           place.kind === 'client' && 'rounded-full',
-          'group-hover/card:border-[var(--color-border-strong)]',
-          kind && cn(kindColor[kind], tinted, 'group-hover/card:border-[color-mix(in_oklab,var(--k)_72%,var(--color-border))]'),
+          kind && cn(kindColor[kind], tinted),
           group && collapsed && cn('shadow-[0_4px_0_-1px_var(--color-popover),0_4px_0_0_var(--color-border)]', kind && 'shadow-[0_4px_0_-1px_color-mix(in_oklab,var(--k)_9%,var(--color-popover)),0_4px_0_0_color-mix(in_oklab,var(--k)_42%,var(--color-border))]'),
           dragging && 'border-[var(--color-border-strong)] shadow-[var(--shadow-popover)]',
           place.issue && 'border-dashed border-[var(--color-warning)]!',
@@ -173,7 +172,7 @@ export function Card({
             aria-label={t('network.topology.connect', { name })}
             aria-pressed={connecting}
             className={cn(
-              'absolute top-1/2 left-1/2 z-[6] grid size-8 -translate-1/2 cursor-crosshair touch-none place-items-center rounded-full outline-none pointer-coarse:size-11',
+              'group/port absolute top-1/2 left-1/2 z-[6] grid size-8 -translate-1/2 cursor-crosshair touch-none place-items-center rounded-full outline-none pointer-coarse:size-11',
               'text-[var(--color-map-line)] hover:text-primary focus-visible:text-primary',
             )}
             data-port={place.id}
@@ -184,8 +183,8 @@ export function Card({
           >
             <span className={cn(
               'grid size-3.5 place-items-center rounded-full border-2 border-current bg-popover transition-transform duration-150 motion-reduce:transition-none pointer-coarse:size-5',
-              'group-hover/card:scale-150 group-hover/card:border-primary group-hover/card:bg-primary group-hover/card:text-primary-foreground',
-              'group-focus-within/card:scale-150 group-focus-within/card:border-primary',
+              'group-hover/port:scale-150 group-hover/port:border-primary group-hover/port:bg-primary group-hover/port:text-primary-foreground',
+              'group-focus-visible/port:scale-150 group-focus-visible/port:border-primary',
               connecting && 'scale-150 border-primary bg-primary text-primary-foreground',
             )}
             >
@@ -216,7 +215,10 @@ function RemoveCard({ name, onRemove }: { name: string; onRemove: () => void }) 
   );
 }
 
-/** What a line carries, written on the line: its first sets, how many more, and the rest when it goes there too. */
+/**
+ * The label keeps touch drags for reordering. A blanket nopan class on
+ * this portal would also block middle-button panning over the label.
+ */
 export function LineLabel({
   reorderable, rank, drop,
   conflict,
@@ -262,13 +264,13 @@ export function LineLabel({
       aria-label={label}
       aria-pressed={on}
       className={cn(
-        'nodrag nopan group/rule pointer-events-auto absolute top-0 left-0 flex h-7 w-35 cursor-pointer touch-none items-center justify-center text-compact font-medium whitespace-nowrap outline-none',
+        'nodrag group/rule pointer-events-auto absolute top-0 left-0 flex h-7 w-35 cursor-pointer touch-none items-center justify-center text-compact font-medium whitespace-nowrap outline-none',
         reorderable && 'cursor-grab',
       )}
       data-highlight={highlight || undefined}
       data-label={line.key}
-      data-line={line.key}
       onClick={onClick}
+      onTouchStartCapture={event => event.stopPropagation()}
       style={style}
       tabIndex={-1}
       title={label}
@@ -276,7 +278,7 @@ export function LineLabel({
     >
       <span className={cn(
         'flex h-full min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-map-floor)] px-2',
-        'group-hover/rule:bg-accent group-focus-visible/rule:border-primary',
+        'group-focus-visible/rule:border-primary',
         on && 'bg-accent text-primary',
         drop && 'border-primary bg-accent text-primary',
         dim && '[&>*]:opacity-35',
@@ -314,13 +316,12 @@ export function Stub({ aim, dim, id, kind, label, line, onClick, onRemove, press
           'flex size-full cursor-grab touch-none items-center gap-2 rounded-xl border ps-2 text-compact font-medium whitespace-nowrap outline-none',
           kindColor[kind],
           'border-[color-mix(in_oklab,var(--k)_28%,var(--color-border))] bg-popover active:cursor-grabbing active:shadow-[var(--shadow-popover)]',
-          'transition-opacity duration-150 ease-out hover:border-[color-mix(in_oklab,var(--k)_75%,var(--color-border))] focus-visible:border-primary',
+          'transition-opacity duration-150 ease-out focus-visible:border-primary',
           !line && 'border-dashed border-[var(--k)]',
           pressed && 'border-primary! ring-2 ring-primary/20',
           dim && 'opacity-30',
           aim && 'border-solid border-primary! bg-accent!',
         )}
-        data-line={line?.key}
         onClick={onClick}
         tabIndex={line ? -1 : 0}
         title={label}

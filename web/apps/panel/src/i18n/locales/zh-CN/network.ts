@@ -31,6 +31,7 @@ export const network = {
   },
   tools: { label: '视图工具', names: '显示名称', undo: '撤销', redo: '重做', fit: '归位', tidy: '重排', zoomOut: '缩小', zoomIn: '放大' },
   map: {
+    info: '地图信息',
     marks: '地图上的用户与节点',
     user: '用户',
     loadFailed: '无法读取节点位置',
@@ -53,7 +54,9 @@ export const network = {
   },
   canvas: {
     tools: '画布操作',
-    select: '多选 · Shift 拖动框选',
+    select: '选择 · V',
+    hand: '平移 · H',
+    multi: '多选',
     all: '全选',
     selected: '已选 {{count}}',
     clear: '取消选择',

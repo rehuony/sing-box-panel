@@ -2,9 +2,9 @@ import type { FormEvent, ReactNode } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { Save, Server, Undo2 } from 'lucide-react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { LayoutGrid, Redo2, Save, Server, Undo2 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -21,11 +21,9 @@ import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip'
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
 import type { Catalog } from './routing-graph';
-import type { TopologyControls } from './topology-view';
 import type { Focus, RouteFocus, TopologyPick } from './network-model';
 
 import { NetworkMap } from './network-map';
-import { Tool, ViewTools } from './view-tools';
 import { buildModel, syncOf } from './network-model';
 import { useRoutingDraft } from './use-routing-draft';
 import { addCard, hasMissingReferences } from './topology-workspace';
@@ -38,7 +36,7 @@ const VIEWS = ['map', 'topology'] as const;
  * The network: where its parts are on a map, or how traffic flows between
  * them as cards, where its routing is edited, and where traffic to one
  * domain or address goes. The topology has a node library and the map
- * has a legend. Both keep their view tools at the bottom right.
+ * has a legend.
  */
 export function NetworkPage() {
   const { t } = useTranslation();
@@ -111,8 +109,6 @@ export function NetworkPage() {
   const [route, setRoute] = useState<{ kind: 'set'; id: string } | Extract<Focus, { kind: 'trace' }> | null>(null);
   const [names, setNames] = useState(true);
   const [search, setSearch] = useState('');
-  const zoomRef = useRef<HTMLSpanElement>(null);
-  const topologyRef = useRef<TopologyControls>(null);
   /** The trace under way. Opening anything else lets go of it, and so does another trace or clearing the search. */
   const askedRef = useRef<object>(null);
   const letGo = useCallback(() => {
@@ -285,7 +281,6 @@ export function NetworkPage() {
     content = (
       <Suspense fallback={<SubscriptionContentState loading />}>
         <TopologyView
-          controls={topologyRef}
           draft={draft}
           drawing={drawing!}
           empty={empty}
@@ -297,18 +292,7 @@ export function NetworkPage() {
           route={path}
           rules={rules.data}
           sync={syncOf(network.data, fleet.data.items)}
-          zoomRef={zoomRef}
         />
-        <div className='pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2 max-sm:inset-x-2 max-sm:bottom-2'>
-          <ViewTools
-            controls={topologyRef}
-            trailing={<Tool label={t('network.tools.tidy')} onClick={() => topologyRef.current?.tidy()}><LayoutGrid aria-hidden='true' /></Tool>}
-            zoomRef={zoomRef}
-          >
-            <Tool disabled={draft.saving || !draft.canUndo} label={t('network.tools.undo')} onClick={draft.undo}><Undo2 aria-hidden='true' /></Tool>
-            <Tool disabled={draft.saving || !draft.canRedo} label={t('network.tools.redo')} onClick={draft.redo}><Redo2 aria-hidden='true' /></Tool>
-          </ViewTools>
-        </div>
       </Suspense>
     );
   }

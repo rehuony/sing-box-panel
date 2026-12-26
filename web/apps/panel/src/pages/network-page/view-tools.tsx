@@ -55,22 +55,17 @@ export function Tool({ children, disabled, label, onClick, pressed }: {
 }
 
 /** The map and topology share the same zoom controls, with view-specific actions on either side. */
-export function ViewTools({ children, controls, trailing, zoomRef }: {
-  children?: ReactNode;
+export function ZoomTools({ controls, zoomRef }: {
   controls: RefObject<{ zoomIn: () => void; zoomOut: () => void; home: () => void } | null>;
-  trailing?: ReactNode;
   zoomRef: RefObject<HTMLSpanElement | null>;
 }) {
   const { t } = useTranslation();
   return (
-    <ViewBar aria-label={t('network.tools.label')} className='ms-auto gap-0.5 rounded-xl p-1 max-sm:gap-0' role='toolbar'>
-      {children}
-      {children && <BarDivider className='mx-1' />}
+    <>
       <Tool label={t('network.tools.zoomOut')} onClick={() => controls.current?.zoomOut()}><Minus aria-hidden='true' /></Tool>
       <span className='w-12 text-center text-compact font-medium text-muted-foreground tabular-nums' ref={zoomRef} />
       <Tool label={t('network.tools.zoomIn')} onClick={() => controls.current?.zoomIn()}><Plus aria-hidden='true' /></Tool>
       <Tool label={t('network.tools.fit')} onClick={() => controls.current?.home()}><Scan aria-hidden='true' /></Tool>
-      {trailing}
-    </ViewBar>
+    </>
   );
 }
