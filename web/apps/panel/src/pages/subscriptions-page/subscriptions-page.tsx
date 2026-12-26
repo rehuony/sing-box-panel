@@ -37,7 +37,7 @@ export function SubscriptionsPage() {
             {AREAS.map(value => <TabsTrigger key={value} value={value}>{t(`subscriptions.tabs.${value}`)}</TabsTrigger>)}
           </TabsList>
           {area === 'keys' && <StripDivider className='max-sm:hidden' />}
-          <WorkspaceToolbarActions className={area === 'keys' ? 'max-sm:contents' : 'min-w-0'} ref={setToolbarTarget} />
+          <WorkspaceToolbarActions className='min-w-0' ref={setToolbarTarget} />
         </TitleStrip>
         <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
           <TabsContent className='min-h-0 flex-1 overflow-auto' value='keys'><SubscriptionTokenPanel list={tokens} active={area === 'keys'} toolbarTarget={toolbarTarget} /></TabsContent>

@@ -111,9 +111,11 @@ describe('configurationPage', () => {
     // The refusal opens the inbound that holds the problem, which the status keeps in reach.
     await waitFor(() => expect(screen.getByRole('button', { name: /^local/ })).toHaveFocus());
     expect(screen.getByRole('button', { name: 'Listen port must be between 0 and 65535' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Revert' }));
+    const revert = screen.getByRole('button', { name: 'Revert changes' });
+    await user.click(revert);
     expect(screen.queryByText('1 unsaved change')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Revert' })).not.toBeInTheDocument();
+    expect(revert).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
     expect(client.saveConfigurationFile).not.toHaveBeenCalled();
   });
 
@@ -151,6 +153,8 @@ describe('configurationPage', () => {
     expect(screen.getByRole('combobox', { name: 'Configuration version' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Configuration version' })).toHaveTextContent('None');
     expect(screen.getByRole('button', { name: 'Validate configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Revert changes' })).toBeDisabled();
     expect(client.getConfigurationSchema).not.toHaveBeenCalled();
     const tools = within(screen.getByRole('group', { name: 'File tools' }));
     expect(tools.queryByRole('button', { name: 'Find / replace' })).not.toBeInTheDocument();

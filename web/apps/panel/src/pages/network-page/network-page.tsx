@@ -3,7 +3,6 @@ import type { FormEvent, ReactNode } from 'react';
 import { Check, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Spinner } from '@shared/components/ui/spinner';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
@@ -399,10 +398,9 @@ export function NetworkPage() {
                 aria-busy={draft.saving || undefined}
                 className='ms-auto text-primary'
                 disabled={draft.saving}
-                icon={draft.saving
-                  ? <Spinner aria-hidden='true' data-icon='inline-start' />
-                  : <Check aria-hidden='true' data-icon='inline-start' />}
-                label={t(draft.saving ? 'network.edit.saving' : 'network.edit.save')}
+                icon={<Check aria-hidden='true' data-icon='inline-start' />}
+                aria-label={draft.saving ? t('network.edit.saving') : undefined}
+                label={t('network.edit.save')}
                 onClick={save}
               />
             </>

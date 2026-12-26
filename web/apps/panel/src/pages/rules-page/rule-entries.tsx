@@ -35,13 +35,14 @@ function FilterTrigger({ icon, label, value }: { icon: ReactNode; label: string;
       render={(
         <button
           aria-label={value ? `${label}: ${value}` : label}
-          className='flex h-(--control-height-sm) max-w-44 min-w-0 flex-none cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] px-2 text-compact outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] data-popup-open:bg-[var(--color-hover)] max-sm:max-w-28'
+          data-active={value !== null}
+          className='flex h-(--control-height-sm) max-w-44 min-w-20 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] px-2 text-compact outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] data-popup-open:bg-[var(--color-hover)] data-[active=true]:bg-accent in-data-[slot=popover-content]:max-w-full in-data-[slot=popover-content]:justify-between'
           type='button'
         />
       )}
     >
       <span aria-hidden='true' className='flex flex-none text-muted-foreground [&_svg]:size-4'>{icon}</span>
-      <span className={cn('min-w-0 truncate', !value && 'text-muted-foreground')}>{value ?? label}</span>
+      <span className={cn('min-w-0 truncate in-data-[slot=popover-content]:flex-1 in-data-[slot=popover-content]:text-start', !value && 'text-muted-foreground')}>{value ?? label}</span>
       <ChevronDown aria-hidden='true' className='size-3.5 flex-none text-[var(--color-text-faint)]' />
     </DropdownMenuTrigger>
   );
@@ -74,7 +75,7 @@ export function EntryTools({ analysis, filter, onFilter, set, sets, sourceName }
     : filter.overlap === '*' ? t('rules.entries.overlapping') : t('rules.entries.with', { name: sets.get(filter.overlap)?.name ?? '' });
   return (
     <>
-      <SearchField className='me-1' label={t('rules.entries.search')} onValueChange={query => onFilter({ ...filter, query })} value={filter.query} />
+      <SearchField className='me-1 min-w-24 in-data-[slot=popover-content]:me-0 in-data-[slot=popover-content]:flex-none' label={t('rules.entries.search')} onValueChange={query => onFilter({ ...filter, query })} value={filter.query} />
       {analysis && shown !== rows.length
         ? <span className={cn('flex-none text-xs text-[var(--color-text-faint)] tabular-nums max-sm:hidden', dataFace)}>{t('rules.entries.shown', { shown: shown.toLocaleString(), total: rows.length.toLocaleString() })}</span>
         : null}
@@ -86,14 +87,14 @@ export function EntryTools({ analysis, filter, onFilter, set, sets, sourceName }
         />
         <DropdownMenuContent align='end' className='w-auto max-w-[min(26rem,calc(100vw-1rem))] min-w-56'>
           <DropdownMenuRadioGroup onValueChange={value => onFilter({ ...filter, source: value === '*' ? null : String(value) })} value={filter.source ?? '*'}>
-            <DropdownMenuRadioItem value='*'>
+            <DropdownMenuRadioItem closeOnClick value='*'>
               <Folder aria-hidden='true' />
               <span className='truncate'>{t('rules.entries.allSources')}</span>
               <span className={menuCount}>{rows.length.toLocaleString()}</span>
             </DropdownMenuRadioItem>
             <DropdownMenuSeparator />
             {sources.map(source => (
-              <DropdownMenuRadioItem key={source || 'own'} value={source}>
+              <DropdownMenuRadioItem closeOnClick key={source || 'own'} value={source}>
                 <SourceIcon source={source} />
                 <span className={cn('truncate', source !== OWN && dataFace)}>{sourceName(source)}</span>
                 <span className={menuCount}>{(perSource.get(source) ?? 0).toLocaleString()}</span>
@@ -109,12 +110,12 @@ export function EntryTools({ analysis, filter, onFilter, set, sets, sourceName }
             onValueChange={value => onFilter({ ...filter, overlap: String(value) })}
             value={filter.overlap}
           >
-            <DropdownMenuRadioItem value=''>
+            <DropdownMenuRadioItem closeOnClick value=''>
               <Layers aria-hidden='true' />
               <span className='truncate'>{t('rules.entries.allEntries')}</span>
               <span className={menuCount}>{rows.length.toLocaleString()}</span>
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value='*'>
+            <DropdownMenuRadioItem closeOnClick value='*'>
               <Copy aria-hidden='true' />
               <span className='truncate'>{t('rules.entries.overlapping')}</span>
               <span className={menuCount}>{overlapping.toLocaleString()}</span>
@@ -127,7 +128,7 @@ export function EntryTools({ analysis, filter, onFilter, set, sets, sourceName }
                       const other = sets.get(key)!;
                       const icon = ruleSetIcon(other.icon);
                       return (
-                        <DropdownMenuRadioItem key={key} value={key}>
+                        <DropdownMenuRadioItem closeOnClick key={key} value={key}>
                           <icon.Icon aria-hidden='true' />
                           <span className='truncate'>{other.name}</span>
                           <span className={menuCount}>{count.toLocaleString()}</span>

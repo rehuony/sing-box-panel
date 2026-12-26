@@ -36,6 +36,7 @@ import { SubscriptionSettingsDialog } from './subscription-settings-dialog';
 import { documentSections, documentTheme, loon, rememberDocument, rememberSearch, restoreDocument, revealSection, trackSection } from './subscription-document';
 
 const languages = { 'sing-box': 'json', 'mihomo': 'yaml', 'loon': 'plain' } as const;
+const outlineToggleClass = 'aria-expanded:not-hover:bg-transparent';
 
 /** Group omitted nodes by reason and show their protocol alongside the name. */
 function PreviewIssues({ diagnostics }: { diagnostics: SubscriptionPreviewDiagnostic[] }) {
@@ -192,7 +193,7 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
                 <PopoverTrigger
                   aria-label={t('subscriptions.profile.outline')}
                   disabled={!outline}
-                  render={<Button size='icon-sm' variant='flat' />}
+                  render={<Button className={outlineToggleClass} size='icon-sm' variant='flat' />}
                 >
                   <PanelLeft aria-hidden='true' />
                 </PopoverTrigger>
@@ -205,6 +206,7 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
           : (
               <IconAction
                 aria-expanded={outlineOpen && !!outline}
+                className={outlineToggleClass}
                 disabled={!outline}
                 label={t('subscriptions.profile.outline')}
                 onClick={() => setOutlineOpen(open => !open)}

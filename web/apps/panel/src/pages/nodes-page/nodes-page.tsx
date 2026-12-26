@@ -22,10 +22,10 @@ function ImportedNodes({ sectionTabs }: { sectionTabs: ReactNode }) {
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   return (
     <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'>
-      <TitleStrip>
+      <TitleStrip className='@container/nodes'>
         {sectionTabs}
-        <StripDivider className='max-sm:hidden' />
-        <WorkspaceToolbarActions ref={setToolbarTarget} />
+        <StripDivider className='@max-[48rem]/nodes:hidden' />
+        <WorkspaceToolbarActions className='@max-[48rem]/nodes:basis-full' ref={setToolbarTarget} />
       </TitleStrip>
       <SubscriptionNodePanel toolbarTarget={toolbarTarget} />
     </section>

@@ -37,7 +37,7 @@ import { SearchField } from '@/components/search-field';
 import { LoadingState } from '@/components/loading-state';
 import { ListPagination } from '@/components/list-pagination';
 import { RegionError, RegionState } from '@/components/region-state';
-import { CardToolbar, StripAction, StripDivider } from '@/components/title-strip';
+import { CardToolbar, StripDivider } from '@/components/title-strip';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
 
 import { CoreImportDialog } from './core-import-dialog';
@@ -62,11 +62,11 @@ const stateTone: Record<VersionState, string> = {
 function VersionStatus({ state }: { state: VersionState }) {
   const { t } = useTranslation();
   return (
-    <span className={cn('inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap', stateTone[state])}>
+    <span className={cn('inline-flex max-w-full items-center gap-1.5 text-xs font-medium whitespace-nowrap', stateTone[state])}>
       {state === 'running'
         ? <Spinner aria-hidden='true' className='size-3' role={undefined} />
         : <span aria-hidden='true' className='size-1.5 flex-none rounded-full bg-current' />}
-      {t(`cores.library.${state}`)}
+      <span className='truncate' title={t(`cores.library.${state}`)}>{t(`cores.library.${state}`)}</span>
     </span>
   );
 }
@@ -170,10 +170,10 @@ export function CoresPage() {
   const retry = () => void (tab === 'installed' ? library.refreshInstalled() : library.refreshCatalog(false));
   const total = tab === 'installed' ? library.artifacts.length : library.catalog?.assets.length ?? 0;
   return (
-    <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
+    <div className='flex min-h-80 min-w-0 flex-1 flex-col [contain:size]'>
       <h1 className='sr-only'>{t('cores.title')}</h1>
       <Tabs
-        className='flex min-h-80 flex-1 flex-col gap-0 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'
+        className='flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'
         render={<section aria-label={t('cores.title')} />}
         value={tab}
         onValueChange={(value) => setTab(value as typeof tab)}
@@ -190,21 +190,25 @@ export function CoresPage() {
           <StripDivider className='max-sm:hidden' />
           <SearchField className='max-sm:order-last max-sm:basis-full' label={t('cores.filter.search')} onValueChange={setSearch} value={search} />
           <StripDivider className='max-sm:hidden' />
-          <div className='flex items-center gap-0.5 max-sm:ms-auto'>
-            <StripAction
+          <div className='flex items-center gap-0.5 max-sm:ms-auto max-sm:gap-0'>
+            <IconAction
               disabled={Boolean(pending) || listLoading}
-              icon={<RefreshCw aria-hidden='true' className={listLoading ? 'animate-spin motion-reduce:animate-none' : undefined} data-icon='inline-start' />}
               label={refreshLabel}
+              variant='flat'
               onClick={() => void (tab === 'installed'
                 ? library.refreshInstalled()
                 : library.refreshCatalog(true))}
-            />
-            <StripAction
+            >
+              <RefreshCw aria-hidden='true' className={listLoading ? 'animate-spin motion-reduce:animate-none' : undefined} />
+            </IconAction>
+            <IconAction
               disabled={Boolean(pending) || !canImport}
-              icon={<Upload aria-hidden='true' data-icon='inline-start' />}
               label={t('cores.import.title')}
+              variant='flat'
               onClick={() => setImportOpen(true)}
-            />
+            >
+              <Upload aria-hidden='true' />
+            </IconAction>
           </div>
         </CardToolbar>
         {listError != null && count > 0 && (
@@ -219,8 +223,8 @@ export function CoresPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className='w-36 max-sm:w-28'>{t('cores.library.version')}</TableHead>
-                  <TableHead className='w-32 max-sm:w-28'>{t('cores.library.status')}</TableHead>
+                  <TableHead className='w-36 max-sm:w-auto'>{t('cores.library.version')}</TableHead>
+                  <TableHead className='w-32 max-sm:w-26 max-sm:px-1'>{t('cores.library.status')}</TableHead>
                   {tab === 'catalog'
                     ? (
                         <>
@@ -234,7 +238,7 @@ export function CoresPage() {
                           <TableHead className='w-44 max-sm:hidden'>{t('cores.library.installedAt')}</TableHead>
                         </>
                       )}
-                  <TableHead className='w-28 max-sm:w-24 max-sm:ps-0'><span className='sr-only'>{t('cores.library.actions')}</span></TableHead>
+                  <TableHead className='w-28 max-sm:w-20 max-sm:ps-0 pointer-coarse:w-32 pointer-coarse:max-sm:w-26'><span className='sr-only'>{t('cores.library.actions')}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -248,8 +252,10 @@ export function CoresPage() {
                       else if (runtimeUncertain) state = 'unknown';
                       return (
                         <TableRow key={artifact.id}>
-                          <TableCell className={versionCell}>{artifact.exact_version}</TableCell>
-                          <TableCell><VersionStatus state={state} /></TableCell>
+                          <TableCell className={versionCell} title={artifact.exact_version}>
+                            {artifact.exact_version}
+                          </TableCell>
+                          <TableCell className='max-sm:px-1'><VersionStatus state={state} /></TableCell>
                           <TableCell className='text-[var(--color-text-secondary)] max-sm:hidden'>
                             {t(artifact.source_kind === 'official' ? 'cores.source.official' : 'cores.source.user_verified')}
                           </TableCell>
@@ -305,8 +311,8 @@ export function CoresPage() {
                       const release = t('cores.library.release', { version: asset.version });
                       return (
                         <TableRow key={asset.asset_id}>
-                          <TableCell className={versionCell}>{asset.version}</TableCell>
-                          <TableCell><VersionStatus state={state} /></TableCell>
+                          <TableCell className={versionCell} title={asset.version}>{asset.version}</TableCell>
+                          <TableCell className='max-sm:px-1'><VersionStatus state={state} /></TableCell>
                           <TableCell className='max-sm:hidden' kind='data' title={asset.name}>{asset.name}</TableCell>
                           <TableCell className='max-sm:hidden' kind='number'>{formatBytes(asset.size, locale)}</TableCell>
                           <TableCell className='max-sm:ps-0' kind='actions'>

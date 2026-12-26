@@ -205,19 +205,19 @@ export function FleetPage({ sectionTabs }: {
     // Pointer users leave selection mode by clicking blank space; keyboards use Escape or the strip's toggle.
     <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]' onClick={leaveSelectionOnBlankClick}>
       <h1 className='sr-only'>{t('nav.nodes')}</h1>
-      <TitleStrip>
+      <TitleStrip className='@container/nodes'>
         {/* Filters at the start, then search filling the room between the dividers, then the actions. */}
         {sectionTabs}
-        {/* Below 48rem the tabs keep the first line and the rest the second, a phone giving the search
+        {/* Below 48rem of strip space the tabs keep the first line and the rest the second, a phone giving the search
             its own; no divider starts a line. */}
-        <div className='flex min-w-0 flex-1 items-center gap-2 max-md:basis-full max-sm:flex-wrap max-sm:gap-y-1'>
-          <StripDivider className='max-md:hidden' />
+        <div className='@container/strip-actions flex min-w-0 flex-1 items-center gap-2 @max-[48rem]/nodes:basis-full max-sm:flex-wrap max-sm:gap-1'>
+          <StripDivider className='@max-[48rem]/nodes:hidden' />
           <Select<FleetStateFilter>
             items={FILTERS.map(value => ({ value, label: value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`) }))}
             onValueChange={value => value && setFilter({ state: value })}
             value={state}
           >
-            <SelectTrigger aria-label={t('fleet.filter.label')} className='flex-none' data-active={state !== 'all'} variant='flat'>
+            <SelectTrigger aria-label={t('fleet.filter.label')} className='max-w-28 flex-none max-sm:gap-1 max-sm:px-1.5' data-active={state !== 'all'} variant='flat'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -238,7 +238,7 @@ export function FleetPage({ sectionTabs }: {
                   <SelectField
                     active={tag !== null}
                     aria-label={t('fleet.filter.tag')}
-                    className='max-w-48 min-w-0 flex-none'
+                    className='min-w-0 max-w-48 flex-initial max-sm:max-w-[36%] max-sm:gap-1 max-sm:px-1.5'
                     items={[{ label: t('fleet.filter.allTags'), value: ALL_TAGS }, ...tagChoices.map(value => ({ label: value, value }))]}
                     onValueChange={value => setFilter({ tag: value === ALL_TAGS ? null : value })}
                     value={tag ?? ALL_TAGS}
@@ -250,13 +250,15 @@ export function FleetPage({ sectionTabs }: {
             : null}
           <SearchField className='max-sm:order-last max-sm:basis-full' label={t('fleet.search')} onValueChange={value => setFilter({ search: value })} value={search} />
           <StripDivider className='max-sm:hidden' />
-          <StripAction
-            aria-pressed={selecting}
-            icon={<ListChecks aria-hidden='true' data-icon='inline-start' />}
-            label={t('fleet.selectMode')}
-            onClick={() => setSelecting(!selecting)}
-          />
-          <AddNodeAction strip />
+          <div className='ms-auto flex shrink-0 items-center gap-1'>
+            <StripAction
+              aria-pressed={selecting}
+              icon={<ListChecks aria-hidden='true' data-icon='inline-start' />}
+              label={t('fleet.selectMode')}
+              onClick={() => setSelecting(!selecting)}
+            />
+            <AddNodeAction strip />
+          </div>
         </div>
       </TitleStrip>
       {figuresScroll ? null : figuresCard}

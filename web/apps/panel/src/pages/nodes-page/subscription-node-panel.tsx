@@ -239,8 +239,9 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
           />
           <StripDivider className='max-sm:hidden' />
           <SearchField className='max-sm:order-last max-sm:basis-full' label={t('subscriptions.pool.search')} onValueChange={setSearch} value={search} />
-          <StripDivider />
+          <StripDivider className='max-sm:hidden' />
           <StripAction
+            className='ms-auto'
             icon={<CirclePlus aria-hidden='true' data-icon='inline-start' />}
             label={t('subscriptions.sources.add')}
             onClick={() => setSourceDialog({ kind: 'create' })}

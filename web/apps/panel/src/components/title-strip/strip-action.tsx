@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { Button } from '@shared/components/ui/button';
+import { Spinner } from '@shared/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
 
 /** Whether a bar action shows its icon alone, its label hidden but still naming it. */
@@ -44,7 +45,7 @@ export function StripAction({ className, icon, label, shortLabel, labelClassName
   return (
     <StripTooltip label={label}>
       <TooltipTrigger render={<Button aria-label={shortLabel ? label : undefined} className={cn(compact, className)} size='sm' type='button' variant='flat' {...props} />}>
-        {icon}
+        {props['aria-busy'] ? <Spinner aria-hidden='true' data-icon='inline-start' /> : icon}
         <span className={cn(!shortLabel && 'max-sm:sr-only @max-[24rem]/strip-actions:sr-only', labelClassName)} data-slot='strip-label'>
           {shortLabel
             ? (

@@ -1,8 +1,8 @@
+import { RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
 import { Slider } from '@shared/components/ui/slider';
-import { RotateCcw, Save, Undo2 } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@shared/components/ui/toggle-group';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
@@ -11,11 +11,11 @@ import type { PanelSettingsView } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
 import { ErrorNotice } from '@/components/error-notice';
+import { FormActions } from '@/components/form-actions';
 import { LoadingState } from '@/components/loading-state';
 import { usePanelSettings } from '@/stores/panel-settings.store';
 import { DEFAULT_APPEARANCE, THEME_PRESETS } from '@/theme/appearance';
 import { SettingsCard, SettingsField } from '@/components/settings-field';
-import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 
 import { PanelBackupSettings } from './panel-backup-settings';
 import { PanelUpdateSettings } from './panel-update-settings';
@@ -91,25 +91,10 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
       event.preventDefault();
       void submit(reveal);
     }}>
-      <TitleStrip>
-        <h1 className='me-auto min-w-0 truncate text-sm font-medium'>{t('panelSettings.title')}</h1>
-        <span className='text-compact text-[var(--color-text-faint)] tabular-nums' role='status'>
-          {changed.size > 0 ? t('panelSettings.unsaved', { count: changed.size }) : null}
-        </span>
-        {changed.size > 0 && (
-          <StripAction disabled={saving} icon={<Undo2 aria-hidden='true' data-icon='inline-start' />} label={t('panelSettings.revert')} onClick={revert} />
-        )}
-        <StripDivider />
-        <StripAction
-          disabled={saving || !dirty}
-          icon={<Save aria-hidden='true' data-icon='inline-start' />}
-          label={t(saving ? 'panelSettings.saving' : 'panelSettings.save')}
-          type='submit'
-        />
-      </TitleStrip>
+      <h1 className='sr-only'>{t('panelSettings.title')}</h1>
       <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-[var(--workspace-content-gap)] @max-3xl/settings:grid-cols-1'>
         {rail}
-        <div className='grid min-h-0 min-w-0 grid-rows-1 overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
+        <div className='grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
           {section === 'service' && (
             <SettingsCard
               picker={picker}
@@ -320,6 +305,13 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
               </SettingsField>
             </PanelBackupSettings>
           )}
+          <FormActions
+            dirty={dirty}
+            onRevert={revert}
+            saveLabel={t('panelSettings.save')}
+            saving={saving}
+            status={changed.size > 0 ? t('common.pendingChanges', { count: changed.size }) : null}
+          />
         </div>
       </div>
     </form>

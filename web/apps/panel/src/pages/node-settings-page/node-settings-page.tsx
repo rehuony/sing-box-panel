@@ -29,6 +29,7 @@ import { ApiRequestError } from '@/api/api-client';
 import { messageLine } from '@/utils/message-line';
 import { IconAction } from '@/components/icon-action';
 import { useApiClient } from '@/api/api-client-context';
+import { FormActions } from '@/components/form-actions';
 import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { MAX_TAGS, TagInput } from '@/components/tag-input';
@@ -135,11 +136,7 @@ function SettingsForm({ node, settings, picker }: { node: FleetNode; settings: N
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (save.isPending) return;
-    if (!dirty) {
-      setMessage(t('node.settings.unchanged'));
-      return;
-    }
+    if (save.isPending || !dirty) return;
     const field = invalidField(draft);
     setInvalid(field);
     if (field !== null) {
@@ -153,23 +150,22 @@ function SettingsForm({ node, settings, picker }: { node: FleetNode; settings: N
   const row = (field: DraftField) => ({ changed: changed(field), invalid: invalid === field });
   const unsaved = (['name', 'publicHost', 'tags', 'quota', 'months', 'resetDay'] as const).filter(changed).length;
   // The bar's one line: why saving failed or what it refused, otherwise how many rows wait to be saved.
-  const line = message ? messageLine(message) : unsaved > 0 ? t('node.settings.unsaved', { count: unsaved }) : '';
+  const line = message ? messageLine(message) : unsaved > 0 ? t('common.pendingChanges', { count: unsaved }) : '';
   return (
     <form className='grid min-h-0 min-w-0 grid-rows-1' noValidate onSubmit={submit}>
       <SettingsCard
         picker={picker}
         footer={(
-          <>
-            <p className={message && invalid !== null ? 'min-w-0 flex-1 truncate text-sm text-[var(--color-danger-text)]' : 'min-w-0 flex-1 truncate text-sm text-muted-foreground'} role='status' title={message ? line : undefined}>{line}</p>
-            <Button onClick={() => {
+          <FormActions
+            dirty={dirty}
+            onRevert={() => {
               setDraft(saved);
               setInvalid(null);
               setMessage('');
-            }} type='button' variant='outline'>
-              {t('node.settings.reset')}
-            </Button>
-            <Button type='submit'>{t(save.isPending ? 'node.settings.saving' : 'node.settings.save')}</Button>
-          </>
+            }}
+            saving={save.isPending}
+            status={<span className={message && invalid !== null ? 'truncate text-[var(--color-danger-text)]' : 'truncate'} title={message ? line : undefined}>{line}</span>}
+          />
         )}
         title={t('node.settings.title')}
       >

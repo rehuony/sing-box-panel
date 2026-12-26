@@ -236,14 +236,14 @@ export function RulesPage() {
         <RuleFind loading={loading} matches={matches} onPick={found} sets={draft.sets} />
         <StripDivider />
         <span className='text-compact whitespace-nowrap text-[var(--color-text-faint)] tabular-nums max-sm:hidden' role='status'>
-          {draft.changes > 0 ? t('rules.unsaved', { count: draft.changes }) : null}
+          {draft.changes > 0 ? t('common.pendingChanges', { count: draft.changes }) : null}
         </span>
         <StripAction
           icon={<Undo2 aria-hidden='true' data-icon='inline-start' />}
-          label={t('rules.discard')}
+          disabled={draft.saving || draft.changes === 0}
+          label={t('common.revert')}
           labelClassName='max-sm:sr-only'
           onClick={() => {
-            if (draft.saving || draft.changes === 0) return;
             draft.discard();
             setTextInvalid(false);
           }}
@@ -251,8 +251,10 @@ export function RulesPage() {
         <StripDivider />
         <StripAction
           aria-busy={draft.saving || undefined}
+          disabled={draft.saving || draft.changes === 0}
           icon={<Save aria-hidden='true' data-icon='inline-start' />}
-          label={t(draft.saving ? 'rules.saving' : 'rules.save')}
+          aria-label={draft.saving ? t('common.saving') : undefined}
+          label={t('common.save')}
           labelClassName='max-sm:sr-only'
           onClick={save}
         />

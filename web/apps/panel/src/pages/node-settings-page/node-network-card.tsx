@@ -3,7 +3,6 @@ import type { FormEvent, ReactNode } from 'react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
-import { Button } from '@shared/components/ui/button';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -11,6 +10,7 @@ import type { NetworkInbound } from '@/api/api-client';
 
 import { messageLine } from '@/utils/message-line';
 import { useApiClient } from '@/api/api-client-context';
+import { FormActions } from '@/components/form-actions';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
 import { SettingsCard, SettingsField } from '@/components/settings-field';
@@ -61,11 +61,7 @@ export function NodeNetworkCard({ inbound, picker }: { inbound: NetworkInbound; 
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (save.isPending) return;
-    if (unsaved === 0) {
-      setMessage(t('node.settings.unchanged'));
-      return;
-    }
+    if (save.isPending || unsaved === 0) return;
     const field = invalidField(port, serverName);
     setInvalid(field);
     if (field !== null) {
@@ -84,17 +80,18 @@ export function NodeNetworkCard({ inbound, picker }: { inbound: NetworkInbound; 
     }
   }
 
-  const line = message ? messageLine(message) : unsaved > 0 ? t('node.settings.unsaved', { count: unsaved }) : '';
+  const line = message ? messageLine(message) : unsaved > 0 ? t('common.pendingChanges', { count: unsaved }) : '';
   return (
     <form className='grid min-h-0 min-w-0 grid-rows-1' noValidate onSubmit={submit}>
       <SettingsCard
         picker={picker}
         footer={(
-          <>
-            <p className={message && invalid !== null ? 'min-w-0 flex-1 truncate text-sm text-[var(--color-danger-text)]' : 'min-w-0 flex-1 truncate text-sm text-muted-foreground'} role='status' title={message ? line : undefined}>{line}</p>
-            <Button onClick={reset} type='button' variant='outline'>{t('node.settings.reset')}</Button>
-            <Button type='submit'>{t(save.isPending ? 'node.settings.saving' : 'node.settings.save')}</Button>
-          </>
+          <FormActions
+            dirty={unsaved > 0}
+            onRevert={reset}
+            saving={save.isPending}
+            status={<span className={message && invalid !== null ? 'truncate text-[var(--color-danger-text)]' : 'truncate'} title={message ? line : undefined}>{line}</span>}
+          />
         )}
         title={t('network.inbound.title')}
       >

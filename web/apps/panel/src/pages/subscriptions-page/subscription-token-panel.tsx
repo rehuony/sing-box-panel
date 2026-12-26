@@ -12,21 +12,22 @@ import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
-import { Check, CirclePlus, Copy, GripVertical, KeyRound, Link2, MoreHorizontal, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFields, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
+import { Check, CirclePlus, Copy, GripVertical, KeyRound, Link2, MoreHorizontal, Power, PowerOff, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 
 import type { CreatedSubscriptionToken, SubscriptionClient, SubscriptionToken } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
 import { subscriptionClients } from '@/api/api-client';
-import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
 import { SearchField } from '@/components/search-field';
+import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { DateTimeField } from '@/components/date-time-field';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { FilterPopover, StripAction } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { SortableTableHead, SortableTableRow, SortContext } from '@/components/sortable';
 import { describeRequestError, ErrorNotice, toastFailure } from '@/components/error-notice';
@@ -54,6 +55,7 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
   const client = useApiClient();
   const { error, items, loading, move, refresh } = list;
   const [search, setSearch] = useState('');
+  const phone = usePhoneLayout();
   const query = search.trim().toLowerCase();
   const visible = query
     ? items.filter(key => key.label.toLowerCase().includes(query) || key.last_address?.toLowerCase().includes(query))
@@ -328,12 +330,18 @@ export function SubscriptionTokenPanel({ list, active = true, toolbarTarget }: {
     );
   }
 
+  const searchField = <SearchField className={phone ? 'flex-none' : undefined} label={t('subscriptions.keys.search')} onValueChange={setSearch} value={search} />;
   return (
     <section className='min-h-full min-w-0 flex h-full min-h-0 flex-col' aria-label={t('subscriptions.tabs.keys')}>
       <ToolbarActions active={active} target={toolbarTarget}>
-        <SearchField className='max-sm:order-last max-sm:basis-full' label={t('subscriptions.keys.search')} onValueChange={setSearch} value={search} />
+        {phone
+          ? (
+              <FilterPopover active={search !== ''} icon={<Search aria-hidden='true' />} label={t('subscriptions.keys.search')}>
+                {searchField}
+              </FilterPopover>
+            )
+          : searchField}
         <StripAction
-          className='ms-auto'
           disabled={busy}
           icon={<CirclePlus aria-hidden='true' data-icon='inline-start' />}
           label={t('subscriptions.keys.create')}

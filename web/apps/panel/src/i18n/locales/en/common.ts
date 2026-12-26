@@ -7,6 +7,12 @@ export const common = {
   close: 'Close',
   copy: 'Copy',
   create: 'Create',
+  pendingChanges_one: '{{count}} unsaved change',
+  pendingChanges_other: '{{count}} unsaved changes',
+  revert: 'Revert changes',
+  revertShort: 'Revert',
+  save: 'Save',
+  saving: 'Saving…',
   fileTools: 'File tools',
   dateTime: {
     placeholder: 'Choose a date and time',

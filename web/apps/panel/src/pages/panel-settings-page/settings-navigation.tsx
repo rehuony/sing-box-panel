@@ -42,7 +42,7 @@ export function useSettingsNavigation(changed: ReadonlySet<string>, invalidField
   const items = sections.map(({ id, label, icon, fields }) => {
     const invalid = invalidField !== null && fields.includes(invalidField);
     const count = fields.filter(field => changed.has(field)).length;
-    const description = invalid ? t('panelSettings.invalidField') : count ? t('panelSettings.unsaved', { count }) : undefined;
+    const description = invalid ? t('panelSettings.invalidField') : count ? t('common.pendingChanges', { count }) : undefined;
     const marker = description && (
       <span aria-label={description} className={invalid ? 'size-1.5 flex-none rounded-full bg-[var(--color-danger)]' : 'size-1.5 flex-none rounded-full bg-primary'} role='img' />
     );

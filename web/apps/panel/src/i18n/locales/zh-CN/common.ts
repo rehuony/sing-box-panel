@@ -7,6 +7,12 @@ export const common = {
   close: '关闭',
   copy: '复制',
   create: '创建',
+  pendingChanges_one: '{{count}} 项未保存',
+  pendingChanges_other: '{{count}} 项未保存',
+  revert: '撤销更改',
+  revertShort: '撤销',
+  save: '保存',
+  saving: '正在保存…',
   fileTools: '文件工具',
   dateTime: {
     placeholder: '选择日期和时间',

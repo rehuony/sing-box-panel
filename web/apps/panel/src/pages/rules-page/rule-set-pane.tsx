@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { ClipboardCopy, CopyPlus, PencilLine, Route, Trash2, TriangleAlert } from 'lucide-react';
+import { ClipboardCopy, CopyPlus, ListFilter, PencilLine, Route, Trash2, TriangleAlert } from 'lucide-react';
 
 import type { RuleLine, RuleListStatus } from '@/api/api-client';
 import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
@@ -13,7 +13,7 @@ import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
 import { OWN } from '@/utils/rule-overlaps';
 import { IconAction } from '@/components/icon-action';
 import { listsOf, ownOf } from '@/hooks/use-rule-set-matches';
-import { StripAction, StripDivider } from '@/components/title-strip';
+import { CardToolbar, FilterPopover, StripAction, StripDivider } from '@/components/title-strip';
 
 import type { DraftSet } from './use-rules-draft';
 import type { EntryFilter } from './rule-entry-filter';
@@ -261,8 +261,7 @@ export function RuleSetPane({
     toast.add({ title: t('rules.sources.removed', { source }), type: 'success' });
   }
 
-  // The tab's filters fill the room after the tabs and its action ends the row; a narrow pane keeps
-  // the action beside the tabs and gives the filters a line of their own.
+  // Keep all three tabs on the same baseline, including where their filters need a popover.
   let filters = null;
   let action = null;
   if (tab === 'entries') {
@@ -278,7 +277,7 @@ export function RuleSetPane({
     );
     action = (
       <>
-        <StripDivider className='@max-[40rem]/pane:hidden' />
+        <StripDivider className='@max-[48rem]/pane:hidden' />
         <RuleAddDialog current={set.lines} label={t('rules.entries.addLabel')} onAdd={add} />
       </>
     );
@@ -300,7 +299,7 @@ export function RuleSetPane({
 
   return (
     <section aria-label={set.name} className='@container/pane flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
-      <div className='flex h-12 flex-none items-center gap-1 border-b ps-2 pe-1.5'>
+      <CardToolbar className='flex-nowrap gap-1 @max-[40rem]/pane:px-2'>
         <RuleSetIconMenu onChange={icon => onChange({ icon })} value={set.icon} variant='toolbar' />
         <RuleSetName
           name={set.name}
@@ -314,10 +313,10 @@ export function RuleSetPane({
         <StripAction className={squeezed} icon={<CopyPlus aria-hidden='true' data-icon='inline-start' />} label={t('rules.duplicate')} labelClassName={squeezedLabel} onClick={onDuplicate} />
         <StripDivider />
         <StripAction className={cn(squeezed, 'text-[var(--color-danger-text)]')} icon={<Trash2 aria-hidden='true' data-icon='inline-start' />} label={t('rules.delete')} labelClassName={squeezedLabel} onClick={onDelete} />
-      </div>
-      <div className='flex h-12 flex-none items-center gap-1 ps-2 pe-1.5 whitespace-nowrap @max-[40rem]/pane:h-auto @max-[40rem]/pane:flex-wrap @max-[40rem]/pane:gap-y-2 @max-[40rem]/pane:py-2'>
-        <Tabs onValueChange={value => switchTab(value as Tab)} value={tab}>
-          <TabsList aria-label={t('rules.tabs.label')} className='flex-none' variant='pill'>
+      </CardToolbar>
+      <CardToolbar className='flex-nowrap gap-1 border-b-0 @max-[40rem]/pane:px-2'>
+        <Tabs className='min-w-0' onValueChange={value => switchTab(value as Tab)} value={tab}>
+          <TabsList aria-label={t('rules.tabs.label')} className='max-w-full flex-none justify-start overflow-x-auto [scrollbar-width:none] *:data-[slot=tabs-trigger]:flex-none @max-[24rem]/pane:*:data-[slot=tabs-trigger]:px-1.5' variant='pill'>
             <TabsTrigger value='entries'>
               {t('rules.tabs.entries')}
               <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums', dataFace)}>{entryCount.toLocaleString()}</span>
@@ -329,11 +328,21 @@ export function RuleSetPane({
             <TabsTrigger value='text'>{t('rules.tabs.text')}</TabsTrigger>
           </TabsList>
         </Tabs>
-        {filters === null
-          ? null
-          : <div className='flex min-w-0 flex-1 items-center gap-0.5 ps-2 @max-[40rem]/pane:order-last @max-[40rem]/pane:basis-full @max-[40rem]/pane:ps-0'>{filters}</div>}
-        {action === null ? null : <div className='ms-auto flex flex-none items-center gap-0.5'>{action}</div>}
-      </div>
+        {filters && (
+          <div className='ms-auto flex min-w-0 flex-1 items-center justify-end @max-[48rem]/pane:flex-none'>
+            <div className='flex min-w-0 flex-1 items-center gap-0.5 ps-2 @max-[48rem]/pane:hidden'>{filters}</div>
+            <FilterPopover
+              active={filter.source !== null || filter.query.trim() !== '' || filter.overlap !== ''}
+              className='@min-[48rem]/pane:hidden'
+              icon={<ListFilter aria-hidden='true' />}
+              label={t('rules.entries.filters')}
+            >
+              {filters}
+            </FilterPopover>
+          </div>
+        )}
+        {action === null ? null : <div className={cn('flex flex-none items-center gap-0.5', !filters && 'ms-auto')}>{action}</div>}
+      </CardToolbar>
       {tab === 'entries'
         ? (
             <EntryTable

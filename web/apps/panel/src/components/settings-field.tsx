@@ -33,7 +33,7 @@ export function SettingsCard({ title, mark, actions, footer, picker, children }:
           {children}
         </FieldGroup>
       </ScrollArea>
-      {footer ? <div className='flex min-h-14 items-center gap-3 border-t px-4 py-2'>{footer}</div> : null}
+      {footer}
     </section>
   );
 }

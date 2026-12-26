@@ -55,18 +55,19 @@ export function CardToolbar({ children, className, label }: TitleStripProps) {
 }
 
 /** File selectors stay labelled. Local tools share an icon row with copy at its end. */
-export function FileToolbar({ children, tools, copy }: {
+export function FileToolbar({ children, tools, toolsClassName, copy }: {
   children: ReactNode;
   tools?: ReactNode;
+  toolsClassName?: string;
   copy: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
-    <CardToolbar className='min-h-11 border-[var(--color-border-strong)] px-2 max-sm:gap-x-1 max-sm:px-1'>
+    <CardToolbar className='border-[var(--color-border-strong)] max-sm:gap-x-1 max-sm:px-1'>
       {children}
       <div
         aria-label={t('common.fileTools')}
-        className={cn('ms-auto flex items-center justify-end gap-1 max-sm:gap-0', tools && '@max-[21rem]:basis-full @max-[27rem]:pointer-coarse:basis-full')}
+        className={cn('ms-auto flex items-center justify-end gap-1 max-sm:gap-0', '@max-[21rem]:basis-full @max-[27rem]:pointer-coarse:basis-full', toolsClassName)}
         role='group'
       >
         {tools}

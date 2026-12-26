@@ -35,7 +35,7 @@ describe('rules page', () => {
     const field = EditorView.findFromDOM(within(adding).getByRole('textbox', { name: 'What to add, one a line' }))!;
     act(() => field.dispatch({ changes: { from: 0, insert: 'gist.example.com\ngeosite:github' } }));
     await user.click(within(adding).getByRole('button', { name: 'Add 1 item' }));
-    expect(screen.getByText('2 changes')).toBeVisible();
+    expect(screen.getByText('2 unsaved changes')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(client.saveRules).toHaveBeenCalledOnce());
@@ -92,7 +92,7 @@ describe('rules page', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(client.saveRules).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(client.getRules).toHaveBeenCalledTimes(2));
-    expect(screen.getByText('1 change')).toBeVisible();
+    expect(screen.getByText('1 unsaved change')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(client.saveRules).toHaveBeenLastCalledWith(expect.objectContaining({ sets: [expect.objectContaining({ name: 'Streaming' })] }), '2026-08-26T08:00:00Z'));
   });

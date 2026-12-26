@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
+import { CircleAlert, Package } from 'lucide-react';
 import { Button } from '@shared/components/ui/button';
-import { CircleAlert, Package, Undo2 } from 'lucide-react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
@@ -12,6 +12,7 @@ import type { ConfigurationFile } from '@/api/api-client';
 import { useHashTab } from '@/hooks/use-hash-tab';
 import { messageLine } from '@/utils/message-line';
 import { useApiClient } from '@/api/api-client-context';
+import { FormActions } from '@/components/form-actions';
 import { LoadingState } from '@/components/loading-state';
 import { describeRequestError } from '@/components/error-notice';
 import { RegionError, RegionState } from '@/components/region-state';
@@ -200,7 +201,7 @@ export function ConfigurationPage() {
   const fileStatus = !fileReady
     ? ''
     : canonical.dirty
-      ? changed.length > 0 ? t('configuration.file.unsaved', { count: changed.length }) : t('configuration.unsaved')
+      ? changed.length > 0 ? t('common.pendingChanges', { count: changed.length }) : t('configuration.unsaved')
       : invalid
         ? t('configuration.file.savedInvalid')
         : runtime?.observation_state === 'running' && runtime.loaded_canonical_revision_id !== undefined
@@ -223,6 +224,7 @@ export function ConfigurationPage() {
         <section className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)] [--configuration-inset:24px] @max-[40rem]:[--configuration-inset:16px]' aria-label={t('configuration.title')} aria-busy={loading}>
           <Tabs className='min-h-0 flex-1 gap-0' value={editor} onValueChange={setSelectedEditor}>
             <FileToolbar
+              toolsClassName='max-sm:basis-full @max-[40rem]:pointer-coarse:basis-full'
               tools={editor === 'advanced' && fileReady ? <div className='contents' ref={setToolsTarget} /> : null}
               copy={(
                 <ConfigurationCopyDialog
@@ -232,7 +234,7 @@ export function ConfigurationPage() {
                 />
               )}
             >
-              <TabsList aria-label={t('configuration.sections')} className='flex-none' variant='pill'>
+              <TabsList aria-label={t('configuration.sections')} className='min-w-0 flex-none @max-[24rem]:*:data-[slot=tabs-trigger]:px-1.5' variant='pill'>
                 {installed.status === 'ready' && !noInstalledVersions && schema.status === 'unavailable'
                   ? (
                       <Tooltip>
@@ -257,7 +259,10 @@ export function ConfigurationPage() {
                         {t('configuration.file.visual')}
                       </TabsTrigger>
                     )}
-                <TabsTrigger disabled={!fileReady} value='advanced'>{t('configuration.tab.advanced')}</TabsTrigger>
+                <TabsTrigger aria-label={t('configuration.tab.advanced')} disabled={!fileReady} value='advanced'>
+                  <span className='@max-[22rem]:hidden'>{t('configuration.tab.advanced')}</span>
+                  <span className='@min-[22rem]:hidden'>{t('configuration.managed.json')}</span>
+                </TabsTrigger>
               </TabsList>
               <StripDivider className='max-sm:hidden' />
               <Select
@@ -266,7 +271,7 @@ export function ConfigurationPage() {
                 onValueChange={value => setSelectedSchemaVersion(value)}
               >
                 {/* Secondary at rest like the bar's other controls; the version, the datum, in the text colour. */}
-                <SelectTrigger className='w-auto max-w-full gap-2 @max-[24rem]:gap-1 @max-[24rem]:px-1 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:min-w-14 *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-none *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
+                <SelectTrigger className='w-auto min-w-0 max-w-full gap-2 max-sm:flex-1 @max-[24rem]:gap-1 @max-[24rem]:px-1 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-initial *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
                   {/* A phone shows the version alone; the label still names the select. */}
                   <span className='min-w-0 truncate @max-[40rem]:hidden' id='configuration-schema-version-label'>
                     {t('configuration.schema.version')}
@@ -330,31 +335,35 @@ export function ConfigurationPage() {
                   </>
                 )}
           </Tabs>
-          <footer className='flex flex-none flex-nowrap items-center gap-x-3 gap-y-2 border-t px-(--configuration-inset) py-2 *:data-[slot=button]:shrink-0 @max-[40rem]:flex-wrap @max-[40rem]:gap-1.5 @max-[40rem]:*:data-[slot=button]:flex-auto'>
-            <span className='mr-auto flex min-w-0 flex-1 text-sm text-muted-foreground @max-[40rem]:basis-full @max-[40rem]:text-xs' role='status'>
-              {shown.length > 0
-                ? (
-                  // The first problem that shows, which a click brings into view.
-                    <button className='flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-start text-[var(--color-danger-text)] underline decoration-[color-mix(in_oklab,var(--color-danger)_40%,transparent)] underline-offset-3 outline-none focus-visible:shadow-[0_0_0_1px_var(--ring)]' onClick={() => showProblem(shown[0].pointer)} title={summarizeProblems(shown, t, i18n.language)} type='button'>
-                      <CircleAlert aria-hidden='true' className='size-4 flex-none' />
-                      <span className='truncate'>{summarizeProblems(shown, t, i18n.language)}</span>
-                    </button>
-                  )
-                : <span className='truncate' title={messageLine(fileStatus)}>{messageLine(fileStatus)}</span>}
-            </span>
-            {canonical.dirty
+          <FormActions
+            dirty={canonical.dirty && !locked}
+            canSave={!locked && (canonical.dirty || file?.revision === 0)}
+            saving={canonical.saving}
+            onRevert={revert}
+            onSave={() => void save(false)}
+            saveLabel={t('configuration.file.save')}
+            status={shown.length > 0
               ? (
-                  <Button disabled={locked} onClick={revert} type='button' variant='flat'>
-                    <Undo2 aria-hidden='true' />
-                    {t('configuration.file.revert')}
-                  </Button>
+                  <button className='flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-start text-[var(--color-danger-text)] underline decoration-[color-mix(in_oklab,var(--color-danger)_40%,transparent)] underline-offset-3 outline-none focus-visible:shadow-[0_0_0_1px_var(--ring)]' onClick={() => showProblem(shown[0].pointer)} title={summarizeProblems(shown, t, i18n.language)} type='button'>
+                    <CircleAlert aria-hidden='true' className='size-4 flex-none' />
+                    <span className='truncate'>{summarizeProblems(shown, t, i18n.language)}</span>
+                  </button>
                 )
-              : null}
-            <Button variant='outline' disabled={locked || invalid || schemaVersion === '' || (!canonical.dirty && file?.revision === 0)} onClick={() => void save(true)} type='button'>
-              {checking ? t('configuration.file.checking') : canonical.dirty ? t('configuration.file.saveAndCheck') : t('configuration.file.check')}
-            </Button>
-            <Button disabled={locked || (!canonical.dirty && (file?.revision ?? 0) > 0)} onClick={() => void save(false)} type='button'>{canonical.saving ? t('configuration.saving') : t('configuration.file.save')}</Button>
-          </footer>
+              : <span className='truncate' title={messageLine(fileStatus)}>{messageLine(fileStatus)}</span>}
+            validation={(
+              <Button
+                aria-busy={checking || undefined}
+                aria-label={!checking && !canonical.dirty ? t('configuration.file.check') : undefined}
+                className='px-2'
+                disabled={locked || invalid || schemaVersion === '' || (!canonical.dirty && file?.revision === 0)}
+                onClick={() => void save(true)}
+                type='button'
+                variant='outline'
+              >
+                {checking ? t('configuration.file.checking') : canonical.dirty ? t('configuration.file.saveAndCheck') : t('configuration.file.checkShort')}
+              </Button>
+            )}
+          />
         </section>
       </div>
     </ConfigurationReviewContext>
