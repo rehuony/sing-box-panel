@@ -26,6 +26,7 @@ type Field = keyof SubscriptionProfileSave;
 const FIELDS: readonly Field[] = ['name', 'update_hours', 'direct_dns', 'lan_direct', 'block_stun'];
 const HOURS = [1, 3, 6, 12, 24, 48, 72] as const;
 const DNS = ['alidns', 'dnspod', 'cloudflare', 'google', 'system'] as const;
+const sectionHeading = 'mb-3 flex items-center gap-3 text-compact font-medium text-muted-foreground after:h-px after:flex-1 after:bg-border';
 
 function writable({ updated_at: _version, ...fields }: SubscriptionProfile): SubscriptionProfileSave {
   return fields;
@@ -88,12 +89,12 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
   function fieldLabel(id: string, name: Field, label: string, help: string) {
     return (
       <div className={cn(
-        'relative flex min-h-7 items-center gap-1',
+        'relative flex min-h-7 items-center',
         changed.has(name) && 'before:absolute before:inset-y-1 before:-start-3 before:w-0.5 before:rounded-full before:bg-primary',
       )}
       >
         <span className='leading-snug select-none' id={id}>{label}</span>
-        <InfoTooltip label={label}>{help}</InfoTooltip>
+        <InfoTooltip className='text-[var(--color-text-faint)] [&_svg]:size-3.5' label={label}>{help}</InfoTooltip>
       </div>
     );
   }
@@ -108,7 +109,8 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
     const resolvers = DNS.map(dns => ({ value: dns, label: t(`subscriptions.profile.dnsChoice.${dns}`) }));
     form = (
       <>
-        <DialogFields>
+        <h3 className={sectionHeading}>{t('subscriptions.profile.basics')}</h3>
+        <DialogFields className='min-[521px]:grid-cols-[8.5rem_minmax(0,1fr)]'>
           {fieldLabel('profile-name-label', 'name', t('subscriptions.profile.name'), t('subscriptions.profile.nameHelp'))}
           <Input
             aria-invalid={problem.invalid('name')}
@@ -129,6 +131,9 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
               </SelectGroup>
             </SelectContent>
           </Select>
+        </DialogFields>
+        <h3 className={cn(sectionHeading, 'mt-5')}>{t('subscriptions.profile.network')}</h3>
+        <DialogFields className='min-[521px]:grid-cols-[8.5rem_minmax(0,1fr)]'>
           {fieldLabel('profile-dns-label', 'direct_dns', t('subscriptions.profile.dns'), t('subscriptions.profile.dnsHelp'))}
           <Select items={resolvers} onValueChange={next => next && update('direct_dns', next)} value={value.direct_dns}>
             <SelectTrigger aria-labelledby='profile-dns-label'><SelectValue /></SelectTrigger>
@@ -139,12 +144,12 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
             </SelectContent>
           </Select>
         </DialogFields>
-        <div className='mt-5 divide-y border-y border-[var(--color-border-strong)]'>
-          <div className='flex min-h-12 items-center justify-between gap-3'>
+        <div className='mt-2'>
+          <div className='flex items-center justify-between gap-3'>
             {fieldLabel('profile-lan-label', 'lan_direct', t('subscriptions.profile.lan'), t('subscriptions.profile.lanHelp'))}
             <Switch className='-me-3' checked={value.lan_direct} aria-labelledby='profile-lan-label' onCheckedChange={checked => update('lan_direct', checked)} />
           </div>
-          <div className='flex min-h-12 items-center justify-between gap-3'>
+          <div className='flex items-center justify-between gap-3'>
             {fieldLabel('profile-stun-label', 'block_stun', t('subscriptions.profile.stun'), t('subscriptions.profile.stunHelp'))}
             <Switch className='-me-3' checked={value.block_stun} aria-labelledby='profile-stun-label' onCheckedChange={checked => update('block_stun', checked)} />
           </div>
@@ -171,7 +176,7 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
               {form}
             </fieldset>
           </ScrollArea>
-          <DialogFooter message={changed.size ? t('subscriptions.profile.unsaved', { count: changed.size }) : null}>
+          <DialogFooter>
             <Button disabled={save.isPending} onClick={close} type='button' variant='outline'>{t('common.cancel')}</Button>
             <Button disabled={save.isPending || !changed.size} type='submit'>
               {t(save.isPending ? 'subscriptions.profile.saving' : 'subscriptions.profile.save')}

@@ -384,13 +384,17 @@ in order and the rest of the traffic; lines after the last one that goes
 elsewhere than the rest are left out. Without a table for the client, everything
 goes direct.
 
-The Configuration tab opens the saved client file for reading. The outline,
-search and routing shortcut locate sections in the file. The list below it
-groups nodes omitted from that client's export by reason.
+The Configuration tab previews the saved file for each client. Use the outline
+to jump to a section, including routing rules. The toolbar has icons for
+Find (Ctrl or Cmd + F), Wrap lines, Fold all, Unfold all and Copy.
+While the page is open, switching clients preserves the position, selection
+and folds for each unchanged file.
+Search and line wrapping carry across clients. The warning beside the client
+opens a list of omitted nodes grouped by reason.
 `GET /subscription/preview?client=` renders the file with the placeholder key
-`KEY` and spends no quota. The Subscription settings dialog counts unsaved
-changes in its footer. Saving refreshes the preview. Clients receive the
-changes on their next download.
+`KEY` and spends no quota. The Subscription settings dialog marks changed
+fields and enables Save when there are changes. Saving refreshes the preview.
+Clients receive the changes on their next download.
 
 ## Node network
 

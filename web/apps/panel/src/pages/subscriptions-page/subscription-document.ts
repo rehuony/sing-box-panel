@@ -1,8 +1,8 @@
 import type { StateEffect } from '@codemirror/state';
 
-import { EditorView } from '@codemirror/view';
-import { closeSearchPanel } from '@codemirror/search';
-import { foldedRanges, foldService, StreamLanguage, unfoldEffect } from '@codemirror/language';
+import { Decoration, EditorView, MatchDecorator, ViewPlugin } from '@codemirror/view';
+import { foldedRanges, foldEffect, foldService, StreamLanguage, unfoldEffect } from '@codemirror/language';
+import { closeSearchPanel, getSearchQuery, openSearchPanel, searchPanelOpen, setSearchQuery } from '@codemirror/search';
 
 import type { SubscriptionClient } from '@/api/api-client';
 
@@ -79,12 +79,65 @@ export function documentSections(client: SubscriptionClient, content: string) {
   return sections;
 }
 
-export function routingSection(client: SubscriptionClient, sections: DocumentSection[]) {
-  switch (client) {
-    case 'sing-box': return sections.find(item => item.parent === 'route' && item.name === 'rules');
-    case 'mihomo': return sections.find(item => item.name === 'rules');
-    case 'loon': return sections.find(item => item.name === 'Rule');
+// Mark leading pairs of spaces only in the viewport. The source text stays untouched.
+const guide = Decoration.mark({ class: 'cm-subscription-indent' });
+const indents = new MatchDecorator({
+  regexp: /^ {2,}/g,
+  decorate(add, from, to) {
+    for (let pos = from; pos + 2 <= to; pos += 2) add(pos, pos + 2, guide);
+  },
+});
+
+export const documentTheme = [
+  ViewPlugin.define(view => ({
+    decorations: indents.createDeco(view),
+    update(update) {
+      this.decorations = indents.updateDeco(update, this.decorations);
+    },
+  }), { decorations: plugin => plugin.decorations }),
+  EditorView.theme({
+    '&.cm-editor': { backgroundColor: 'transparent' },
+    // Resolve the line height on the scroller so the smaller line numbers share the code's baseline.
+    '&.cm-editor .cm-scroller': { lineHeight: '1.65em' },
+    // The sticky gutter must cover code scrolling underneath it.
+    '&.cm-editor .cm-gutters, &.cm-editor .cm-activeLineGutter': { backgroundColor: 'var(--color-surface)' },
+    '&.cm-editor .cm-lineNumbers': { color: 'var(--color-text-faint)', fontSize: 'var(--text-xs)' },
+    '&.cm-editor .cm-lineNumbers .cm-activeLineGutter': { color: 'var(--foreground)' },
+    '&.cm-editor .cm-line': { paddingInlineStart: '12px' },
+    '.cm-subscription-indent': { boxShadow: 'inset 1px 0 var(--border)' },
+    '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
+    '&.cm-editor .cm-foldPlaceholder': {
+      padding: '0 5px', color: 'var(--primary)', background: 'var(--accent)', border: 'none', borderRadius: '4px',
+    },
+    '&.cm-editor .cm-panels.cm-panels-top': { top: '8px' },
+    '@media (max-width: 639.98px)': {
+      'div.cm-panels.cm-panels-top': { position: 'static', width: '100%' },
+    },
+  }),
+];
+
+/** Keep positions in memory for the exact file that produced them. Search follows the client switch. */
+export function rememberDocument(view: EditorView) {
+  const { doc, selection } = view.state;
+  const effects: StateEffect<unknown>[] = [view.scrollSnapshot()];
+  foldedRanges(view.state).between(0, doc.length, (from, to) => {
+    effects.push(foldEffect.of({ from, to }));
+  });
+  return { doc, effects, selection };
+}
+
+export function rememberSearch(view: EditorView) {
+  return { open: searchPanelOpen(view.state), query: getSearchQuery(view.state) };
+}
+
+export function restoreDocument(
+  view: EditorView, position: ReturnType<typeof rememberDocument> | undefined, find: ReturnType<typeof rememberSearch>,
+) {
+  if (position && view.state.doc.eq(position.doc)) {
+    view.dispatch({ effects: position.effects, selection: position.selection });
   }
+  if (find.open) openSearchPanel(view);
+  view.dispatch({ effects: setSearchQuery.of(find.query) });
 }
 
 export function trackSection(sections: DocumentSection[], onChange: (section: DocumentSection) => void) {

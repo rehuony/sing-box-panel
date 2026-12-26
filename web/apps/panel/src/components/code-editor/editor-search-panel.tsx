@@ -74,7 +74,9 @@ export function EditorSearchPanel({ host, findOnly = false }: { host: SearchPane
           </span>
           <Button size='icon-xs' variant='ghost' type='button' aria-label={t('configuration.advanced.previous')} title={t('configuration.advanced.previous')} disabled={!actionable} onClick={() => findPrevious(host.view)}><ArrowUp /></Button>
           <Button size='icon-xs' variant='ghost' type='button' aria-label={t('configuration.advanced.next')} title={t('configuration.advanced.next')} disabled={!actionable} onClick={() => findNext(host.view)}><ArrowDown /></Button>
-          <Button size='icon-xs' variant='ghost' type='button' aria-label={t('configuration.advanced.selectAll')} title={t('configuration.advanced.selectAll')} disabled={!actionable} onClick={() => selectMatches(host.view)}><ListFilter /></Button>
+          {!findOnly && (
+            <Button size='icon-xs' variant='ghost' type='button' aria-label={t('configuration.advanced.selectAll')} title={t('configuration.advanced.selectAll')} disabled={!actionable} onClick={() => selectMatches(host.view)}><ListFilter /></Button>
+          )}
           <Button size='icon-xs' variant='ghost' type='button' aria-label={t('common.close')} title={t('common.close')} onClick={() => closeSearchPanel(host.view)}><X /></Button>
         </div>
       </div>
