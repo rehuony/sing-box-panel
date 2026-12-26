@@ -18,8 +18,8 @@ import { createLand, inked, readInk } from './map-land';
 import { gather, signatureOf, TONES } from './map-marks';
 import { CALM, easeOut, SHORT, THROW, travel, zoomPath } from './map-motion';
 import { CENTRED, centredAt, grow, meets, NAME_SIDES, seatList, seatNames } from './map-seats';
-import { bendFor, BENDS, curve, lengthsOf, nearer, nearest, shareOf, wayOf } from './map-lines';
-import { clamp, eastOf, gridsFor, middleOf, NORTH, RAD, snapped, SOUTH, TAU, turn } from './map-projection';
+import { bendFor, BENDS, curve, lengthsOf, LOOP_ROOM, loopAt, nearer, nearest, shareOf, wayOf } from './map-lines';
+import { clamp, eastOf, gridsFor, MAX_SCALE, middleOf, NORTH, RAD, snapped, SOUTH, TAU, turn } from './map-projection';
 
 /**
  * What a list is about: a mark, by a place it stands for; a line, by its links
@@ -153,8 +153,6 @@ interface Name {
   stand?: NameStand;
 }
 
-/** How far the view zooms in: land is known to a degree, which then takes 20 pixels. */
-const CLOSEST = 1150;
 /** The room a panel takes at the end, and the share of the height a phone's sheet takes at the bottom. */
 const PANEL = 332;
 const SHEET = 0.46;
@@ -287,7 +285,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     return Math.max(16, Math.min(least, across / TAU, down / (NORTH - SOUTH)));
   };
   // From a view that far out the reader zooms no further out.
-  const scaled = (k: number, from: Camera | null = null) => clamp(Math.min(least, from?.k ?? least), k, CLOSEST);
+  const scaled = (k: number, from: Camera | null = null) => clamp(Math.min(least, from?.k ?? least), k, MAX_SCALE);
   const ask = () => {
     if (!frame) frame = requestAnimationFrame(paint);
   };
@@ -344,7 +342,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     const fit = Math.min(across / Math.max(0.01, width), down / Math.max(0.01, height), 700);
     const fill = (size.h - foot()) / (NORTH - SOUTH);
     least = Math.max(16, (size.w + 2 * RIM) / TAU, clamp(phone() ? fill * 0.75 : 0, fit, fill));
-    const k = clamp(least, fit, CLOSEST);
+    const k = clamp(least, fit, MAX_SCALE);
     if (all.length === 0) return hold({ k, x: 150 * RAD, y: 0 });
     const room = size.w - 2 * RIM;
     const wide = width * k > room ? fullest(all, eastward, room / k) : all;
@@ -593,9 +591,10 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
       const far = Math.hypot(x - hx, y - hy);
       const outward = Math.atan2(y - hy, x - hx);
       const last = leaves ? null : toward(byID.get(exits[0] ?? ''));
-      const ways = lines.filter(line => line.path && line.to !== SITE && (line.from === host.id || line.to === host.id))
+      const between = lines.filter(line => line.from !== line.to && line.to !== SITE);
+      const ways = between.filter(line => line.path && (line.from === host.id || line.to === host.id))
         .map(line => toward(byID.get(line.from === host.id ? line.to : line.from)));
-      const passing = lines.filter(line => line.to !== SITE).flatMap(({ from, id, to }) => {
+      const passing = between.flatMap(({ from, id, to }) => {
         const [a, b] = [byID.get(from), byID.get(to)];
         if (!a || !b) return [];
         const way = wayOf(spot(a.places[0]!), spot(b.places[0]!), TAU * k, x);
@@ -759,7 +758,9 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     for (const line of [...lines].sort((a, b) => Number(a.to === SITE) - Number(b.to === SITE))) {
       const [from, to] = [stands.get(line.from), stands.get(line.to)];
       if (!from || !to) continue;
-      const way = curve(...wayOf(from, to, wide, size.w / 2), bendOf(line, scale, now));
+      const way = line.from === line.to
+        ? loopAt(from, size.h - foot())
+        : curve(...wayOf(from, to, wide, size.w / 2), bendOf(line, scale, now));
       drawn.push({ line, spans: lapsOf(way), way });
     }
     // A line that marks took in keeps its bend for when they part; what piles up beyond that is let go.
@@ -793,7 +794,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
         context.setLineDash([]);
         // The floor beside a line sets it off from the land and from the lines it crosses. It fades out towards the
         // marks, where it would hide the ends of the lines that meet there.
-        if (!line.dim) {
+        if (!line.dim && line.from !== line.to) {
           const [[x0, y0], [x1, y1]] = [points[0]!, points.at(-1)!];
           const floor = context.createLinearGradient(x0, y0, x1, y1);
           const at = (far: number) => Math.min(0.5, far / Math.hypot(x1 - x0, y1 - y0));
@@ -805,34 +806,42 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
           context.lineWidth = width + 3;
           context.stroke(trail);
         }
-        if (line.cut) context.setLineDash([5, 5]);
+        if (line.preview) context.setLineDash([2, 5]);
+        else if (line.cut) context.setLineDash([5, 5]);
         context.strokeStyle = inked(color, alpha);
         context.lineWidth = width;
         context.stroke(trail);
-        if (line.path) drawHeads(context, points, inked(color), line);
+        if (line.path || line.arrows) drawHeads(context, points, colors, line, line.dim ? alpha : 1);
       }
     }
     context.setLineDash([]);
   }
 
-  /** A traced line says which way its traffic goes with heads along it, every other one turned where it goes both. */
-  function drawHeads(context: CanvasRenderingContext2D, points: readonly Point[], color: string, line: Line) {
-    const { from, path, to } = line;
+  /** Traces follow the chosen route. Traffic arrows persist between samples and with reduced motion. */
+  function drawHeads(
+    context: CanvasRenderingContext2D, points: readonly Point[], colors: Ink, line: Line, alpha: number,
+  ) {
+    const { arrows, from, path, to } = line;
     const along = lengthsOf(points);
     // Between the marks' rims, where the line shows.
     const rim = (id: string) => allMarks().find(mark => mark.id === id)!.radius;
     const start = rim(from);
     const length = along.at(-1)! - start - rim(to);
-    const count = Math.max(path === 'both' ? 2 : 1, Math.round(length / 170));
-    context.fillStyle = color;
+    const count = Math.max(arrows?.length ?? (path === 'both' ? 2 : 1), Math.round(length / 170));
     for (let each = 0; each < count; each++) {
-      const reach = start + (length * (each + 0.5)) / count;
+      const arrow = arrows?.[each % arrows.length];
+      // On a loop one side carries traffic away from the mark and the other brings it back.
+      const loop = from === to && arrow;
+      const reverse = !loop && (arrow?.reverse ?? (path === 'both' && each % 2 === 1));
+      context.fillStyle = inked(arrow ? colors[arrow.direction] : colors.label, alpha);
+      const share = loop ? (arrow.direction === 'upload' ? 0.25 : 0.75) : (each + 0.5) / count;
+      const reach = start + length * share;
       const index = Math.max(1, along.findIndex(value => value >= reach));
       const [[x0, y0], [x1, y1]] = [points[index - 1]!, points[index]!];
       const t = (reach - along[index - 1]!) / (along[index]! - along[index - 1]! || 1);
       context.save();
       context.translate(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-      context.rotate(Math.atan2(y1 - y0, x1 - x0) + (path === 'both' && each % 2 === 1 ? Math.PI : 0));
+      context.rotate(Math.atan2(y1 - y0, x1 - x0) + (reverse ? Math.PI : 0));
       context.beginPath();
       context.moveTo(6.5, 0);
       context.lineTo(-4.5, -5.2);
@@ -1287,8 +1296,9 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     };
     // Its name stands at that end, past the mark.
     const name = site ? 20 + (names.get(SITE)?.wide ?? 0) : 0;
-    // A sheet comes up from below, so over it there is room for the name under the largest mark.
-    const above = phone() ? 50 : 26;
+    // Leave room for the name or the selected loop above a phone's sheet.
+    const loop = live.current.lines.some(line => line.lit && line.from === line.to);
+    const above = phone() ? (loop ? LOOP_ROOM : 50) : 26;
     const under = (view: Camera) => box !== null && seats(view).some(([x, y], index, { length }) => {
       const wide = index === length - 1 ? Math.max(30, name) : 30;
       return x > box[0] - wide && x < box[2] + 30 && y > box[1] - above && y < box[3] + 26;

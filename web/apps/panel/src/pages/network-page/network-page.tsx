@@ -1,12 +1,13 @@
 import type { FormEvent, ReactNode } from 'react';
 
+import { Check, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Save, Server, Undo2 } from 'lucide-react';
+import { Spinner } from '@shared/components/ui/spinner';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { useTheme } from '@/theme';
 import { queries } from '@/api/queries';
@@ -24,10 +25,10 @@ import type { Catalog } from './routing-graph';
 import type { Focus, RouteFocus, TopologyPick } from './network-model';
 
 import { NetworkMap } from './network-map';
-import { buildModel, syncOf } from './network-model';
 import { useRoutingDraft } from './use-routing-draft';
 import { addCard, hasMissingReferences } from './topology-workspace';
 import { CLIENT, DIRECT, REJECT, RoutingGraph } from './routing-graph';
+import { buildModel, linkKey, linksByLine, projectRouting, stepsOf, syncOf } from './network-model';
 
 const TopologyView = lazy(() => import('./topology-view').then(module => ({ default: module.TopologyView })));
 const VIEWS = ['map', 'topology'] as const;
@@ -78,10 +79,6 @@ export function NetworkPage() {
     const ids = new Set(network.data?.eligible_nodes);
     return (fleet.data?.items ?? []).filter(each => ids.has(each.node.id));
   }, [fleet.data, network.data?.eligible_nodes]);
-  const model = useMemo(() => buildModel({
-    fleet: eligible, network: network.data, places: places.data, pool: pool.data?.items,
-    probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
-  }), [eligible, network.data, places.data, pool.data, probes.data, routing.data, rules.data, tokens.data]);
   const catalog = useMemo<Catalog>(() => {
     const issues = new Map([
       ...routing.data?.unresolved?.missing_nodes.map(id => [id, 'missing'] as const) ?? [],
@@ -103,6 +100,31 @@ export function NetworkPage() {
   }, [eligible, fleet.data, pool.data, routing.data?.unresolved]);
   const draft = useRoutingDraft(routing.data);
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
+  const preview = useMemo(() => graph && draft.dirty ? projectRouting(graph) : undefined, [graph, draft.dirty]);
+  const exits = useMemo(() => {
+    if (!preview || !places.data) return [];
+    const known = new Set(places.data.nodes.map(node => node.node_id));
+    return [...preview.targets].filter(id => catalog.imported.has(id) && !known.has(id)).sort();
+  }, [catalog.imported, places.data, preview]);
+  const extra = useQuery({
+    ...queries.networkExitPlaces(client, exits),
+    enabled: visible && view === 'map' && exits.length > 0,
+  });
+  useEffect(() => {
+    if (extra.error) toastFailure(t('network.map.loadFailed'), extra.error);
+  }, [extra.error, t]);
+  // An untouched editor can include unresolved references that the effective routing rejects.
+  const mapGraph = useMemo(() => !preview && routing.data?.unresolved
+    ? new RoutingGraph(routing.data, catalog)
+    : graph, [catalog, graph, preview, routing.data]);
+  const model = useMemo(() => buildModel({
+    fleet: eligible, network: network.data, pool: pool.data?.items, preview,
+    places: places.data && extra.data ? { ...places.data, nodes: [...places.data.nodes, ...extra.data] } : places.data,
+    probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
+  }), [
+    eligible, extra.data, network.data, places.data, pool.data, preview,
+    probes.data, routing.data, rules.data, tokens.data,
+  ]);
 
   const [focus, setFocus] = useState<Focus | null>(null);
   const [pick, setPick] = useState<TopologyPick | null>(null);
@@ -161,16 +183,53 @@ export function NetworkPage() {
     setPick(null);
   }
 
-  /** A name on the map's panel: a node's or a group's as saved, the client's role, direct or reject. */
+  const mapFocus = useMemo<Focus | null>(() => {
+    if (focus?.kind !== 'trace' || !preview || path?.kind !== 'trace') return focus;
+    return { kind: 'trace', trace: { ...focus.trace, steps: stepsOf(path.walk) } };
+  }, [focus, path, preview]);
+
+  // Follow the selection on tab changes, including the browser's back and forward actions.
+  const [lastView, setLastView] = useState(view);
+  if (lastView !== view) {
+    setLastView(view);
+    if (view === 'map' && mapGraph) {
+      if (route?.kind === 'trace') {
+        setFocus(route);
+      } else if (pick?.kind === 'node' && model.nodes.has(pick.id)) {
+        setFocus(pick);
+      } else if (pick && (pick.kind === 'node' ? mapGraph.group(pick.id) : linksByLine(mapGraph, model.links).has(pick.key))) {
+        setFocus({ kind: 'selection', pick });
+      } else {
+        setFocus(null);
+      }
+    }
+  } else if (focus?.kind === 'selection' && !(focus.pick.kind === 'node' ? mapGraph?.group(focus.pick.id) : mapGraph?.line(focus.pick.key))) {
+    setFocus(null);
+  }
+
+  const focusMap = useCallback((next: Focus | null) => {
+    setFocus(next);
+    setRoute(next?.kind === 'trace' ? next : null);
+    if (next?.kind === 'node') {
+      setPick({ kind: 'node', id: graph?.groupOf(next.id)?.id ?? next.id });
+    } else if (next?.kind === 'link') {
+      const [from, to] = next.key.split('>') as [string, string];
+      setPick({ kind: 'line', key: linkKey(graph?.groupOf(from)?.id ?? from, graph?.groupOf(to)?.id ?? to) });
+    } else {
+      setPick(null);
+    }
+  }, [graph]);
+
+  /** The map and the editor use the same group names, including renames before save. */
   const nameOf = (id: string): string => {
     if (id === CLIENT) return t('network.topology.kind.client');
     if (id === DIRECT) return t('network.topology.kind.direct');
     if (id === REJECT) return t('network.topology.kind.reject');
-    return routing.data?.groups.find(group => group.id === id)?.name
+    return mapGraph?.group(id)?.name
       ?? model.nodes.get(id)?.name ?? catalog.fleet.get(id)?.name ?? catalog.imported.get(id)?.name ?? id;
   };
 
-  const trace = async (event: FormEvent) => {
+  const trace = (event: FormEvent) => {
     event.preventDefault();
     const text = search.trim();
     if (!text) return;
@@ -189,30 +248,42 @@ export function NetworkPage() {
       }
     } else {
       const node = model.order.find(id => model.nodes.get(id)!.name.toLowerCase() === name);
-      if (node) return setFocus({ id: node, kind: 'node' });
+      if (node) return focusMap({ id: node, kind: 'node' });
       const user = model.users.find(each => each.key.label.toLowerCase() === name);
-      if (user) return setFocus({ id: user.id, kind: 'user' });
+      if (user) return focusMap({ id: user.id, kind: 'user' });
     }
     const target = matchTarget(text);
     if (!target) {
       toast.add({ title: t('network.trace.invalid'), type: 'error' });
       return;
     }
+    void traceTarget(target);
+  };
+
+  async function traceTarget(target: string) {
     const asked = {};
     askedRef.current = asked;
     try {
       const found = await client.traceNetwork(target);
       if (askedRef.current !== asked) return;
-      setFocus({ kind: 'trace', trace: found });
-      setRoute({ kind: 'trace', trace: found });
-      setPick(null);
+      focusMap({ kind: 'trace', trace: found });
     } catch (reason) {
       if (askedRef.current === asked) toastFailure(t('network.trace.failed'), reason);
+    } finally {
+      if (askedRef.current === asked) letGo();
     }
-  };
+  }
+
+  // After a save the server's trace can differ from the draft, e.g. it can reject an unreachable hop.
+  const refreshTrace = useEffectEvent(() => {
+    if (route?.kind === 'trace' && !askedRef.current) void traceTarget(route.trace.target);
+  });
+  useEffect(() => {
+    refreshTrace();
+  }, [routing.data?.updated_at]);
 
   const save = () => {
-    if (draft.saving || draft.changes === 0) return;
+    if (draft.saving || !draft.dirty) return;
     const empty = draft.plan?.groups.find(group => group.members.length === 0);
     if (empty) {
       toast.add({ title: t('network.edit.emptyGroup', { name: empty.name }), type: 'warning' });
@@ -264,16 +335,16 @@ export function NetworkPage() {
     content = (
       <NetworkMap
         dark={resolvedTheme === 'dark'}
-        focus={focus}
+        focus={mapFocus}
+        graph={mapGraph}
         geo={places.data?.geo}
         model={model}
         nameOf={nameOf}
         names={names}
         network={network.data}
-        onFocus={setFocus}
+        onFocus={focusMap}
         onList={letGo}
         onNames={setNames}
-        routing={routing.data}
         waiting={waiting}
       />
     );
@@ -301,51 +372,47 @@ export function NetworkPage() {
     <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'>
       <h1 className='sr-only'>{t('nav.network')}</h1>
       <TitleStrip>
-        <Tabs className='max-w-full min-w-0 flex-none' onValueChange={value => selectView(value as typeof VIEWS[number])} value={view}>
+        <Tabs className='max-w-full min-w-0 flex-none' onValueChange={selectView} value={view}>
           <TabsList aria-label={t('network.views')} variant='pill'>
             {VIEWS.map(value => <TabsTrigger className='flex-none' key={value} value={value}>{t(`network.view.${value}`)}</TabsTrigger>)}
           </TabsList>
         </Tabs>
         {/* On a phone the search takes a row of its own in both views, so switching views moves nothing. */}
         <StripDivider className='max-sm:hidden' />
-        <form className='flex min-w-0 flex-1 max-sm:order-last max-sm:basis-full' onSubmit={event => void trace(event)} role='search'>
+        <form className='flex min-w-0 flex-1 max-sm:order-last max-sm:basis-full' onSubmit={trace} role='search'>
           <SearchField
             label={t('network.trace.label')}
             onValueChange={(value) => {
               setSearch(value);
               if (value) return;
               letGo();
-              if (route?.kind === 'trace') setRoute(null);
+              if (route?.kind === 'trace') focusMap(null);
             }}
             value={search}
           />
         </form>
         {view === 'topology'
-          ? (
-              <>
-                <StripDivider className='max-sm:hidden' />
-                <span className='min-w-0 truncate text-compact text-[var(--color-text-faint)] tabular-nums max-sm:flex-1 max-sm:text-end sm:empty:hidden' role='status'>
-                  {draft.changes > 0 && t('network.edit.unsaved', { count: draft.changes })}
-                </span>
-                <StripAction
-                  icon={<Undo2 aria-hidden='true' data-icon='inline-start' />}
-                  label={t('network.edit.discard')}
-                  labelClassName='max-sm:sr-only'
-                  onClick={() => {
-                    if (!draft.saving && draft.changes > 0) draft.discard();
-                  }}
-                />
-                <StripDivider className='max-sm:hidden' />
-                <StripAction
-                  aria-busy={draft.saving || undefined}
-                  icon={<Save aria-hidden='true' data-icon='inline-start' />}
-                  label={t(draft.saving ? 'network.edit.saving' : 'network.edit.save')}
-                  labelClassName='max-sm:sr-only'
-                  onClick={save}
-                />
-              </>
-            )
-          : null}
+          ? draft.dirty && (
+            <>
+              <StripDivider className='max-sm:hidden' />
+              <StripAction
+                aria-busy={draft.saving || undefined}
+                className='ms-auto text-primary'
+                disabled={draft.saving}
+                icon={draft.saving
+                  ? <Spinner aria-hidden='true' data-icon='inline-start' />
+                  : <Check aria-hidden='true' data-icon='inline-start' />}
+                label={t(draft.saving ? 'network.edit.saving' : 'network.edit.save')}
+                onClick={save}
+              />
+            </>
+          )
+          : preview && !empty && (
+            <>
+              <StripDivider className='max-sm:hidden' />
+              <span className='truncate text-compact text-[var(--color-warning-text)]' role='status'>{t('network.map.preview')}</span>
+            </>
+          )}
       </TitleStrip>
       <div className='relative flex min-h-0 flex-1 flex-col overflow-clip rounded-[var(--radius-card)] border bg-[var(--color-map-floor)]'>
         {content}

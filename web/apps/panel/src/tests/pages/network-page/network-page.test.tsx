@@ -39,15 +39,25 @@ describe('network page', () => {
     expect(screen.queryByRole('group', { name: 'Users and nodes on the map' })).not.toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
 
-    const place = { city: { en: 'Tokyo' }, latitude: 35.7, longitude: 139.7 };
+    const place = { asn: 13335, city: { en: 'Tokyo' }, latitude: 35.7, longitude: 139.7, organization: 'Cloudflare' };
     places.resolve({ geo: {}, nodes: [{ address: '203.0.113.1', node_id: testNode.id, place }], users: [] });
     await screen.findAllByText('Downloading the geolocation databases');
     expect(screen.queryByRole('group', { name: 'Users and nodes on the map' })).not.toBeInTheDocument();
 
     tokens.resolve({ items: [] });
     const mark = await screen.findByRole('button', { name: new RegExp(`^${testNode.name}, Tokyo`) });
+    vi.useFakeTimers();
+    fireEvent.pointerMove(mark, { pointerType: 'mouse' });
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    vi.useRealTimers();
+    expect(screen.queryByRole('group', { name: 'Tokyo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     await user.click(mark);
     expect(mark).toHaveAttribute('aria-pressed', 'true');
+    const asn = within(screen.getByRole('complementary')).getByRole('link', { name: 'AS13335' });
+    expect(asn).toHaveAttribute('href', 'https://peer.as/AS13335');
+    expect(asn).toHaveAttribute('target', '_blank');
+    expect(within(screen.getByRole('complementary')).getByRole('link', { name: /Tokyo/ })).toHaveAttribute('href', 'https://db-ip.com');
 
     // A link opened with the mouse leaves the keyboard on the page, outside the network window.
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -69,6 +79,8 @@ describe('network page', () => {
       </TestRouter>,
     );
     const mark = await screen.findByRole('button', { name: /^Tokyo, 2 items/ });
+    await user.hover(mark);
+    await screen.findByRole('group', { name: 'Tokyo' });
     await user.click(mark);
     expect(mark).toHaveAttribute('aria-expanded', 'true');
     await user.click(within(screen.getByRole('group', { name: 'Tokyo' })).getByRole('button', { name: /^Phone/ }));
@@ -130,7 +142,6 @@ describe('network page', () => {
     );
     const library = within(await screen.findByRole('region', { name: 'Node library' }));
     const reason = 'Stopped. Changes apply on startup.';
-    expect(screen.getByRole('button', { name: 'Save and apply' })).toBeVisible();
     expect(screen.queryByText(reason)).not.toBeInTheDocument();
     await user.click(library.getByRole('button', { name: 'Sync details' }));
     const details = within(await screen.findByRole('dialog', { name: 'Sync details' }));
@@ -155,9 +166,19 @@ describe('network page', () => {
   it('routes a rule set from a manually placed client to an imported exit without a managed node', async () => {
     const user = userEvent.setup();
     const version = '2026-12-01T00:00:00Z';
+    const place = { city: { en: 'Tokyo' }, latitude: 35.7, longitude: 139.7 };
+    const target = 'video.example';
+    const matches = [{ set_id: 'rule_set_streaming', line: { kind: 'domain_suffix' as const, value: target } }];
+    const traceNetwork = vi.fn<() => Promise<NetworkTrace>>()
+      .mockResolvedValueOnce({ target, matches, steps: [{ unit: 'client', target: 'direct' }] })
+      .mockResolvedValue({ target, matches, steps: [{ unit: 'client', set_id: 'rule_set_streaming', target: remoteExit.id }] });
     const client = createMockApiClient({
+      traceNetwork,
       getFleetStatus: async () => ({ items: [] }),
       getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
+      getNetworkPlaces: async (_signal, exits) => ({
+        geo: {}, nodes: (exits ?? []).map(node_id => ({ address: '203.0.113.1', node_id, place })), users: [],
+      }),
       getRouting: async () => ({
         groups: [], tables: [{ lines: [], rest: 'direct', unit: 'client' }], updated_at: version,
       }),
@@ -176,15 +197,36 @@ describe('network page', () => {
     await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
     fireEvent.click(canvas.getByRole('button', { name: /^Remote exit/ }));
     const rule = await screen.findByRole('menuitem', { name: /^Streaming/ });
-    expect(screen.queryByText('1 change')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
     await user.click(rule);
-    expect(screen.getByText('1 change')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    expect(screen.queryByRole('button', { name: 'Traffic paths' })).not.toBeInTheDocument();
+    expect(screen.getByText('Draft preview')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Streaming.*Remote exit/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Remote exit, Tokyo/ })).toBeVisible();
+    await user.type(screen.getByRole('searchbox'), `${target}{Enter}`);
+    expect(await screen.findByRole('complementary', { name: target })).toHaveTextContent('Remote exit');
+    await user.click(screen.getByRole('tab', { name: 'Topology' }));
     expect(client.saveRouting).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
-    await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith({
+    const pending = deferred<void>();
+    client.saveRouting.mockImplementationOnce(async (input) => {
+      await pending.promise;
+      return { ...input, updated_at: '2026-12-01T00:01:00Z' };
+    });
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
+    expect(await screen.findByRole('button', { name: 'Saving' })).toBeDisabled();
+    expect(client.saveRouting).toHaveBeenCalledWith({
       groups: [],
       tables: [{ unit: 'client', lines: [{ sets: ['rule_set_streaming'], target: 'sn_exit' }], rest: 'direct' }],
-    }, version));
+    }, version);
+    pending.resolve();
+    await waitFor(() => expect(traceNetwork).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    expect(screen.queryByText('Draft preview')).not.toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: target })).toHaveTextContent('Remote exit');
   });
 
   it('keeps a loose terminal across views and binds it to a source only after choosing traffic', async () => {
@@ -205,12 +247,12 @@ describe('network page', () => {
     fireEvent.click(canvas.getByRole('button', { name: 'Reject' }));
     await user.keyboard('{Escape}');
     expect(canvas.getByRole('button', { name: 'Remove Reject from canvas' })).toBeVisible();
-    expect(screen.queryByText('1 change')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
     await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
     fireEvent.click(canvas.getByRole('button', { name: 'Reject' }));
     await user.click(await screen.findByRole('menuitem', { name: /^All traffic/ }));
     expect(canvas.queryByRole('button', { name: 'Remove Reject from canvas' })).not.toBeInTheDocument();
-    expect(screen.getByText('1 change')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible();
     expect(client.saveRouting).not.toHaveBeenCalled();
   });
 
@@ -254,10 +296,14 @@ describe('network page', () => {
     fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
     expect(canvas.getByRole('button', { name: /^Client,/ })).toHaveAttribute('aria-pressed', 'true');
     const tools = within(screen.getByRole('toolbar', { name: 'Canvas actions' }));
-    await user.click(tools.getByRole('button', { name: 'More' }));
+    const more = tools.getByRole('button', { name: 'More' });
+    await user.click(more);
     expect(await screen.findByRole('menuitem', { name: 'Remove selection' })).toBeVisible();
     await user.keyboard('{Escape}');
+    await waitFor(() => expect(more).toHaveFocus());
     expect(tools.getByRole('button', { name: 'Clear selection' })).toBeVisible();
+    // Escape on the canvas clears the selection. The menu trigger can still have its own tooltip.
+    act(() => canvas.getByRole('button', { name: /^Client,/ }).focus());
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Clean up canvas' }));
     expect(rejects()).toHaveLength(0);
@@ -265,7 +311,7 @@ describe('network page', () => {
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
     expect(rejects()).toHaveLength(2);
     expect(client.saveRouting).not.toHaveBeenCalled();
-    expect(screen.queryByText('1 change')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
   });
 
   it('keeps unavailable entries read-only and confirms broken route cleanup before applying it', async () => {
@@ -313,7 +359,7 @@ describe('network page', () => {
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true });
     expect(missing()).not.toBeInTheDocument();
     expect(client.saveRouting).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
     await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith({
       cleanup: ['sn_gone'], groups: [],
       tables: [{ unit: 'client', lines, rest: 'reject' }, { unit: testNode.id, lines: [], rest: 'reject' }],
@@ -376,11 +422,11 @@ describe('network page', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'New group' }));
     const group = await screen.findByRole('complementary', { name: 'Group 1' });
-    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
     expect(client.saveRouting).not.toHaveBeenCalled();
     await user.click(within(group).getByRole('button', { name: 'Add member' }));
     await user.click(await screen.findByRole('menuitem', { name: new RegExp(`^${testNode.name}`) }));
-    await user.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
     await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith(expect.objectContaining({
       groups: [expect.objectContaining({ kind: 'fleet', members: [testNode.id] })],
     }), expect.any(String)));
@@ -503,9 +549,19 @@ describe('network page', () => {
     await user.click(within(panel).getByRole('button', { name: /^Reject/ }));
     expect(await screen.findByRole('complementary', { name: 'Client → Reject' })).toHaveTextContent('Ads');
 
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ads.*Reject/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Topology' }));
     fireEvent.keyDown(document.body, { ctrlKey: true, key: 'z' });
     await waitFor(() => expect(screen.queryByRole('complementary')).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: /Ads/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    expect(screen.queryByText('Draft preview')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ads.*Reject/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Topology' }));
+    await user.click(await screen.findByRole('button', { name: /Ads/ }));
+    expect(await screen.findByRole('complementary', { name: `Client → ${testNode.name}` })).toHaveTextContent('Ads');
   });
 
   it('opens the map without a part that could not be read, and reads that part again', async () => {

@@ -46,7 +46,7 @@ export function LinkHead({ actions, from, link, model, onClose, to }: {
   return (
     <PanelHead
       actions={actions}
-      mark={<LineMark kind={link.broken ? 'cut' : 'link'} />}
+      mark={<LineMark kind={link.preview ? 'preview' : link.broken ? 'cut' : 'link'} />}
       onClose={onClose}
       place={here && there ? (here === there ? here : `${here} → ${there}`) : undefined}
       state={text}
@@ -60,6 +60,7 @@ export function LinkHead({ actions, from, link, model, onClose, to }: {
 export function LinkEnd({ link }: { link: NetLink }) {
   const { t } = useTranslation();
   const { offline, reading } = link;
+  if (link.preview) return <span className={faint}>{t('network.map.newLink')}</span>;
   if (offline) return <span className={warning}>{t('network.legend.offline')}</span>;
   if (!reading) return <span className={faint}>—</span>;
   const color = reading.stale ? faint : warning;
@@ -81,21 +82,22 @@ export function LinkEnd({ link }: { link: NetLink }) {
 export function LinkHeadline({ link }: { link: NetLink }) {
   const { i18n, t } = useTranslation();
   const { offline, problem, reading } = link;
-  if (offline || problem) return null;
-  const { download, upload } = link.rate ?? { download: 0, upload: 0 };
+  if (offline || problem || link.preview) return null;
+  const { rate } = link;
   if (reading?.roundTripMs === undefined) {
+    if (!rate) return null;
     return (
       <Headline>
-        <LiveRate direction='download' value={download} />
-        <LiveRate direction='upload' value={upload} />
+        <LiveRate direction='download' value={rate.download} />
+        <LiveRate direction='upload' value={rate.upload} />
       </Headline>
     );
   }
   return (
     <Headline
-      end={(
-        <span title={`↓ ${formatRate(download, i18n.language)}  ↑ ${formatRate(upload, i18n.language)}`}>
-          <SmallRate direction='download' value={download} />
+      end={rate && (
+        <span title={`↓ ${formatRate(rate.download, i18n.language)}  ↑ ${formatRate(rate.upload, i18n.language)}`}>
+          <SmallRate direction='download' value={rate.download} />
         </span>
       )}
     >

@@ -23,7 +23,7 @@ export function NodeHead({ node, onClose }: { node: NetNode; onClose: () => void
       mark={<StateMark tone={tone} />}
       onClose={onClose}
       open={node.imported ? undefined : nodeWindowPath(node.id, 'overview')}
-      place={node.place ? placeOf(node.place, i18n.language) : t('network.legend.unplaced')}
+      place={node.place ? placeOf(node.place, i18n.language) : null}
       state={node.imported ? t('network.panel.imported') : text || t('fleet.pane.healthy')}
       stateColor={toneText[tone]}
       title={node.name}

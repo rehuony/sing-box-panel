@@ -19,6 +19,8 @@ import { IconAction } from '@/components/icon-action';
 
 import { dataFace, endAction, endOf } from './panel-text';
 
+const detailLink = 'cursor-pointer rounded-sm text-xs font-normal text-primary underline-offset-2 outline-none hover:underline focus-visible:bg-[var(--color-hover)] focus-visible:underline';
+
 /**
  * What the map and the topology open about one thing: a card at their top
  * right corner as tall as what it holds, or on a phone a sheet at the bottom.
@@ -103,7 +105,8 @@ export function PanelHead({ actions, copy, mark, onClose, open, place, state, st
   mark?: ReactNode;
   onClose: () => void;
   open?: string;
-  place?: string;
+  /** A located place links to its data source. Null means the location is unknown. */
+  place?: string | null;
   state?: string;
   stateColor?: string;
   /** Its name, or what stands there, such as the two ends of a link. */
@@ -138,21 +141,35 @@ export function PanelHead({ actions, copy, mark, onClose, open, place, state, st
         {actions}
         <IconAction className='-me-2' label={t('common.close')} onClick={onClose}><X aria-hidden='true' /></IconAction>
       </div>
-      {state === undefined
+      {state === undefined && !place
         ? null
         : (
             <div className='flex h-5 items-center gap-2 text-compact'>
               {mark}
-              <span className={cn('flex min-w-0 items-center gap-1', stateColor ?? 'text-[var(--color-text-secondary)]')}>
-                <span className={cn('flex min-w-0', copy && cn(dataFace, 'text-xs'))} title={state}>
-                  <Name end={copy ? 9 : undefined}>{state}</Name>
+              {state !== undefined && (
+                <span className={cn('flex min-w-0 items-center gap-1', stateColor ?? 'text-[var(--color-text-secondary)]')}>
+                  <span className={cn('flex min-w-0', copy && cn(dataFace, 'text-xs'))} title={state}>
+                    <Name end={copy ? 9 : undefined}>{state}</Name>
+                  </span>
+                  {copy ? <CopyAction {...copy} className='-ms-1 pointer-coarse:-ms-3' /> : null}
                 </span>
-                {copy ? <CopyAction {...copy} className='-ms-1 pointer-coarse:-ms-3' /> : null}
-              </span>
+              )}
               {/* Short of room the place gives way before what the state says, but not before an address. */}
-              {place
-                ? <span className={cn('ms-auto truncate text-muted-foreground', copy ? 'max-w-1/2 flex-none' : 'shrink-[99999]')} title={place}>{place}</span>
-                : null}
+              {place === null && <span className='ms-auto truncate text-muted-foreground'>{t('network.legend.unplaced')}</span>}
+              {place && (
+                <a
+                  className={cn(
+                    detailLink, 'truncate', state !== undefined && 'ms-auto',
+                    copy ? 'max-w-1/2 flex-none' : 'shrink-[99999]',
+                  )}
+                  href='https://db-ip.com'
+                  rel='noreferrer'
+                  target='_blank'
+                  title={`${place} · ${t('network.attribution')}`}
+                >
+                  {place}
+                </a>
+              )}
             </div>
           )}
     </header>
@@ -237,17 +254,28 @@ export function CarrierDetail({ place }: { place: GeoPlace | undefined }) {
   const asn = place.asn ? `AS${place.asn}` : undefined;
   return (
     <Detail icon={Building2} label={t('network.panel.network')}>
-      <span title={[place.organization, asn].filter(Boolean).join(' ')}>
-        {place.organization}
-        {asn ? <span className={cn(dataFace, 'ms-1.5 text-xs text-muted-foreground')}>{asn}</span> : null}
+      <span className='flex items-center gap-1.5'>
+        {place.organization && <span className='truncate' title={place.organization}>{place.organization}</span>}
+        {asn && (
+          <a
+            className={cn(detailLink, 'flex h-7 shrink-0 items-center')}
+            href={`https://peer.as/${asn}`}
+            rel='noreferrer'
+            target='_blank'
+            title={t('network.panel.bgp', { asn })}
+          >
+            {asn}
+          </a>
+        )}
       </span>
     </Detail>
   );
 }
 
 /** A part of a panel under a small heading of its own, over a hairline. */
-export function Part({ children, end, title }: {
+export function Part({ children, count, end, title }: {
   children: ReactNode;
+  count?: number;
   /** At the heading's end, such as how many there are. */
   end?: ReactNode;
   title: string;
@@ -255,8 +283,9 @@ export function Part({ children, end, title }: {
   return (
     <section className='mt-2 border-t border-border pt-1'>
       <div className='flex min-h-8 items-center justify-between gap-2 px-4 text-xs text-muted-foreground'>
-        <h3 className='font-medium'>{title}</h3>
-        <span className='flex tabular-nums'>{end}</span>
+        <h3 className='min-w-0 truncate font-medium' title={title}>{title}</h3>
+        {count !== undefined && <span className='-ms-0.5 text-[var(--color-text-faint)] tabular-nums'>{count}</span>}
+        <span className='ms-auto flex shrink-0 tabular-nums'>{end}</span>
       </div>
       {children}
     </section>

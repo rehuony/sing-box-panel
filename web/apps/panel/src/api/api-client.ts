@@ -170,8 +170,6 @@ export interface ApiClient {
   subscribeSessionInvalidated: (listener: () => void) => () => void;
   /** Asks GitHub for the newest stable release now. */
   checkSystemUpdate: (signal?: AbortSignal) => Promise<SystemUpdate>;
-  /** Where the fleet nodes, the imported exits and the keys' last downloads are. */
-  getNetworkPlaces: (signal?: AbortSignal) => Promise<NetworkPlaces>;
   getNetworkProbes: (signal?: AbortSignal) => Promise<NetworkProbes>;
   /** The node's stored samples of the last two minutes, oldest first, which the live chart opens with. */
   getRecentMetrics: (signal?: AbortSignal) => Promise<RecentMetrics>;
@@ -185,8 +183,8 @@ export interface ApiClient {
   listPanelBackups: (signal?: AbortSignal) => Promise<PanelBackupList>;
   login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
-
   deleteCoreLogFile: (file: string, signal?: AbortSignal) => Promise<void>;
+
   deletePanelBackup: (name: string, signal?: AbortSignal) => Promise<void>;
   discardPanelRestore: (id: string, signal?: AbortSignal) => Promise<void>;
   /** The entries in scope and the size of the whole log's files on disk. */
@@ -230,8 +228,8 @@ export interface ApiClient {
   saveNodeSettings: (input: NodeSettings, signal?: AbortSignal) => Promise<NodeSettings>;
   /** Issues a new one-time enrollment code; the node's current key stays valid until it is redeemed. */
   createNodeEnrollment: (nodeID: string, signal?: AbortSignal) => Promise<NodeEnrollment>;
-
   refreshRuleLists: (sources: string[], signal?: AbortSignal) => Promise<RuleListStatus[]>;
+
   /** Replaces the rule list at the version it was read. */
   saveRules: (input: RulesSave, updatedAt: string, signal?: AbortSignal) => Promise<Rules>;
   getSubscriptionNode: (id: string, signal?: AbortSignal) => Promise<SubscriptionNodeDetail>;
@@ -240,6 +238,8 @@ export interface ApiClient {
   ) => AsyncIterable<DashboardStreamSnapshot>;
   getSubscriptionToken: (tokenID: string, signal?: AbortSignal) => Promise<SubscriptionToken>;
   importCoreArchive: (input: CoreImportUpload, signal?: AbortSignal) => Promise<CoreArtifact>;
+  /** Where the fleet nodes, the imported exits and the keys' last downloads are. */
+  getNetworkPlaces: (signal?: AbortSignal, exits?: readonly string[]) => Promise<NetworkPlaces>;
   rollbackRuntime: (activationBundleID: string, signal?: AbortSignal) => Promise<RuntimeStatus>;
   getSubscriptionSource: (sourceID: string, signal?: AbortSignal) => Promise<SubscriptionSource>;
   saveRouting: (input: RoutingSave, updatedAt: string, signal?: AbortSignal) => Promise<Routing>;

@@ -58,7 +58,7 @@ const markAt = ({ target }: { target: EventTarget }) => (target as Element).clos
  * it all; marks and their names are buttons placed over its canvas. Dragging
  * moves the map, round the world without an end, and it goes on for a moment
  * when it is thrown; the wheel, pinching and a double click zoom it, and
- * pointing at a mark or a line opens what it holds.
+ * pointing at a group or a line opens what it holds.
  */
 export function WorldMap({
   children, controls, focused, footRef, listRef, model, onClear, onLine, onMark, onPoint, onReach, panelRef, view,
@@ -75,8 +75,8 @@ export function WorldMap({
   onClear: () => void;
   onLine: (topic: ListTopic & { kind: 'line' }) => void;
   onMark: (mark: Mark, keyboard: boolean) => void;
-  /** What the pointer is over, a mark or a line, or neither. */
-  onPoint: (topic: ListTopic | null) => void;
+  /** The mark under the pointer, if any. */
+  onPoint: (place: string | null) => void;
   /** The keyboard is on a mark, or has left the marks and their list. */
   onReach: (place: string | null) => void;
   panelRef: RefObject<HTMLElement | null>;
@@ -182,7 +182,7 @@ export function WorldMap({
   }, [chosen, dark, engine, lines, list, marks, names, panel, phone, places, scene, site]);
   // Each reading with traffic sends its light along the line that carries it, one light to a line.
   useEffect(() => {
-    // A link within a mark has no line, nor has one to a node without a place.
+    // Both ends need a place, even when they share a mark.
     const links = liveRef.current.lines.flatMap(line => line.links.map(link => link.key));
     const lined = new Set(scene ? links.filter(key => scene.links.has(key)) : links);
     const lights = newLights(model, seenRef.current, lined, scene !== null);
@@ -197,7 +197,7 @@ export function WorldMap({
       const start = liveRef.current.marks.find(mark => mark.id === line.from);
       const forth = start?.spots.some(spot => spot.id === link.from) ?? true;
       for (const points of engine.routes(line.id)) {
-        fly(layer, forth ? points : [...points].reverse(), light, scene !== null);
+        fly(layer, forth ? points : [...points].reverse(), light, scene !== null, line.from === line.to);
       }
     }
     engine.lit();
@@ -268,8 +268,7 @@ export function WorldMap({
       box.style.cursor = found ? 'pointer' : '';
       engine.hover(found?.line.id ?? null);
       // The destination's name says all there is about it.
-      if (place !== undefined) onPoint(place === SITE ? null : { kind: 'place', place });
-      else onPoint(found && { kind: 'line', links: found.line.links.map(link => link.key), t: found.t });
+      onPoint(place === SITE ? null : place ?? null);
       return;
     }
     drag.pointers.set(event.pointerId, point);

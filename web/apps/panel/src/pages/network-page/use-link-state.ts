@@ -19,7 +19,7 @@ export function byNeed(a: NetLink, b: NetLink): number {
 
 /** What a link's state says, and in which colour where something is wrong. */
 interface LinkState {
-  text: string;
+  text?: string;
   color?: string;
 }
 
@@ -28,12 +28,13 @@ export function useLinkState(model: NetModel): (link: NetLink) => LinkState {
   const { t } = useTranslation();
   return (link) => {
     const { from, offline, problem, reading, to } = link;
+    if (link.preview) return { text: t('network.map.newLink') };
     if (offline) {
       const away = [from, to].map(id => model.nodes.get(id)!).find(node => !node.online);
       return { color: warning, text: t('network.panel.away', { name: away?.name }) };
     }
     if (problem) return { color: warning, text: t('network.legend.broken') };
-    if (!reading) return { text: t('network.panel.unmeasured') };
+    if (!reading) return {};
     // The entry has not measured again for a while: what it says is old, not a warning.
     const color = reading.stale ? faint : warning;
     if (reading.received === 0) return { color, text: t('network.panel.unreachable') };

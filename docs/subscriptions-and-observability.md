@@ -503,12 +503,16 @@ or moving a card alone leaves the routing unchanged.
 Drag from a card's output to a destination, or tap the output and then the
 destination. Choose a rule set or the rest of the traffic to finish the line.
 Each source has its own direct and reject exits. Sets going to the same
-destination share a line. Each incoming line has its own arrow. Drag its end
+destination share a line. Above the line, a label shows the first set's icon and name, a count
+of additional sets, and a separate suffix when other traffic also uses that
+destination. Select the label to see every set. Each incoming line has its own arrow. Drag its end
 to change the destination. Drop its label on another label from the same
 source to change the order in which it tries its lines. Moving the cards
-preserves that order. A card's panel shows
-its details, incoming traffic and outgoing lines in match order. A line opens
-with its sets, destination and order. When a set shares entries with one on
+preserves that order and the icons on the lines. A card's panel shows members, incoming traffic with its
+rule names and outgoing lines in match order. Add members and outgoing lines
+from their section headings. A line opens with its sets and entry counts,
+destination and order. Add sets from the matching rules heading.
+When a set shares entries with one on
 an earlier line to another destination, the panel counts the entries the
 earlier line takes.
 
@@ -542,28 +546,55 @@ Placement, grouping, routing and cleanup share one undo history. Layout and
 loose cards stay local to the Network window.
 
 The strip's search traces a domain or address or finds a node or group by
-name. Opening a set from Rules follows its path. **Save and apply** commits
-routing and group edits together and queues the network update. If the routing changed elsewhere the draft stays
-and saving again replaces the newer routing.
+name. Opening a set from Rules follows its path. **Apply changes** appears
+when routing or groups differ from the saved version. It saves these edits
+together and queues the network update. If routing changed elsewhere, the
+draft stays open and applying again replaces the newer routing.
 
 ### Places, traces and link measurements
 
 The network window shows the network on a map and as a topology. It places each
 fleet node at its reported public IP, or at its public host without one; each
 imported node the routing sends traffic to at its server; and each key at the address it last downloaded the
-subscription from. Places come from DB-IP's free City Lite and ASN Lite
+subscription from. Zoom in to separate nearby places. Nodes and users at
+identical coordinates keep a shared marker. Select a single marker to open
+its details. Hover over a group to preview names and state dots by city or
+select it to keep the list open. Places come from DB-IP's free City Lite and ASN Lite
 databases (CC BY 4.0), which the panel downloads into `geo` in its data
 directory: it looks every hour, takes a month's release once it is out, falls
 back to the previous month's while nothing is held, keeps what it holds when a
 download fails, and tries again after six hours. A failed download is recorded
 as an operation. Private addresses are not placed, and host names are resolved
-by the panel and kept for an hour. Map information in the legend links to DB-IP.
-`GET /network/places` answers the places and the databases' state.
+by the panel and kept for an hour. Place names in detail panels link to DB-IP.
+Select an AS number in the network details to open its public BGP routing
+information on [peer.as](https://peer.as/AS11172). The panel's link measurements
+show latency and reachability between specific nodes.
+`GET /network/places` answers the places and the databases' state. The optional
+`exits` parameter takes up to 128 comma-separated IDs to locate imported exits
+used in a draft. This returns only matching pool nodes, once each, without keys.
+
+The map draws links between nodes. A short loop represents links whose ends
+share a marker. Select a line or loop to inspect the link, choosing a node
+pair if several share the line. Magenta arrows show reported upload towards
+the exit and cyan arrows show download back to the entry. A direction with
+no reported traffic has no arrow. A key's last download location supplies
+no traffic measurement.
+
+Switch to Topology to inspect the selected link's rules or to see client,
+direct and reject policies. Selecting a group or an inter-node line in
+Topology highlights the corresponding nodes and links on the map.
+
+The map previews the current topology draft until it is saved or discarded.
+Undo and redo update the preview. Dotted lines show proposed hops with no
+reported link. Only matching source and destination pairs retain their
+measurements. Previewing a path leaves the running configuration unchanged.
 
 `GET /network/trace?target=` takes a domain or an address and answers the sets
 that match it, the destination as the panel resolves it, and each step from the
 client: the unit, the set of the line that takes it, none for the rest, and
-where it goes, until it reaches a place without a table. The panel's resolver
+where it goes, until it reaches a place without a table. While previewing a
+draft, both views follow the matched sets through the draft's tables.
+The panel's resolver
 may answer otherwise than the one where the traffic leaves.
 
 Every 30 seconds a node measures the nodes its applied configuration sends

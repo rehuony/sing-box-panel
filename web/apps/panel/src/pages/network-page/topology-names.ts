@@ -26,6 +26,16 @@ export function usePlaceName() {
   };
 }
 
+/** The rules and fallback carried by a line in either view. */
+export function useLineName(model: NetModel) {
+  const { t } = useTranslation();
+  return (line: Line) => {
+    const names = line.sets.map(set => model.sets.get(set)?.name ?? set);
+    if (line.rest) names.push(t(line.count === 1 && !names.length ? 'network.topology.allTraffic' : 'network.topology.restTraffic'));
+    return names.join(t('common.listSeparator'));
+  };
+}
+
 /** The second line of a card: how many users, how a group picks, or where a node is. */
 export function usePlaceMeta() {
   const { i18n, t } = useTranslation();

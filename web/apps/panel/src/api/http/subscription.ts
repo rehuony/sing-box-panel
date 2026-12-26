@@ -62,8 +62,9 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
     getNetwork(signal) {
       return request<Network>(fetcher, `${baseUrl}/network`, { method: 'GET', signal });
     },
-    getNetworkPlaces(signal) {
-      return request<NetworkPlaces>(fetcher, `${baseUrl}/network/places`, { method: 'GET', signal });
+    getNetworkPlaces(signal, exits) {
+      const query = buildQuery({ exits: exits?.join(',') });
+      return request<NetworkPlaces>(fetcher, `${baseUrl}/network/places${query}`, { method: 'GET', signal });
     },
     getNetworkProbes(signal) {
       return request<NetworkProbes>(fetcher, `${baseUrl}/network/probes`, { method: 'GET', signal });

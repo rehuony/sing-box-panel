@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
+	"strings"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/fleet"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
@@ -164,10 +166,19 @@ func (handler *Handler) traceNetworkLink(w http.ResponseWriter, request *http.Re
 }
 
 func (handler *Handler) getNetworkPlaces(w http.ResponseWriter, request *http.Request) {
-	if !handler.subscriptionReadRequest(w, request) {
+	query, ok := strictCoreQuery(w, request, "exits")
+	if !ok {
 		return
 	}
-	places, err := handler.services.Subscriptions.NetworkPlaces(request.Context())
+	var exits []string
+	if ids := query.Get("exits"); ids != "" {
+		exits = strings.Split(ids, ",")
+		if len(exits) > 128 || slices.Contains(exits, "") {
+			writeProblem(w, request, http.StatusBadRequest, "query_invalid", "Query invalid", "Provide between 1 and 128 imported node IDs.")
+			return
+		}
+	}
+	places, err := handler.services.Subscriptions.NetworkPlaces(request.Context(), exits...)
 	if err != nil {
 		writeSubscriptionProblem(w, request, "network_read_failed", err)
 		return

@@ -1,4 +1,4 @@
-import type { ComponentProps, KeyboardEvent, ReactNode } from 'react';
+import type { ComponentProps, KeyboardEvent } from 'react';
 
 import { X } from 'lucide-react';
 import { cn } from '@shared/lib/utils';
@@ -27,7 +27,7 @@ export interface ListRow {
   name: string;
   /** Where a node or a user is; what stands in one city names it once. */
   city?: string;
-  end: ReactNode;
+  state?: string;
 }
 
 /** A card keeps this many lines in view before it scrolls. Half a row at the fold tells that more follow. */
@@ -42,12 +42,12 @@ const SHEET_ROWS = 'max-h-[198px]';
  * takes at most 46% of the map's height; a card in a short window takes 200
  * pixels, as far as there are as many.
  */
-export function MapList({ above, closeLabel, grab, onClose, onPick, ref, rows, sheet, title, ...props }: {
+export function MapList({ closeLabel, grab, onClose, onPick, ref, rows, sheet, title, unplaced, ...props }: {
   title: string;
   rows: readonly ListRow[];
   sheet: boolean;
   /** It stands over the legend it was opened from, which it leaves in sight. */
-  above: boolean;
+  unplaced: boolean;
   /** Opened from the keyboard, it takes it. */
   grab: boolean;
   closeLabel: string;
@@ -88,9 +88,12 @@ export function MapList({ above, closeLabel, grab, onClose, onPick, ref, rows, s
     buttons[next]!.focus();
   };
 
-  const row = ({ end, focus, id, name, to, tone }: ListRow) => (
+  const row = ({ focus, id, name, state, to, tone }: ListRow) => (
     <button
-      className={cn(rowClass, 'gap-2 px-2', tone ? 'grid-cols-[14px_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]')}
+      className={cn(
+        rowClass, 'grid-cols-1 gap-2 px-2', tone && 'grid-cols-[14px_minmax(0,1fr)]',
+        unplaced && 'grid-cols-[14px_minmax(0,1fr)_auto]',
+      )}
       key={id}
       // The second click of a double click on a mark lands on the list that came up under it.
       onClick={({ detail }) => {
@@ -102,10 +105,16 @@ export function MapList({ above, closeLabel, grab, onClose, onPick, ref, rows, s
     >
       {tone ? <StateMark className='justify-self-center' tone={tone} /> : null}
       {to === undefined ? <Name>{name}</Name> : <LinkName from={name} to={to} />}
-      <span className={cn('ps-2 text-xs text-[var(--color-text-secondary)] tabular-nums', tone && toneText[tone])}>
-        {/* That it is imported or a user its mark tells; only what needs a look says so in words. */}
-        {tone === 'imported' || tone === 'user' ? <span className='sr-only'>{t(tone === 'user' ? 'network.map.user' : 'network.legend.imported')}</span> : end}
-      </span>
+      {tone && (
+        <span
+          className={cn(
+            'ps-2 text-xs text-[var(--color-text-secondary)] tabular-nums', toneText[tone],
+            (!unplaced || tone === 'imported' || tone === 'user') && 'sr-only',
+          )}
+        >
+          {tone === 'imported' ? t('network.legend.imported') : state}
+        </span>
+      )}
     </button>
   );
 
@@ -121,7 +130,7 @@ export function MapList({ above, closeLabel, grab, onClose, onPick, ref, rows, s
           // A legend of two rows leaves it less.
           ? 'inset-x-2 bottom-14 max-h-[46%] rounded-[var(--radius-window)] group-has-data-[level=3]/map:bottom-[70px]'
           : 'top-0 left-0 max-h-[min(calc(100%-var(--below,16px)),max(46%,200px))] w-max max-w-72 min-w-52 rounded-[var(--radius-card)] p-1',
-        above && '[--below:66px] group-has-data-[level=2]/map:[--below:114px] sm:[@media(max-height:500px)]:[--below:66px]!',
+        unplaced && '[--below:66px] group-has-data-[level=2]/map:[--below:114px] sm:[@media(max-height:500px)]:[--below:66px]!',
       )}
       data-float=''
       ref={ref}

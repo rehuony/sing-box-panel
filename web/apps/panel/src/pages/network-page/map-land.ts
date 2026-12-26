@@ -13,6 +13,8 @@ export interface Ink {
   floor: Color;
   label: Color;
   dark: boolean;
+  upload: Color;
+  download: Color;
 }
 
 /** A light on the ground around a mark, this strong. */
@@ -44,6 +46,7 @@ export function readInk(dark: boolean): Ink {
   return {
     bad: token('--color-map-broken'), dark, floor: token('--color-map-floor'), label: token('--color-map-label'),
     land: token('--color-map-land'), line: token('--color-map-line'), lit: token('--color-map-lit'),
+    download: token('--color-highlight-cyan'), upload: token('--color-highlight-magenta'),
   };
 }
 

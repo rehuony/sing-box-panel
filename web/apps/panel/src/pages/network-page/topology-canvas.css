@@ -17,6 +17,16 @@
   max-width: none;
 }
 
+/* React Flow raises the selected curve above other edges. Keep its stroke
+   and hit area below the rule buttons, including during a reorder. */
+.topology-flow .react-flow__edges {
+  isolation: isolate;
+}
+
+.topology-flow .react-flow__edgelabel-renderer {
+  z-index: 1;
+}
+
 /* In hand mode the pane receives drags even over cards, handles and labels. */
 .topology-hand .react-flow__pane::before {
   z-index: 10;
@@ -61,6 +71,11 @@
 
 .topology-flow .react-flow__edgeupdater {
   cursor: crosshair;
+}
+
+.topology-flow [data-label] > span {
+  max-width: calc(100% / var(--rule-scale, 1));
+  scale: var(--rule-scale, 1);
 }
 
 [data-compact] .topology-flow [data-label]:not(:focus-visible, [aria-pressed='true'], [data-highlight]) {

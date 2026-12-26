@@ -14,6 +14,8 @@ const latitudeAt = (y: number) => (2.5 * (Math.atan(Math.exp(0.8 * y)) - Math.PI
 
 export const NORTH = miller(78);
 export const SOUTH = miller(-56);
+/** At this scale a quarter degree of longitude spans 52px, enough for two large markers. */
+export const MAX_SCALE = 12000;
 
 /**
  * Where the window looks on a sheet that goes on from east to west without
@@ -47,12 +49,17 @@ export interface Grid {
   rows: number;
   step: number;
   columns: number;
-  cells: Uint8Array;
+  tiles: Uint8Array[];
 }
 
 const grids = new Map<number, Grid>();
 /** The grid densities the map steps through as it zooms. */
-const DENSITIES = [75, 95, 120, 150, 190, 240, 300, 375, 470, 590, 740, 925, 1150, 1440];
+const DENSITIES = [
+  75, 95, 120, 150, 190, 240, 300, 375, 470, 590, 740, 925, 1150, 1440,
+  1800, 2250, 2800, 3500, 4300, 5300, 6500, 8000, 9800, 12000,
+];
+// At city scales a full grid would allocate tens of millions of cells. Cache only visited tiles.
+const TILE = 64;
 /** How far apart, in pixels, a grid's dots may stand before the next finer grid takes over. */
 const PITCH = 6.8;
 
@@ -61,7 +68,7 @@ function gridOf(columns: number): Grid {
   if (!grid) {
     const step = TAU / columns;
     const rows = Math.floor((NORTH - SOUTH) / step) + 1;
-    grid = { cells: new Uint8Array(rows * columns), columns, rows, step };
+    grid = { columns, rows, step, tiles: [] };
     grids.set(columns, grid);
   }
   return grid;
@@ -86,14 +93,16 @@ export function gridsFor(k: number): { fade: number; grid: Grid; next: Grid | nu
 
 /** Whether a grid point is land. */
 export function landCell(grid: Grid, row: number, column: number): boolean {
-  const index = row * grid.columns + column;
+  const tile = Math.floor(row / TILE) * Math.ceil(grid.columns / TILE) + Math.floor(column / TILE);
+  const cells = grid.tiles[tile] ??= new Uint8Array(TILE * TILE);
+  const index = (row % TILE) * TILE + column % TILE;
   // 2 is land, 1 water.
-  let value = grid.cells[index]!;
+  let value = cells[index]!;
   if (!value) {
     const latitude = latitudeAt(NORTH - row * grid.step);
     const longitude = ((column + 0.5) * grid.step - Math.PI) / RAD;
     value = landAt(latitude, longitude) >= 0.5 ? 2 : 1;
-    grid.cells[index] = value;
+    cells[index] = value;
   }
   return value === 2;
 }

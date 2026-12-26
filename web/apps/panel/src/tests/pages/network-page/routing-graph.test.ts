@@ -5,7 +5,7 @@ import type { Catalog, Plan } from '@/pages/network-page/routing-graph';
 
 import { cleanWorkspace, deleteSelection } from '@/pages/network-page/topology-workspace';
 import { groupNodes, RoutingGraph, setRest, tidyPlan, ungroup, unlink } from '@/pages/network-page/routing-graph';
-import { arrange, CW, drawCourse, heightOf, keepPlaces, labelID, layoutSheet, lineCourses } from '@/pages/network-page/topology-layout';
+import { arrange, CW, drawCourse, heightOf, keepPlaces, labelID, layoutSheet, LH, lineCourses } from '@/pages/network-page/topology-layout';
 
 function drawLines(sheet: Sheet, at: (id: string) => Box | undefined) {
   const { courses } = lineCourses(sheet, at);
@@ -124,7 +124,7 @@ describe('routing graph', () => {
     expect(kept.get(labelID('jp>jp~direct'))).toEqual(laid.get(labelID('jp>jp~direct')));
   });
 
-  it('moves the rule along the whole curve when a terminal is dragged', () => {
+  it('keeps the rule above the level approach to a terminal when it is dragged', () => {
     const graph = new RoutingGraph(plan, catalog);
     const on = graph.onSheet(new Set());
     const sheet = { cardHeight: () => 52, lines: graph.drawn(on), on };
@@ -136,8 +136,11 @@ describe('routing graph', () => {
     const after = draw();
     expect(after.label.x).toBeLessThan(before.label.x);
     expect(after.label.y).toBeLessThan(before.label.y);
-    expect(after.label.y - before.label.y).toBeGreaterThan(after.end.y - before.end.y);
-    expect(after.d).toMatch(/^M[^A-Z]+C[^A-Z]+$/);
+    for (const { label, end, d } of [before, after]) {
+      expect(label.y + LH).toBe(end.y);
+      expect(label.x + label.w!).toBeLessThan(end.x);
+      expect(d).toContain(`${label.x} ${end.y}H${end.x}`);
+    }
   });
 
   it('keeps distinct arrow targets when two sources share a destination', () => {
@@ -146,10 +149,11 @@ describe('routing graph', () => {
     const sheet = { cardHeight: () => 60, lines: graph.drawn(on), on };
     const positions = layoutSheet(sheet);
     const paths = drawLines(sheet, id => positions.get(id));
-    const a = paths.get('hk>sn_ai')!.end;
-    const b = paths.get('jp>sn_ai')!.end;
-    expect(a.x).toBe(b.x);
-    expect(Math.abs(a.y - b.y)).toBeGreaterThan(16);
+    const a = paths.get('hk>sn_ai')!;
+    const b = paths.get('jp>sn_ai')!;
+    expect(a.end.x).toBe(b.end.x);
+    expect(Math.abs(a.end.y - b.end.y)).toBeGreaterThan(16);
+    expect(Math.abs(a.label.y - b.label.y)).toBeGreaterThan(LH);
   });
 
   it('lays each hop in its own column with the labels between, and draws every line into its target', () => {

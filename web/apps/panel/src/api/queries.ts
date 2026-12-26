@@ -4,7 +4,7 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { listInstalledCoreArtifacts } from '@/utils/installed-core-artifacts';
 
-import type { ApiClient, FleetStatus, SystemStatus } from './api-client';
+import type { ApiClient, FleetStatus, NetworkPlaces, SystemStatus } from './api-client';
 
 import { ApiRequestError } from './api-client';
 
@@ -92,6 +92,18 @@ export const queries = {
   /** Where the network's parts are; places change slowly, with the nodes' addresses and the keys' downloads. */
   networkPlaces: (client: ApiClient) => queryOptions({
     queryKey: ['network', 'places'], queryFn: ({ signal }) => client.getNetworkPlaces(signal), staleTime: 60_000,
+  }),
+  networkExitPlaces: (client: ApiClient, ids: string[]) => queryOptions({
+    queryKey: ['network', 'places', 'exits', ids],
+    queryFn: async ({ signal }) => {
+      const nodes: NetworkPlaces['nodes'] = [];
+      for (let i = 0; i < ids.length; i += 128) {
+        const batch = await client.getNetworkPlaces(signal, ids.slice(i, i + 128));
+        nodes.push(...batch.nodes);
+      }
+      return nodes;
+    },
+    staleTime: 60_000,
   }),
   /** How each entry last reached its exits; the nodes measure every 30 seconds. */
   networkProbes: (client: ApiClient) => queryOptions({

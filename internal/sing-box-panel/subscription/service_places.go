@@ -71,19 +71,38 @@ type NetworkTraceStep struct {
 	Target string `json:"target"`
 }
 
-// NetworkPlaces places the network's nodes and the keys' last downloads.
-func (application *Service) NetworkPlaces(ctx context.Context) (NetworkPlaces, error) {
+// NetworkPlaces places the saved network, or only the imported exits requested for a draft.
+func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) (NetworkPlaces, error) {
 	input, err := application.networkInput(ctx)
-	if err != nil {
-		return NetworkPlaces{}, err
-	}
-	tokens, err := application.database.ListSubscriptionTokens(ctx)
 	if err != nil {
 		return NetworkPlaces{}, err
 	}
 	places := NetworkPlaces{Nodes: []PlacedNode{}, Users: []PlacedUser{}}
 	if application.locator != nil {
 		places.Geo = application.locator.Status()
+	}
+	seen := map[string]bool{}
+	placeExit := func(id string) {
+		node, ok := input.imported[id]
+		if !ok || seen[id] {
+			return
+		}
+		seen[id] = true
+		var outbound struct {
+			Server string `json:"server"`
+		}
+		_ = json.Unmarshal(node.Outbound, &outbound)
+		places.Nodes = append(places.Nodes, application.placeNode(ctx, id, outbound.Server))
+	}
+	if len(exits) > 0 {
+		for _, id := range exits {
+			placeExit(id)
+		}
+		return places, nil
+	}
+	tokens, err := application.database.ListSubscriptionTokens(ctx)
+	if err != nil {
+		return NetworkPlaces{}, err
 	}
 	for _, node := range input.nodes {
 		if !input.router.fleet[node.ID] {
@@ -95,18 +114,10 @@ func (application *Service) NetworkPlaces(ctx context.Context) (NetworkPlaces, e
 		}
 		places.Nodes = append(places.Nodes, application.placeNode(ctx, node.ID, host))
 	}
-	exits := map[string]bool{}
 	for _, table := range input.routing.Tables {
 		for _, target := range table.targets() {
 			for _, member := range input.router.members(target) {
-				if _, imported := input.imported[member]; imported && !exits[member] {
-					exits[member] = true
-					var outbound struct {
-						Server string `json:"server"`
-					}
-					_ = json.Unmarshal(input.imported[member].Outbound, &outbound)
-					places.Nodes = append(places.Nodes, application.placeNode(ctx, member, outbound.Server))
-				}
+				placeExit(member)
 			}
 		}
 	}

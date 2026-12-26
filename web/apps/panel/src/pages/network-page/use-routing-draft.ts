@@ -38,12 +38,12 @@ function signatures(plan: Plan): Map<string, string> {
   return out;
 }
 
-/** The units and groups whose lines, rest or members differ. */
-function countChanges(plan: Plan, saved: Plan): number {
+/** Only routing or membership changes need applying. Local placement stays on the canvas. */
+function hasChanges(plan: Plan, saved: Plan): boolean {
   const a = signatures(plan);
   const b = signatures(saved);
   const empty = JSON.stringify([[], DIRECT, null]);
-  return [...new Set([...a.keys(), ...b.keys()])].filter(id => (a.get(id) ?? empty) !== (b.get(id) ?? empty)).length;
+  return [...new Set([...a.keys(), ...b.keys()])].some(id => (a.get(id) ?? empty) !== (b.get(id) ?? empty));
 }
 
 /**
@@ -70,10 +70,10 @@ export function useRoutingDraft(saved: Routing | undefined) {
   const current = draft?.current ?? initial?.current;
   const previous = draft?.original;
   const plan = current?.plan;
-  const changes = useMemo(() => plan && previous ? countChanges(plan, previous) : 0, [plan, previous]);
+  const dirty = useMemo(() => plan && previous ? hasChanges(plan, previous) : false, [plan, previous]);
 
   // A local move must never turn a newer remote document into a draft.
-  if (draft && initial && !changes && draft.original !== initial.original) {
+  if (draft && initial && !dirty && draft.original !== initial.original) {
     setDraft({ ...initial, current: { ...initial.current, keep: draft.current.keep, kept: draft.current.kept } });
   }
 
@@ -132,30 +132,22 @@ export function useRoutingDraft(saved: Routing | undefined) {
     });
   }
 
-  function discard() {
-    if (!initial || !draft || save.isPending) return;
-    setDraft({
-      ...initial, undo: [...draft.undo, draft.current].slice(-HISTORY),
-      current: { ...initial.current, keep: draft.current.keep, kept: draft.current.kept },
-    });
-  }
   // Switching between the map and the topology keeps the draft.
-  useUnsavedChanges(changes > 0, () => setDraft(null), save.isPending, { allowSamePathNavigation: true });
+  useUnsavedChanges(dirty, () => setDraft(null), save.isPending, { allowSamePathNavigation: true });
 
   return {
     plan,
     workspace: current,
     unresolved: saved?.unresolved,
-    changes,
+    dirty,
     saving: save.isPending,
     canUndo: (draft?.undo.length ?? 0) > 0,
     canRedo: (draft?.redo.length ?? 0) > 0,
     edit,
     undo: () => step(true),
     redo: () => step(false),
-    discard,
     save: () => {
-      if (draft && changes > 0 && !save.isPending) save.mutate(draft);
+      if (draft && dirty && !save.isPending) save.mutate(draft);
     },
   };
 }

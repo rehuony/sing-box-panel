@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +11,7 @@ import type { End, Line, Place, RoutingGraph } from './routing-graph';
 import { StateMark } from './map-mark';
 import { DIRECT } from './routing-graph';
 import { useNodeState } from './use-node-state';
+import { RestIcon, SetIcon } from './routing-icons';
 import { kindColor, usePlaceMeta } from './topology-names';
 
 /** A tinted face in a kind's colour: a soft fill and a border toward it, stronger on the dark theme. */
@@ -220,7 +221,7 @@ function RemoveCard({ name, onRemove }: { name: string; onRemove: () => void }) 
  * this portal would also block middle-button panning over the label.
  */
 export function LineLabel({
-  reorderable, rank, drop,
+  reorderable, drop,
   conflict,
   highlight,
   dim,
@@ -233,7 +234,6 @@ export function LineLabel({
 }: {
   conflict: boolean;
   reorderable: boolean;
-  rank: boolean;
   drop: boolean;
   highlight: boolean;
   dim: boolean;
@@ -245,27 +245,18 @@ export function LineLabel({
   style?: CSSProperties;
 }) {
   const { t } = useTranslation();
-  const sets = line.sets.map(id => model.sets.get(id)?.name ?? id);
-
-  let body: ReactNode;
-  if (sets.length > 0) {
-    body = (
-      <>
-        <span className='min-w-0 truncate'>{sets[0]}</span>
-        {sets.length > 1 ? <span className='-ms-0.5 flex-none text-muted-foreground'>{`+${sets.length - 1}`}</span> : null}
-        {line.rest ? <span className='-ms-0.5 flex-none text-muted-foreground'>{`· ${t('network.topology.rest')}`}</span> : null}
-      </>
-    );
-  } else {
-    body = <span className='min-w-0 truncate text-muted-foreground'>{t(line.count === 1 ? 'network.topology.allTraffic' : 'network.topology.restTraffic')}</span>;
-  }
+  const [first] = line.sets;
+  const set = first ? model.sets.get(first) : undefined;
+  const fallback = t(line.count === 1 ? 'network.topology.allTraffic' : 'network.topology.restTraffic');
   return (
     <button
       aria-label={label}
       aria-pressed={on}
       className={cn(
-        'nodrag group/rule pointer-events-auto absolute top-0 left-0 flex h-7 w-35 cursor-pointer touch-none items-center justify-center text-compact font-medium whitespace-nowrap outline-none',
+        'nodrag pointer-events-auto absolute top-0 left-0 flex h-7 w-35 cursor-pointer touch-none items-center rounded-md text-compact font-medium whitespace-nowrap outline-none focus-visible:inset-ring focus-visible:inset-ring-primary',
         reorderable && 'cursor-grab',
+        dim && 'opacity-40',
+        drop && 'bg-accent inset-ring inset-ring-primary',
       )}
       data-highlight={highlight || undefined}
       data-label={line.key}
@@ -277,16 +268,21 @@ export function LineLabel({
       type='button'
     >
       <span className={cn(
-        'flex h-full min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-map-floor)] px-2',
-        'group-focus-visible/rule:border-primary',
-        on && 'bg-accent text-primary',
-        drop && 'border-primary bg-accent text-primary',
-        dim && '[&>*]:opacity-35',
+        'flex origin-left items-center gap-1.5 tabular-nums [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+        line.sets.length > 1 && 'gap-1',
+        !first && 'text-[var(--color-text-secondary)]',
+        (highlight || drop) && 'text-foreground [&>svg]:text-primary',
       )}
       >
-        {rank && reorderable && <span className='text-xs text-muted-foreground tabular-nums'>{line.index + 1}</span>}
-        {body}
-        {conflict ? <i aria-hidden='true' className='ms-auto size-1.5 flex-none rounded-full bg-[var(--color-warning)]' /> : null}
+        {first ? <SetIcon icon={set?.icon} /> : <RestIcon />}
+        <span className='truncate'>{set?.name ?? first ?? fallback}</span>
+        {line.sets.length > 1 && <span className='shrink-0 text-xs text-muted-foreground'>{`+${line.sets.length - 1}`}</span>}
+        {first && line.rest && (
+          <span className='shrink-0 border-s border-[var(--color-border-strong)] ps-1.5 text-xs text-muted-foreground'>
+            {t('network.topology.rest')}
+          </span>
+        )}
+        {conflict && <i aria-hidden='true' className='size-1.5 flex-none rounded-full bg-[var(--color-warning)]' />}
       </span>
     </button>
   );

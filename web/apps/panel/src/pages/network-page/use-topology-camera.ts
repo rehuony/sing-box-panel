@@ -37,6 +37,8 @@ export function useTopologyCamera(
     const element = floor.current;
     if (!element) return;
     element.toggleAttribute('data-compact', zoom < 0.55);
+    // Keep the rule names readable at fit-to-view sizes without filling the gap between cards.
+    element.style.setProperty('--rule-scale', String(Math.min(1.2, Math.max(1, 0.85 / zoom))));
     const grid = element.parentElement!.style;
     grid.setProperty('--grid-x', `${element.offsetLeft + x}px`);
     grid.setProperty('--grid-y', `${y}px`);

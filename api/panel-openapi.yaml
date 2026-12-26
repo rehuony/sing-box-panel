@@ -1372,6 +1372,20 @@ paths:
         databases, which the panel downloads into its data directory once a
         month; until the first download, and for private addresses, nothing is
         placed. Host names are resolved by the panel and kept for an hour.
+      parameters:
+        - in: query
+          name: exits
+          description: >-
+            For a draft, return only these imported pool nodes, without users.
+            The panel resolves the stored servers. Unknown IDs are omitted
+            and duplicate IDs are returned once. Omit for the saved network.
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 128
+            items: {type: string, minLength: 1}
       responses:
         "200":
           description: The placed nodes and users and the databases' state.

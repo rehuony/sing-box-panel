@@ -15,7 +15,7 @@ export interface Pair {
   ends: readonly [string, string];
 }
 
-/** A line of the map: one between two marks, however many links it carries. */
+/** A line between two marks, or a loop for links within one mark. */
 export interface Line {
   id: string;
   to: string;
@@ -30,18 +30,22 @@ export interface Line {
   lit: boolean;
   /** The width its traffic adds. */
   load: number;
+  /** Every visible hop is new in the draft. */
+  preview?: boolean;
   /** A trace runs along it, from its start to its end or both ways. */
   path?: 'both' | 'forth';
   links: readonly NetLink[];
+  /** Directions with measured traffic, relative to the order of the marks. */
+  arrows?: { direction: 'upload' | 'download'; reverse: boolean }[];
 }
 
-/** The links that show, by the marks they join; one within a mark has no line. */
+/** The links that show, by the marks they join. */
 export function pairLinks(links: readonly NetLink[], markOf: ReadonlyMap<string, Mark>): Pair[] {
   const pairs = new Map<string, Pair>();
   for (const link of links) {
     const from = markOf.get(link.from)?.id;
     const to = markOf.get(link.to)?.id;
-    if (from === undefined || to === undefined || from === to) continue;
+    if (from === undefined || to === undefined) continue;
     const ends = from < to ? [from, to] as const : [to, from] as const;
     const id = ends.join('|');
     const pair = pairs.get(id);
@@ -55,6 +59,23 @@ export function pairLinks(links: readonly NetLink[], markOf: ReadonlyMap<string,
 function widthOf(links: readonly NetLink[]): number {
   const bytes = links.reduce((sum, { rate }) => sum + (rate ? rate.download + rate.upload : 0), 0);
   return Math.min(1, Math.sqrt((bytes * 8) / 1e6) * 0.12);
+}
+
+/** A shared stroke needs only one arrow per direction and colour. */
+function trafficOf(links: readonly NetLink[], markOf: ReadonlyMap<string, Mark>, start: string) {
+  const arrows: NonNullable<Line['arrows']> = [];
+  for (const { broken, from, rate } of links) {
+    if (!rate || broken) continue;
+    const forward = markOf.get(from)?.id === start;
+    for (const direction of ['upload', 'download'] as const) {
+      if (rate[direction] <= 0) continue;
+      const reverse = direction === 'upload' ? !forward : forward;
+      if (!arrows.some(arrow => arrow.direction === direction && arrow.reverse === reverse)) {
+        arrows.push({ direction, reverse });
+      }
+    }
+  }
+  return arrows.length ? arrows : undefined;
 }
 
 /**
@@ -73,8 +94,9 @@ export function linesOf(
     const line: Line = {
       bad: broken > 0, cut: broken === shown.length, dim: scene !== null && !lit,
       from: a, id, links, lit, load: widthOf(shown), to: b,
+      ...(shown.every(link => link.preview) && { preview: true }),
     };
-    if (!tracing || !lit) return line;
+    if (!tracing || !lit) return { ...line, arrows: trafficOf(shown, markOf, a) };
     const forth = chosen.filter(link => markOf.get(link.from)?.id === a).length;
     if (forth === 0) return { ...line, from: b, path: 'forth', to: a };
     return { ...line, path: forth === chosen.length ? 'forth' : 'both' };
@@ -120,6 +142,19 @@ export function curve(from: Point, to: Point, bend: number): Point[] {
     return [u * u * x0 + 2 * u * t * mx + t * t * x1, u * u * y0 + 2 * u * t * my + t * t * y1];
   });
   return turned ? points.reverse() : points;
+}
+
+/** The loop reaches 54px from the centre, with 12px clear of the legend or a sheet. */
+export const LOOP_ROOM = 66;
+
+/** A cubic loop leaves the mark and returns on its other side. */
+export function loopAt([x, y]: Point, bottom: number): Point[] {
+  const height = y + LOOP_ROOM < bottom ? 72 : -72;
+  return Array.from({ length: 33 }, (_, index): Point => {
+    const t = index / 32;
+    const u = 1 - t;
+    return [x + 3 * t * u * (t - u) * 68, y + 3 * t * u * height];
+  });
 }
 
 /** How far along a curve each of its points lies. */

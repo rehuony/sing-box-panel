@@ -60,6 +60,12 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An exit referenced only by a draft can be placed without publishing it.
+	app.SetLocator(testLocator{})
+	preview, err := app.NetworkPlaces(ctx, imported, imported, entry, "not-in-the-pool")
+	if err != nil || len(preview.Nodes) != 1 || preview.Nodes[0].NodeID != imported || preview.Nodes[0].Address != "192.0.2.7" || len(preview.Users) != 0 {
+		t.Fatalf("draft places = %+v, %v", preview, err)
+	}
 	rules, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{
 		set("Ads", "ads.example"), set("Local", "local.example"), set("Video", "video.example"), set("Chat", "chat.example"),
 	}, ExpectedUpdatedAt: current.UpdatedAt})
@@ -175,7 +181,6 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 
 	// The map places the fleet nodes, the imported node and the key's last
 	// download; a trace follows a domain from the client until it leaves.
-	app.SetLocator(testLocator{})
 	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
 	if err != nil {
 		t.Fatal(err)

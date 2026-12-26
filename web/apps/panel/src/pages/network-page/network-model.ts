@@ -13,9 +13,9 @@ import type {
   SubscriptionToken,
 } from '@/api/api-client';
 
-import type { Walk } from './routing-graph';
+import type { Plan, RoutingGraph, Walk } from './routing-graph';
 
-import { CLIENT, DIRECT, REJECT } from './routing-graph';
+import { CLIENT, DIRECT, REJECT, stubOf } from './routing-graph';
 
 /** A fleet node, or an imported node of the pool. */
 export interface NetNode {
@@ -65,6 +65,8 @@ export interface NetLink {
   rate?: LinkRate;
   /** One end is offline. */
   offline: boolean;
+  /** A proposed hop that the network does not report. It has no measurements. */
+  preview?: boolean;
   /** Absent while the node has not measured it: a node it reaches over UDP or through another. */
   reading?: LinkReading;
   /** Why the node has no way there; that traffic leaves at the node. */
@@ -101,7 +103,7 @@ export const SITE = 'site';
 export const linkKey = (from: string, to: string) => `${from}>${to}`;
 
 /** The nodes a routing names: what a unit or target stands for, a group its members. */
-function nodesOf(routing: Routing | undefined, id: string): string[] {
+function nodesOf(routing: Plan | undefined, id: string): string[] {
   const group = routing?.groups.find(each => each.id === id);
   return group ? group.members : [id];
 }
@@ -124,19 +126,52 @@ function reached(routing: Routing | undefined): Set<string> {
   return seen;
 }
 
-export function buildModel({ fleet, network, places, pool, probes, routing, sets, tokens }: {
+/** Both views fold the same directed member links into a logical routing line. */
+export function linksByLine(graph: RoutingGraph, links: readonly NetLink[]) {
+  const byLine = new Map<string, NetLink[]>();
+  for (const link of links) {
+    const key = linkKey(graph.groupOf(link.from)?.id ?? link.from, graph.groupOf(link.to)?.id ?? link.to);
+    const row = byLine.get(key);
+    if (row) row.push(link);
+    else byLine.set(key, [link]);
+  }
+  return byLine;
+}
+
+/** Expand both ends like the panel's network tables. Clients have no measured hop. */
+export function projectRouting(graph: RoutingGraph) {
+  const targets = new Set<string>();
+  const links: { from: string; to: string }[] = [];
+  for (const line of graph.allLines()) {
+    if (line.target === DIRECT || line.target === REJECT) continue;
+    for (const to of graph.group(line.target)?.members ?? [line.target]) {
+      if (graph.catalog.issues?.has(to)) continue;
+      targets.add(to);
+      if (line.unit === CLIENT) continue;
+      for (const from of graph.group(line.unit)?.members ?? [line.unit]) {
+        if (graph.catalog.fleet.has(from) && !graph.catalog.issues?.has(from)) links.push({ from, to });
+      }
+    }
+  }
+  return { links, targets };
+}
+
+export function buildModel({ fleet, network, places, pool, preview, probes, routing, sets, tokens }: {
   fleet: readonly NodeStatus[];
   network: Network | undefined;
   places: NetworkPlaces | undefined;
   probes: NetworkProbes | undefined;
   pool: readonly SubscriptionNode[] | undefined;
+  preview?: ReturnType<typeof projectRouting>;
   routing: Routing | undefined;
   sets: readonly RuleSet[] | undefined;
   tokens: readonly SubscriptionToken[] | undefined;
 }): NetModel {
   const placed = new Map((places?.nodes ?? []).map(each => [each.node_id, each]));
-  const used = reached(routing);
-  for (const link of network?.links ?? []) used.add(link.from).add(link.to);
+  const used = preview?.targets ?? reached(routing);
+  if (!preview) {
+    for (const link of network?.links ?? []) used.add(link.from).add(link.to);
+  }
   const nodes = new Map<string, NetNode>();
   for (const status of fleet) {
     const where = placed.get(status.node.id);
@@ -155,18 +190,23 @@ export function buildModel({ fleet, network, places, pool, probes, routing, sets
     });
   }
   const links = new Map<string, NetLink>();
-  for (const each of network?.links ?? []) {
+  const reported = new Map(network?.links.map(link => [linkKey(link.from, link.to), link]));
+  for (const each of preview?.links ?? reported.values()) {
     if (!nodes.has(each.from) || !nodes.has(each.to)) continue;
     const key = linkKey(each.from, each.to);
-    links.set(key, { broken: false, from: each.from, key, offline: false, problem: each.problem, to: each.to });
+    const saved = reported.get(key);
+    links.set(key, {
+      broken: false, from: each.from, key, offline: false, problem: saved?.problem, to: each.to,
+      ...(!saved && { preview: true }),
+    });
   }
   for (const probe of probes?.items ?? []) {
     const link = links.get(linkKey(probe.entry_node_id, probe.exit_id));
-    if (!link) continue;
+    if (!link || link.preview) continue;
     link.reading = { received: probe.received, roundTripMs: probe.round_trip_ms, sent: probe.sent, stale: probe.stale };
   }
   for (const link of links.values()) {
-    const live = nodes.get(link.from)?.status?.metrics.live_sample;
+    const live = link.preview ? undefined : nodes.get(link.from)?.status?.metrics.live_sample;
     const rate = live?.links?.find(each => each.exit_id === link.to);
     if (live && rate) {
       const { download_bytes_per_second: download, upload_bytes_per_second: upload } = rate;
@@ -191,6 +231,8 @@ export function buildModel({ fleet, network, places, pool, probes, routing, sets
 /** What is in focus on the map. */
 export type Focus
   = | { kind: 'node'; id: string }
+    // A selection carried over from the topology lights the map without opening a panel.
+    | { kind: 'selection'; pick: TopologyPick }
     | { kind: 'user'; id: string }
     // A link opened from a list is shown whole, whatever the map was zoomed in on.
     | { kind: 'link'; key: string; whole?: boolean }
@@ -201,6 +243,13 @@ export type TopologyPick = { kind: 'node'; id: string } | { kind: 'line'; key: s
 
 /** The same path lights the sheet and supplies the panel's hops. */
 export type RouteFocus = { walk: Walk } & ({ kind: 'set'; set: RuleSet } | { kind: 'trace'; trace: NetworkTrace });
+
+/** Reuse the server's rule matches and destination, resolving each hop in the editor. */
+export function stepsOf(walk: Walk): NetworkTrace['steps'] {
+  return (walk.routes[0] ?? []).slice(1).map(stop => ({
+    unit: stop.from!, set_id: stop.set, target: stubOf(stop.id)?.end ?? stop.id,
+  }));
+}
 
 /** The places and links a focus lights up; everything else fades. */
 export interface Scene {
@@ -213,7 +262,7 @@ export interface Scene {
  * nodes, a group standing for its members, then out to the destination
  * where it is placed and the last node sends the traffic out directly.
  */
-function traceScene(model: NetModel, routing: Routing | undefined, trace: NetworkTrace): Scene {
+function traceScene(model: NetModel, routing: Plan | undefined, trace: NetworkTrace): Scene {
   const scene: Scene = { links: new Set(), places: new Set() };
   const last = trace.steps.at(-1);
   for (const step of trace.steps) {
@@ -258,8 +307,21 @@ export function sceneAlong(model: NetModel, keys: ReadonlySet<string>): Scene {
 }
 
 /** What a focus lights up, or nothing for a user, who has no line on the map, and a node with no place and no links. */
-export function sceneOf(model: NetModel, routing: Routing | undefined, focus: Focus | null): Scene | null {
+export function sceneOf(model: NetModel, routing: Plan | undefined, focus: Focus | null): Scene | null {
   if (!focus || focus.kind === 'user') return null;
+  if (focus.kind === 'selection') {
+    if (focus.pick.kind === 'node') {
+      const members = nodesOf(routing, focus.pick.id).filter(id => model.nodes.has(id));
+      const scene = sceneAround(model, new Set(members));
+      return members.some(id => model.nodes.get(id)?.place) || scene.links.size ? scene : null;
+    }
+    const [unit, target] = focus.pick.key.split('>') as [string, string];
+    const from = new Set(nodesOf(routing, unit));
+    const to = new Set(nodesOf(routing, target));
+    const places = [...from, ...to].filter(id => model.nodes.has(id));
+    if (!places.some(id => model.nodes.get(id)?.place)) return null;
+    return sceneWith(model.links.filter(link => from.has(link.from) && to.has(link.to)), places);
+  }
   if (focus.kind === 'trace') return traceScene(model, routing, focus.trace);
   if (focus.kind === 'link') return sceneAlong(model, new Set([focus.key]));
   const scene = sceneAround(model, new Set([focus.id]));

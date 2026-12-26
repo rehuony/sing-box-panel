@@ -320,34 +320,43 @@ export function keepPlaces(kept: Positions, laid: Positions, sheet: Sheet): Posi
   return positions;
 }
 
-export function curveTo([start, from]: [number, number], [x, y]: [number, number]) {
+export function curveTo([start, from]: [number, number], [x, y]: [number, number], offset = 0) {
   const dx = x - start;
   const rise = Math.abs(y - from);
-  if (dx <= 0 && rise < 72) {
+  // Leave a level run beneath the rule. The bend and arrow never depend on the length of its name.
+  if (dx >= FAN + TAIL) {
+    const left = Math.max(x - LW - TAIL / 2, start + (dx - TAIL) / 3);
+    const middle = (start + left) / 2;
+    const level = y + offset;
+    const join = x - TAIL;
+    const tail = offset ? `H${join}C${join + TAIL / 2} ${level} ${join + TAIL / 2} ${y} ${x} ${y}` : `H${x}`;
+    return {
+      d: `C${middle} ${from} ${middle} ${level} ${left} ${level}${tail}`,
+      label: { x: left, y: level - LH, w: Math.min(LW, (offset ? join : x - 8) - left) },
+    };
+  }
+  if (dx <= 0 && rise < HD + LH) {
     const below = Math.max(from, y) + 56;
     return {
       d: `C${start + 56} ${from} ${start + 56} ${below} ${start} ${below}H${x}C${x - 56} ${below} ${x - 56} ${y} ${x} ${y}`,
-      x: (start + x) / 2,
-      y: below,
+      label: { x: (start + x - LW) / 2, y: below + 4 },
     };
   }
-  // Sample the same cubic as the stroke. Bias labels toward the destination
-  // to separate siblings, easing back to the middle for short spans.
-  const reach = Math.min(88, rise * 0.45);
-  const a = start + Math.max(dx * 0.28, reach);
-  const b = x - Math.max(dx * 0.45, reach);
-  const t = 0.5 + Math.min(1, Math.max(0, dx / 240)) / 6;
-  const u = 1 - t;
+  // A card dragged close to its source can leave only a vertical bend for the label.
+  const reach = Math.max(dx / 2, Math.min(88, rise * 0.45));
+  const middle = (start + x) / 2;
   return {
-    d: `C${a} ${from} ${b} ${y} ${x} ${y}`,
-    x: u ** 3 * start + 3 * u * u * t * a + 3 * u * t * t * b + t ** 3 * x,
-    y: from + (y - from) * t * t * (3 - 2 * t),
+    d: `C${start + reach} ${from} ${x - reach} ${y} ${x} ${y}`,
+    label: rise < HD + LH
+      ? { x: middle - LW / 2, y: y > from ? y + HD / 2 : y - LH - HD / 2 }
+      : { x: middle + 8, y: (from + y - LH) / 2 },
   };
 }
 
 export interface Inlet {
   y: number;
   id: string;
+  offset: number;
 }
 
 export interface Course {
@@ -372,8 +381,13 @@ export function lineCourses(sheet: Sheet, at: (id: string) => Box | undefined) {
     into.sort((p, q) => p.y - q.y);
     // Give React Flow the same endpoint used to draw each arrow. Otherwise
     // every reconnect gesture on a shared destination grabs the last edge.
+    // Multiple arrows fit closer together than their labels. Spread the runs before they meet the card.
     const ports = into.length > 1
-      ? into.map(({ key }, index) => ({ id: key, y: spread(index, into.length, height, 18) }))
+      ? into.map(({ key }, index) => {
+          const y = spread(index, into.length, height, 18);
+          const level = height / 2 + (index - (into.length - 1) / 2) * (LH + 12);
+          return { id: key, offset: level - y, y };
+        })
       : [];
     if (ports.length) inlets.set(id, ports);
     into.forEach(({ key, lanes }, index) => courses.set(key, { inlet: ports[index], lanes }));
@@ -382,8 +396,7 @@ export function lineCourses(sheet: Sheet, at: (id: string) => Box | undefined) {
 }
 
 /**
- * Keep the label horizontal on the same cubic as the arrow, including on
- * a reversed or very short link. Long automatic routes may have waypoints.
+ * Only the first segment carries the label. Long automatic routes may have waypoints.
  */
 export function drawCourse(course: Course, sourceX: number, sourceY: number, targetX: number, targetY: number) {
   const end: Box = { x: targetX, y: targetY };
@@ -393,9 +406,9 @@ export function drawCourse(course: Course, sourceX: number, sourceY: number, tar
   for (const stop of [...course.lanes, end]) {
     const width = stop.w ?? 0;
     if (stop !== end && (stop.x <= from[0] || stop.x + width >= end.x)) continue;
-    const curve = curveTo(from, [stop.x, stop.y]);
+    const curve = curveTo(from, [stop.x, stop.y], stop === end && !label ? course.inlet?.offset : 0);
     d += curve.d;
-    label ??= { x: curve.x - LW / 2, y: curve.y - LH / 2 };
+    label ??= curve.label;
     if (width > 0) d += `H${stop.x + width}`;
     from = [stop.x + width, stop.y];
   }

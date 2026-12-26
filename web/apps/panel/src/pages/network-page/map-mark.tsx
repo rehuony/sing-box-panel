@@ -41,6 +41,7 @@ export function StateMark({ className, tone }: { className?: string; tone: Tone 
 }
 
 const lineColor = {
+  preview: 'text-[var(--color-map-line)]',
   broken: 'text-[var(--color-map-broken)]',
   cut: 'text-[var(--color-map-broken)]',
   link: 'text-[color-mix(in_oklab,var(--color-map-line)_60%,var(--color-surface))] dark:text-[color-mix(in_oklab,var(--color-map-line)_50%,var(--color-surface))]',
@@ -51,7 +52,7 @@ const lineColor = {
 export function LineMark({ kind }: { kind: keyof typeof lineColor }) {
   return (
     <svg aria-hidden='true' className={cn('flex-none overflow-visible stroke-current', lineColor[kind])} height={10} strokeLinecap='round' viewBox='0 0 18 10' width={18}>
-      <path d='M1 5H17' strokeDasharray={kind === 'cut' ? '3 4' : undefined} strokeWidth={kind === 'trace' ? 1.8 : 1.6} />
+      <path d='M1 5H17' strokeDasharray={kind === 'preview' ? '1 4' : kind === 'cut' ? '3 4' : undefined} strokeWidth={kind === 'trace' ? 1.8 : 1.6} />
       {kind === 'trace' ? <path className='fill-current stroke-none' d='M13 5 6 1.4 7.5 5 6 8.6z' /> : null}
     </svg>
   );

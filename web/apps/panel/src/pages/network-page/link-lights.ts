@@ -69,12 +69,16 @@ export function land(layer: HTMLElement | null) {
  * Sends one light along points, in the layer's coordinates: magenta toward
  * the exit, then cyan back, each once and moved by the compositor.
  */
-export function fly(layer: HTMLElement, points: readonly Point[], light: Light, big: boolean) {
+export function fly(layer: HTMLElement, points: readonly Point[], light: Light, big: boolean, loop = false) {
   const state = flying.get(layer) ?? { at: 0, lights: new Set<Element>() };
   flying.set(layer, state);
   state.at = performance.now();
-  if (light.upload) run(layer, state.lights, points, 'upload', 0, big);
-  if (light.download) run(layer, state.lights, [...points].reverse(), 'download', light.upload ? RUN : 0, big);
+  const middle = Math.floor(points.length / 2);
+  if (light.upload) run(layer, state.lights, loop ? points.slice(0, middle + 1) : points, 'upload', 0, big);
+  if (light.download) {
+    const back = loop ? points.slice(middle) : [...points].reverse();
+    run(layer, state.lights, back, 'download', light.upload ? RUN : 0, big);
+  }
 }
 
 function run(layer: HTMLElement, lights: Set<Element>, points: readonly Point[], direction: 'download' | 'upload', delay: number, big: boolean) {

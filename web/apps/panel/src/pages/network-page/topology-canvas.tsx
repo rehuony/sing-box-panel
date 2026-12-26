@@ -54,25 +54,23 @@ function RouteEdgeView({ data, sourceX, sourceY, targetX, targetY }: EdgeProps<R
         className={cn(
           'fill-none [stroke-linecap:round] [stroke-linejoin:round] transition-opacity duration-150 ease-out',
           broken ? '[stroke:var(--color-warning)] [stroke-dasharray:3_5]' : lit ? '[stroke:var(--color-primary)]' : '[stroke:var(--color-map-line)]',
-          dim ? 'opacity-10' : lit ? 'opacity-95' : 'opacity-60',
+          dim ? 'opacity-15' : lit ? 'opacity-100' : 'opacity-65',
         )}
         d={path.d}
         data-line-path={line.key}
         markerEnd={`url(#topology-arrow-${marker})`}
-        strokeWidth={(lit ? 2 : 1.5) + loadWidth(rate)}
+        strokeWidth={(lit ? 2.25 : 1.5) + loadWidth(rate)}
       />
       <path
         className='pointer-events-auto cursor-pointer fill-none [stroke-width:14] [stroke:transparent]'
         d={path.d}
         onClick={onOpen}
       />
-      {lit && <circle className='pointer-events-none fill-primary stroke-popover' cx={path.end.x - 8} cy={path.end.y} r={5} strokeWidth={2} />}
       <EdgeLabelRenderer>
         <LineLabel
           conflict={conflict}
           reorderable={data!.reorderable}
           drop={data!.drop}
-          rank={data!.rank}
           dim={dim}
           highlight={lit}
           label={label}
@@ -80,7 +78,7 @@ function RouteEdgeView({ data, sourceX, sourceY, targetX, targetY }: EdgeProps<R
           model={model}
           on={pressed}
           onClick={onOpen}
-          style={{ transform: `translate(${path.label.x}px,${path.label.y}px)` }}
+          style={{ transform: `translate(${path.label.x}px,${path.label.y}px)`, width: path.label.w }}
         />
       </EdgeLabelRenderer>
     </>
@@ -290,8 +288,15 @@ export function TopologyCanvas({
       <svg aria-hidden className='pointer-events-none absolute' height='0' width='0'>
         <defs>
           {(['line', 'warning', 'accent'] as const).map(kind => (
-            <marker id={`topology-arrow-${kind}`} key={kind} markerHeight='7' markerUnits='userSpaceOnUse' markerWidth='7' orient='auto-start-reverse' refX='7' refY='4' viewBox='0 0 8 8'>
-              <path d='M0 0.5L8 4L0 7.5z' style={{ fill: { accent: 'var(--color-primary)', line: 'var(--color-map-line)', warning: 'var(--color-warning)' }[kind] }} />
+            <marker id={`topology-arrow-${kind}`} key={kind} markerHeight='12' markerUnits='userSpaceOnUse' markerWidth='12' orient='auto' refX='10' refY='6' viewBox='0 0 12 12'>
+              <path
+                d='M3 1.5 9 6 3 10.5'
+                fill='none'
+                stroke={{ accent: 'var(--color-primary)', line: 'var(--color-map-line)', warning: 'var(--color-warning)' }[kind]}
+                strokeLinecap='round'
+                strokeLinejoin='round'
+                strokeWidth={kind === 'accent' ? 2.25 : 1.75}
+              />
             </marker>
           ))}
         </defs>

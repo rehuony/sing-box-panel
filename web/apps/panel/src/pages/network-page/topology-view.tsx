@@ -18,18 +18,19 @@ import type { CanvasMode } from './topology-tools';
 import type { RoutingDraft } from './use-routing-draft';
 import type { Box, Positions, Sheet } from './topology-layout';
 import type { Line, RoutingGraph, Walk } from './routing-graph';
-import type { NetLink, NetModel, NetworkSync, RouteFocus, TopologyPick } from './network-model';
+import type { NetModel, NetworkSync, RouteFocus, TopologyPick } from './network-model';
 
 import { ViewBar } from './view-tools';
 import { PickMenu } from './topology-menu';
+import { linksByLine } from './network-model';
 import { Card, Stub } from './topology-sheet';
 import { TopologyDock } from './topology-dock';
-import { usePlaceName } from './topology-names';
 import { TopologyPanel } from './topology-panels';
 import { TopologyCanvas } from './topology-canvas';
 import { placeNode, routeEdge } from './topology-flow';
 import { useTopologyCamera } from './use-topology-camera';
 import { useTopologyActions } from './use-topology-actions';
+import { useLineName, usePlaceName } from './topology-names';
 import { fly, land, mayLight, newLights } from './link-lights';
 import { CleanupDialog, TopologyTools } from './topology-tools';
 import { cleanWorkspace, deleteSelection, place } from './topology-workspace';
@@ -91,6 +92,7 @@ function WorkspaceView({
 }: TopologyProps) {
   const { t } = useTranslation();
   const placeName = usePlaceName();
+  const lineName = useLineName(model);
   const zoomRef = useRef<HTMLSpanElement>(null);
   const controlsRef = useRef<TopologyControls>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -152,14 +154,7 @@ function WorkspaceView({
   );
   const inspect = pick?.kind === 'node' ? pick.id : pick?.kind === 'line' ? graph.line(pick.key)?.to ?? null : route ? CLIENT : null;
   const camera = useTopologyCamera(boxRef, zoomRef, sheet, positions, inspect, !!kept);
-  const lineLinks = useMemo(() => {
-    const out = new Map<string, NetLink[]>();
-    for (const link of model.links) {
-      const key = `${graph.groupOf(link.from)?.id ?? link.from}>${graph.groupOf(link.to)?.id ?? link.to}`;
-      out.set(key, [...out.get(key) ?? [], link]);
-    }
-    return out;
-  }, [graph, model]);
+  const lineLinks = useMemo(() => linksByLine(graph, model.links), [graph, model.links]);
 
   // Only an explicit pick or a traced route lights the path.
   const lit = useMemo<Pick<Walk, 'lines' | 'places'> | null>(() => {
@@ -179,9 +174,7 @@ function WorkspaceView({
 
   const nameOf = (id: string) => placeName(graph, id);
   const lineText = (line: Line) => {
-    const carried = [...line.sets.map(set => model.sets.get(set)?.name ?? set), ...(line.rest ? [t(line.count === 1 && line.sets.length === 0 ? 'network.topology.allTraffic' : 'network.topology.restTraffic')] : [])]
-      .join(t('common.listSeparator'));
-    const text = t('network.topology.lineText', { sets: carried, target: nameOf(line.to) });
+    const text = t('network.topology.lineText', { sets: lineName(line), target: nameOf(line.to) });
     return line.sets.length > 0 && line.count > 1 ? t('network.topology.lineNth', { index: line.index + 1, text }) : text;
   };
 
@@ -654,7 +647,6 @@ function WorkspaceView({
       line, model, pressed, label: `${nameOf(line.unit)}, ${lineText(line)}`,
       course: courses.get(line.key)!,
       reorderable: line.sets.length > 0 && ordered.has(line.unit),
-      rank: !!kept || !!ranking,
       drop: ranking?.target === line.key && ranking.key !== line.key,
       links: lineLinks.get(line.key) ?? [],
       conflict: dead.has(line.key),

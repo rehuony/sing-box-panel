@@ -5,20 +5,20 @@ import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { Network, NetworkPlaces, Routing } from '@/api/api-client';
+import type { Network, NetworkPlaces } from '@/api/api-client';
 
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { useCommandSession } from '@/stores/command-session.store';
 
 import type { ListRow } from './map-list';
 import type { MapControls } from './world-map';
+import type { RoutingGraph } from './routing-graph';
 import type { Mark, Place, Spot } from './map-marks';
 import type { Focus, NetModel } from './network-model';
 import type { Aim, ListTopic, MapView, OpenList } from './map-engine';
 
 import { MapFoot } from './map-foot';
 import { MapList } from './map-list';
-import { LinkEnd } from './link-parts';
 import { WorldMap } from './world-map';
 import { NetworkPanel } from './network-panel';
 import { useNodeState } from './use-node-state';
@@ -27,8 +27,8 @@ import { Tool, ViewBar, ZoomTools } from './view-tools';
 import { cityOf, sceneAlong, sceneAround, sceneOf, SITE } from './network-model';
 import { citiesOf, gather, placesOf, reachOf, signatureOf, worstFirst } from './map-marks';
 
-/** How long the pointer rests on a mark or a line before its list opens, and off both before it closes. */
-const REST = { line: 120, off: 140, place: 60, unplaced: 0 };
+/** How long the pointer rests on a group before its list opens, and off it before it closes. */
+const REST = { off: 140, place: 60 };
 
 function topicKey(topic: ListTopic) {
   if (topic.kind === 'line') return topic.links.join();
@@ -43,7 +43,7 @@ const focusOf = ({ id, tone }: Spot): Focus => ({ id, kind: tone === 'user' ? 'u
  * lights up, and it closes as a panel does.
  */
 export function NetworkMap({
-  dark, focus, geo, model, nameOf, names, network, onFocus, onList, onNames, routing, waiting,
+  dark, focus, geo, graph, model, nameOf, names, network, onFocus, onList, onNames, waiting,
 }: {
   dark: boolean;
   focus: Focus | null;
@@ -58,7 +58,7 @@ export function NetworkMap({
   /** A list has opened, with nothing in focus. */
   onList: () => void;
   onNames: (on: boolean) => void;
-  routing: Routing | undefined;
+  graph: RoutingGraph | null;
   /** What stands in for the map until its data is there. */
   waiting: ReactNode;
 }) {
@@ -132,9 +132,11 @@ export function NetworkMap({
   );
   const pairs = useMemo(() => pairLinks(model.links, markOf), [markOf, model.links]);
 
-  // The mark or the line a list is about, whatever a zoom or a reading has made of it since.
+  // A list needs a choice. Close it if a zoom or a new reading leaves a single spot here.
+  const groupAt = (id: string) =>
+    marks.find(each => each.spots.length > 1 && each.places.some(place => place.id === id));
   const topic = list?.topic;
-  const mark = topic?.kind === 'place' ? marks.find(each => each.places.some(place => place.id === topic.place)) : undefined;
+  const mark = topic?.kind === 'place' ? groupAt(topic.place) : undefined;
   const pair = useMemo(() => {
     if (topic?.kind !== 'line') return undefined;
     const kept = new Set(topic.links);
@@ -151,9 +153,10 @@ export function NetworkMap({
     if (kept && mark?.spots.every(spot => spot.tone === 'user')) return null;
     if (kept && mark) return sceneAround(model, new Set(mark.spots.map(spot => spot.id)));
     if (kept && pair) return sceneAlong(model, new Set(pair.links.map(link => link.key)));
-    return sceneOf(model, routing, focus);
-  }, [focus, kept, mark, model, pair, routing]);
+    return sceneOf(model, graph?.plan, focus);
+  }, [focus, graph, kept, mark, model, pair]);
   const lines = useMemo(() => linesOf(pairs, markOf, scene, focus?.kind === 'trace'), [focus?.kind, markOf, pairs, scene]);
+  const detail = focus?.kind === 'selection' ? null : focus;
   const trace = focus?.kind === 'trace' ? focus.trace : undefined;
   const site = useMemo((): Mark | null => {
     if (!trace?.place || !scene?.places.has(SITE)) return null;
@@ -170,7 +173,8 @@ export function NetworkMap({
     if (kept && pair) return { lit, own: new Set(), whole: false };
     if (!focus) return null;
     if (focus.kind === 'link') return { lit, own: new Set(), whole: focus.whole === true };
-    if (focus.kind === 'trace') return { lit, own: new Set(), whole: true };
+    if (focus.kind === 'selection' && !scene) return null;
+    if (focus.kind === 'trace' || focus.kind === 'selection') return { lit, own: new Set(), whole: true };
     return { lit: new Set([...lit, focus.id]), own: new Set([focus.id]), whole: false };
   }, [focus, kept, mark, pair, scene]);
   const linkEnds = useMemo(() => {
@@ -183,7 +187,7 @@ export function NetworkMap({
 
   // What was chosen comes into sight, and again once more of it has found its place; readings move nothing. What a list
   // is about has its places already, and only parts and joins as the reader zooms.
-  const subject = kept ? topic : focus;
+  const subject = kept ? topic : trace?.target ?? focus;
   const placed = aim && !kept ? [...aim.lit].filter(id => id === SITE || markOf.has(id)).length : 0;
   const soughtRef = useRef<{ placed: number; subject: unknown }>({ placed: 0, subject: null });
   useLayoutEffect(() => {
@@ -245,26 +249,20 @@ export function NetworkMap({
   };
   const keep = (next: ListTopic, keyboard: boolean) => {
     clearTimeout(timerRef.current);
-    // What was only pointed at stays where it opened.
-    setList({ grab: keyboard, kept: true, topic: topic && topicKey(topic) === topicKey(next) ? topic : next });
+    setList({ grab: keyboard, kept: true, topic: next });
     setOrigin(next.kind === 'unplaced' ? 'unplaced' : 'map');
     onFocus(null);
     onList();
   };
-  /** The panel says all there is about a node or a user that stands alone. */
-  const told = (place: string) => {
-    const spots = marks.find(each => each.id === place)?.spots ?? [];
-    return spots.length === 1 && focus !== null && 'id' in focus && focus.id === spots[0]!.id;
-  };
   /** A list that the keyboard went into stays until it leaves. */
   const inList = () => listRef.current?.contains(document.activeElement) === true;
-  const point = (next: ListTopic | null) => {
+  const point = (place: string | null) => {
     clearTimeout(timerRef.current);
     // On a phone a list is a sheet, which a press opens.
     if (kept || phone || inList()) return;
-    const wanted = next?.kind === 'place' && told(next.place) ? null : next;
-    if (wanted ? topic && topicKey(topic) === topicKey(wanted) : !topic) return;
-    timerRef.current = setTimeout(setList, REST[wanted?.kind ?? 'off'], wanted && { grab: false, kept: false, topic: wanted });
+    const wanted = place !== null && groupAt(place);
+    if (wanted ? topic?.kind === 'place' && topic.place === place : !topic) return;
+    timerRef.current = setTimeout(setList, wanted ? REST.place : REST.off, wanted ? { grab: false, kept: false, topic: { kind: 'place', place } } : null);
   };
   const leave = () => {
     clearTimeout(timerRef.current);
@@ -274,28 +272,30 @@ export function NetworkMap({
   const rows = useMemo((): ListRow[] => {
     if (pair) {
       return pair.links.map(link => ({
-        end: <LinkEnd link={link} />, focus: { key: link.key, kind: 'link', whole: true }, id: link.key,
+        focus: { key: link.key, kind: 'link', whole: true }, id: link.key,
         name: model.nodes.get(link.from)!.name, to: model.nodes.get(link.to)!.name,
       }));
     }
     const cities = new Map(mark?.places.flatMap(place => place.spots.map(spot => [spot.id, place.city] as const)));
     return (mark?.spots ?? unplaced).map(spot => ({
-      city: cities.get(spot.id), end: spot.state, focus: focusOf(spot), id: spot.id, name: spot.name, tone: spot.tone,
+      city: cities.get(spot.id), focus: focusOf(spot), id: spot.id, name: spot.name, state: spot.state, tone: spot.tone,
     }));
   }, [mark, model.nodes, pair, unplaced]);
   let title = mark?.title ?? t('network.legend.unplaced');
   if (pair) {
     const [lead] = pair.links;
     const [from, to] = [markOf.get(lead!.from)!, markOf.get(lead!.to)!];
-    title = `${from.title} ${pair.links.every(link => markOf.get(link.from) === from) ? '→' : '⇄'} ${to.title}`;
+    title = from === to ? from.title : `${from.title} ${pair.links.every(link => markOf.get(link.from) === from) ? '→' : '⇄'} ${to.title}`;
   }
 
   const legend = useMemo(() => ({
     broken: lines.some(line => line.bad),
     cut: lines.some(line => line.cut),
-    links: lines.some(line => !line.bad && !line.path),
+    links: lines.some(line => !line.bad && !line.path && !line.preview),
+    preview: lines.some(line => line.preview),
     tones: new Set(marks.flatMap(({ spots }) => spots.map(spot => spot.tone))),
     tracing: lines.some(line => line.path),
+    traffic: lines.some(line => line.arrows),
   }), [lines, marks]);
   const refit = useCallback(() => mapRef.current?.refresh(), []);
   // The panel grows as what it shows arrives, and what it comes to cover makes room.
@@ -320,7 +320,7 @@ export function NetworkMap({
       const percent = `${Math.round(zoom * 100)}%`;
       if (zoomRef.current && zoomRef.current.textContent !== percent) zoomRef.current.textContent = percent;
     },
-    panel: focus ? (focus.kind === 'link' ? 'growing' : 'open') : null,
+    panel: detail ? (detail.kind === 'link' ? 'growing' : 'open') : null,
     phone, places, scene, site,
   };
   return (
@@ -336,7 +336,7 @@ export function NetworkMap({
       {waiting
         ? (
             // Centred in the room a panel leaves.
-            <div className={cn('absolute inset-0 flex', focus && 'max-sm:bottom-[calc(46%+4rem)] sm:right-83')}>{waiting}</div>
+            <div className={cn('absolute inset-0 flex', detail && 'max-sm:bottom-[calc(46%+4rem)] sm:right-83')}>{waiting}</div>
           )
         : (
             <WorldMap
@@ -369,15 +369,18 @@ export function NetworkMap({
               }}
               onPoint={point}
               onReach={(place) => {
-                if (place === null) leave();
-                else if (!kept && !phone) setList(told(place) ? null : { grab: false, kept: false, topic: { kind: 'place', place } });
+                if (place === null) {
+                  leave();
+                } else if (!kept && !phone) {
+                  clearTimeout(timerRef.current);
+                  setList(groupAt(place) ? { grab: false, kept: false, topic: { kind: 'place', place } } : null);
+                }
               }}
               panelRef={panelRef}
               view={view}
             >
               {open && (
                 <MapList
-                  above={open.topic.kind === 'unplaced'}
                   closeLabel={t('common.close')}
                   grab={list!.grab}
                   key={topicKey(open.topic)}
@@ -391,19 +394,20 @@ export function NetworkMap({
                   rows={rows}
                   sheet={sheet}
                   title={title}
+                  unplaced={open.topic.kind === 'unplaced'}
                 />
               )}
             </WorldMap>
           )}
-      {focus && (
+      {detail && (
         <NetworkPanel
-          focus={focus}
+          focus={detail}
           model={model}
           nameOf={nameOf}
           network={network}
           onFocus={next => (next ? onFocus(next) : close())}
           ref={panelRef}
-          routing={routing}
+          graph={graph}
         />
       )}
       <MapFoot
@@ -416,7 +420,7 @@ export function NetworkMap({
         }}
         phone={phone}
         ref={footRef}
-        sheet={phone && (focus !== null || kept)}
+        sheet={phone && (detail !== null || kept)}
         unplaced={waiting ? 0 : unplaced.length}
         unplacedOpen={kept && topic?.kind === 'unplaced'}
       >

@@ -2,8 +2,7 @@ import type { ReactNode, Ref } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
-import { ChevronUp, ExternalLink, Info } from 'lucide-react';
-import { Popover, PopoverContent, PopoverTrigger } from '@shared/components/ui/popover';
+import { ArrowDown, ArrowUp, ChevronUp } from 'lucide-react';
 import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import type { NetworkPlaces } from '@/api/api-client';
@@ -26,7 +25,9 @@ export interface Legend {
   cut: boolean;
   links: boolean;
   broken: boolean;
+  preview: boolean;
   tracing: boolean;
+  traffic: boolean;
   tones: ReadonlySet<Tone>;
 }
 
@@ -42,7 +43,7 @@ function Item({ children, mark }: { children: string; mark: ReactNode }) {
 /**
  * The map's foot: the legend at its start and the view's tools at its end.
  * Short of room the legend gives up the lines first, then takes a row of its
- * own, with what has no place and where places come from in the row above. A
+ * own, with unplaced items in the row above. A
  * phone starts there, and one too narrow for the states breaks that row. A low
  * window has no height for it, and a panel there stands over the bars.
  */
@@ -68,7 +69,7 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
   const [width, setWidth] = useState(0);
   const tones = ORDER.filter(tone => legend.tones.has(tone));
   // How much the legend gives up starts over whenever what it holds or the room it has changes.
-  const holds = [phone, t('network.legend.users'), ...tones, legend.links, legend.broken, legend.tracing, unplaced, geo?.city_release, geo?.last_error, width].join();
+  const holds = [phone, t('network.legend.users'), ...tones, legend.links, legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, geo?.city_release, geo?.last_error, width].join();
   const [fit, setFit] = useState({ holds: '', level: 0 });
   const [least, most] = phone ? [2, 3] : [0, 2];
   const level = fit.holds === holds ? fit.level : least;
@@ -96,10 +97,15 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
   }, [holds, level, most, onFit, sheet]);
 
   const states = tones.map(tone => <Item key={tone} mark={<StateMark tone={tone} />}>{t(TONE_WORD[tone])}</Item>);
+  const directions = legend.traffic && level < 3 && [
+    <Item key='out' mark={<ArrowUp aria-hidden className='size-3.5 text-[var(--color-highlight-magenta)]' />}>{t('network.route.out')}</Item>,
+    <Item key='back' mark={<ArrowDown aria-hidden className='size-3.5 text-[var(--color-highlight-cyan)]' />}>{t('network.route.back')}</Item>,
+  ];
   const lines = level > 0
     ? []
     : [
         legend.links && <Item key='link' mark={<LineMark kind='link' />}>{t('network.legend.link')}</Item>,
+        legend.preview && <Item key='preview' mark={<LineMark kind='preview' />}>{t('network.map.newLink')}</Item>,
         legend.broken && <Item key='broken' mark={<LineMark kind={legend.cut ? 'cut' : 'broken'} />}>{t('network.legend.broken')}</Item>,
         legend.tracing && <Item key='trace' mark={<LineMark kind='trace' />}>{t('network.legend.trace')}</Item>,
       ].filter(Boolean);
@@ -116,22 +122,6 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
           {`${t('network.legend.unplaced')} ${unplaced}`}
           <ChevronUp aria-hidden='true' className='size-3 text-muted-foreground' />
         </button>
-      )
-    : null;
-  // DB-IP Lite requires a link on the map that uses its results.
-  const credit = geo?.city_release
-    ? (
-        <Popover>
-          <PopoverTrigger aria-label={t('network.map.info')} className={cn(pressable, '-mx-2 px-2 text-muted-foreground aria-expanded:bg-[var(--color-hover)]')}>
-            <Info aria-hidden className='size-4' />
-          </PopoverTrigger>
-          <PopoverContent align='start' aria-label={t('network.map.info')} className='w-auto p-1' side='top' sideOffset={12}>
-            <a className='flex h-(--control-height-sm) items-center gap-2 rounded-md px-2 text-compact text-primary outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)]' href='https://db-ip.com' rel='noreferrer' target='_blank'>
-              {t('network.attribution')}
-              <ExternalLink aria-hidden className='size-3.5' />
-            </a>
-          </PopoverContent>
-        </Popover>
       )
     : null;
   const wait = geo && !geo.city_release
@@ -154,8 +144,8 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
       ]
     : []));
   const own = level >= 2;
-  const upper = groups([!own && states, !own && lines, button, credit, !own && wait]);
-  const lower = own ? groups([states, wait]) : [];
+  const upper = groups([!own && states, !own && lines, !own && directions, button, !own && wait]);
+  const lower = own ? groups([states, directions, wait]) : [];
   // A finger reaches the button a little past its bar. Whether it all fits is read as soon as its gaps are set.
   const barClass = 'min-w-0 shrink overflow-hidden px-3 text-xs text-[var(--color-text-secondary)] transition-none pointer-coarse:overflow-visible';
   return (
@@ -174,7 +164,7 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
               className={cn(
                 barClass, 'gap-4 self-start sm:[@media(max-height:500px)]:hidden',
                 // Many states share out a phone's whole width.
-                level < 3 && tones.length > 4 && 'max-sm:w-full max-sm:justify-between max-sm:gap-1',
+                level < 3 && (tones.length > 4 || directions) && 'max-sm:w-full max-sm:justify-between max-sm:gap-1',
                 level === 3 && 'h-auto w-full flex-wrap gap-x-3 gap-y-1 py-2',
               )}
               ref={legendRef}

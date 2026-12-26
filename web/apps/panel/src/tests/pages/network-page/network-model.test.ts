@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { NodeStatus } from '@/utils/fleet-summary';
 import type { Network, NetworkProbes, NetworkTrace, Routing } from '@/api/api-client';
 
+import { RoutingGraph } from '@/pages/network-page/routing-graph';
 import { testMetrics, testNode } from '@/tests/api/mock-api-client';
-import { buildModel, sceneOf, SITE } from '@/pages/network-page/network-model';
+import { buildModel, linksByLine, projectRouting, sceneOf, SITE, stepsOf } from '@/pages/network-page/network-model';
 
 function status(id: string, state: 'offline' | 'online'): NodeStatus {
   return { metrics: testMetrics, node: { ...testNode, id, name: id, state } };
@@ -42,6 +43,30 @@ function build(extra: Partial<Parameters<typeof buildModel>[0]> = {}) {
 }
 
 describe('network model', () => {
+  it('projects both ends of a draft group route, retaining readings only for matching reported pairs', () => {
+    const graph = new RoutingGraph({
+      groups: [
+        { id: 'group_a', name: 'Sources', kind: 'fleet', members: ['hk', 'jp'], mode: 'select' },
+        { id: 'group_b', name: 'Exits', kind: 'fleet', members: ['de', 'idle'], mode: 'urltest' },
+      ],
+      tables: [
+        { unit: 'client', lines: [], rest: 'group_a' },
+        { unit: 'group_a', lines: [{ sets: ['video'], target: 'group_b' }], rest: 'reject' },
+      ],
+    }, { fleet: new Map(fleet.map(({ node }) => [node.id, node])), imported: new Map() });
+    const preview = projectRouting(graph);
+    const model = build({ preview, probes: { items: [...probes.items, { ...probes.items[0]!, exit_id: 'idle' }] } });
+    expect(model.links.map(link => link.key)).toEqual(['hk>de', 'jp>de', 'hk>idle', 'jp>idle']);
+    expect(model.links[0]?.reading?.roundTripMs).toBe(42.5);
+    expect(model.links.slice(1).every(link => link.preview && !link.rate && !link.reading)).toBe(true);
+    expect(linksByLine(graph, model.links).get('group_a>group_b')).toEqual(model.links);
+    const group = sceneOf(model, graph.plan, { kind: 'selection', pick: { id: 'group_b', kind: 'node' } });
+    expect(group?.links).toEqual(new Set(['hk>de', 'jp>de', 'hk>idle', 'jp>idle']));
+    expect(group?.places).toEqual(new Set(['hk', 'jp', 'de', 'idle']));
+    expect(stepsOf(graph.traceOf(['video'])).map(step => step.target)).toEqual(['group_a', 'group_b', 'direct']);
+    expect(stepsOf(graph.traceOf([])).map(step => step.target)).toEqual(['group_a', 'reject']);
+  });
+
   it('links nodes as the network reports, breaking those offline or without a way', () => {
     const model = build();
     expect(model.links).toEqual([

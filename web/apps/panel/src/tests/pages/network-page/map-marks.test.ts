@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Tone } from '@/pages/network-page/map-marks';
 
+import { MAX_SCALE } from '@/pages/network-page/map-projection';
 import { gather, placesOf } from '@/pages/network-page/map-marks';
 
 function standing(id: string, tone: Tone, city: string, latitude: number, longitude: number) {
@@ -9,6 +10,17 @@ function standing(id: string, tone: Tone, city: string, latitude: number, longit
 }
 
 describe('marks of the map', () => {
+  it('can separate Hong Kong and Shenzhen while keeping coincident nodes together', () => {
+    const places = placesOf([
+      standing('hk-1', 'ok', 'Hong Kong', 22.32, 114.17),
+      standing('hk-2', 'off', 'Hong Kong', 22.32, 114.17),
+      standing('laptop', 'user', 'Shenzhen', 22.54, 114.06),
+    ]);
+    expect(gather(places, 700)).toHaveLength(1);
+    expect(gather(places, MAX_SCALE).map(group => group.map(place => place.city)))
+      .toEqual([['Hong Kong'], ['Shenzhen']]);
+  });
+
   it('shares one mark at a place and among places that would touch, and parts those up close', () => {
     const places = placesOf([
       standing('fiji', 'ok', 'Suva', -18.1, 178.4), standing('osaka', 'ok', 'Osaka', 34.7, 135.5),

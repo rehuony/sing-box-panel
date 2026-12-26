@@ -6,7 +6,7 @@ import { formatBytes } from '@shared/lib/telemetry-format';
 import { formatDateTime, formatRelativeTime } from '@shared/lib/format-time';
 import { AppWindow, ArrowLeft, ArrowRight, Clock, Download, Globe, Hash, LogIn, Shapes, ShieldCheck } from 'lucide-react';
 
-import type { Network, Routing } from '@/api/api-client';
+import type { Network } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { useClock } from '@/hooks/use-clock';
@@ -14,6 +14,7 @@ import { LiveRate } from '@/components/live-rate';
 import { nodeRates } from '@/utils/fleet-summary';
 import { useApiClient } from '@/api/api-client-context';
 
+import type { RoutingGraph } from './routing-graph';
 import type { Focus, NetLink, NetModel, NetNode, NetUser } from './network-model';
 
 import { StateMark } from './map-mark';
@@ -90,7 +91,7 @@ function UserPanel({ onClose, user }: { onClose: () => void; user: NetUser }) {
       <PanelHead
         mark={<StateMark tone='user' />}
         onClose={onClose}
-        place={place ? placeOf(place, language) : t('network.legend.unplaced')}
+        place={place ? placeOf(place, language) : null}
         state={t('network.map.user')}
         title={key.label}
       />
@@ -137,7 +138,7 @@ function LinkPanel({ link, model, network, onClose }: {
         {link.problem
           ? <p className='px-4 pt-2 text-compact text-[var(--color-text-secondary)]'>{t(`network.problem.${link.problem}`, { from: from.name, node: to.name })}</p>
           : null}
-        {history.data ? <LatencyChart history={history.data} label={t('network.panel.history')} now={history.dataUpdatedAt} /> : null}
+        {!link.preview && history.data ? <LatencyChart history={history.data} label={t('network.panel.history')} now={history.dataUpdatedAt} /> : null}
         {/* It has its room while it is read, so nothing moves as it arrives. */}
         {history.isPending && link.reading?.roundTripMs !== undefined ? <div className='h-21' /> : null}
         <Details className='pt-2'>
@@ -145,7 +146,9 @@ function LinkPanel({ link, model, network, onClose }: {
           {inbound ? <Detail copy={reaches} data={reaches !== undefined} icon={LogIn} label={t('network.panel.reaches')}>{reaches ?? '—'}</Detail> : null}
           {inbound ? <Detail data icon={ShieldCheck} label={t('network.panel.handshake')}>{inbound.server_name}</Detail> : null}
         </Details>
-        {from.online ? <LinkRoute back={to.online && !to.imported} entry={link.from} exit={link.to} /> : null}
+        {from.online && !link.preview && (
+          <LinkRoute back={to.online && !to.imported} entry={link.from} exit={link.to} />
+        )}
       </PanelBody>
     </>
   );
@@ -156,16 +159,16 @@ function LinkPanel({ link, model, network, onClose }: {
  * below it on phones. It is as tall as what it holds and scrolls once that
  * would reach the bars at the bottom.
  */
-export function NetworkPanel({ focus, model, nameOf, network, onFocus, ref, routing }: {
+export function NetworkPanel({ focus, graph, model, nameOf, network, onFocus, ref }: {
   /** What it shows, which the model has: the page lets go of what is gone. */
-  focus: Focus;
+  focus: Exclude<Focus, { kind: 'selection' }>;
   model: NetModel;
   /** A node's or a group's name, the client's role and direct or reject. */
   nameOf: (id: string) => string;
   network: Network | undefined;
   onFocus: (focus: Focus | null) => void;
   ref: Ref<HTMLElement>;
-  routing: Routing | undefined;
+  graph: RoutingGraph | null;
 }) {
   const close = () => onFocus(null);
   // What it shows starts at its top, whatever it showed before.
@@ -195,7 +198,7 @@ export function NetworkPanel({ focus, model, nameOf, network, onFocus, ref, rout
         onClose={close}
         onStop={id => onFocus({ id, kind: 'node' })}
         opens={id => model.nodes.has(id)}
-        splits={unit => routing?.tables.some(table => table.unit === unit && table.lines.length > 0) === true}
+        splits={unit => !!graph?.ruled(unit).length}
         trace={trace}
       />
     );

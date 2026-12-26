@@ -18,7 +18,6 @@ export type RouteEdge = Edge<{
   links: NetLink[];
   invalid: boolean;
   conflict: boolean;
-  rank: boolean;
   reorderable: boolean;
   drop: boolean;
   dim: boolean;
