@@ -232,7 +232,7 @@ export const configuration = {
     error: {
       contract: '面板返回的配置 Schema 与该核心不符。',
     },
-    failClosed: '结构化编辑器不可用',
+    failClosed: '暂时无法使用可视化编辑。{{reason}}',
     noManagedFields: '此精确版本没有可用的结构化托管集合。',
   },
   sections: '配置分区',

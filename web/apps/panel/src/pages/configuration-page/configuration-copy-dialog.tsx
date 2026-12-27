@@ -19,6 +19,7 @@ import { SearchField } from '@/components/search-field';
 import { LoadingState } from '@/components/loading-state';
 import { formatLogTimeCompact } from '@/utils/format-time';
 import { useCurrentNode } from '@/stores/current-node.store';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { RegionError, RegionState } from '@/components/region-state';
 
 import { ConfigurationDiff } from './configuration-diff';
@@ -73,6 +74,8 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
     queryFn: ({ signal }) => client.forNode(source).getConfigurationFile(signal),
     queryKey: ['configurationCopy', source],
   });
+  const nodesError = useHeldQueryError(nodes);
+  const fileError = useHeldQueryError(file, source);
   const content = file.data?.content ?? null;
 
   const savedAt = file.data?.updated_at;
@@ -90,12 +93,12 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
   let difference;
   if (!chosen) {
     difference = <ConfigurationDiffPanel><RegionState className='flex-1' icon={ArrowLeftRight} title={t('configuration.copy.choose')} /></ConfigurationDiffPanel>;
-  } else if (file.isPending) {
+  } else if (file.isPending && !fileError) {
     difference = <ConfigurationDiffPanel source={sourceLine}><LoadingState className='flex-1' fullScreen={false} label={t('configuration.copy.loading')} /></ConfigurationDiffPanel>;
   } else if (content === null) {
     difference = (
       <ConfigurationDiffPanel source={sourceLine}>
-        <RegionError className='flex-1' error={file.error} reload={() => void file.refetch()} title={t('configuration.copy.failed', { name: chosen.name })} />
+        <RegionError className='flex-1' error={fileError} reload={() => void file.refetch()} title={t('configuration.copy.failed', { name: chosen.name })} />
       </ConfigurationDiffPanel>
     );
   } else if (content === draft) {
@@ -157,10 +160,10 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
   }
 
   let list;
-  if (nodes.isPending) {
+  if (nodes.isPending && !nodesError) {
     list = <LoadingState className='flex-1' fullScreen={false} label={t('configuration.copy.loadingNodes')} />;
-  } else if (nodes.isError) {
-    list = <RegionError className='flex-1' error={nodes.error} reload={() => void nodes.refetch()} title={t('configuration.copy.nodesFailed')} />;
+  } else if (nodesError) {
+    list = <RegionError className='flex-1' error={nodesError} reload={() => void nodes.refetch()} title={t('configuration.copy.nodesFailed')} />;
   } else if (others.length === 0) {
     list = <RegionState className='flex-1' icon={Server} title={t('configuration.copy.noNodes')} />;
   } else {

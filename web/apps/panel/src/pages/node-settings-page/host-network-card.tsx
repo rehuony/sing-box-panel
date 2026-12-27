@@ -34,6 +34,7 @@ import { LoadingState } from '@/components/loading-state';
 import { SettingsCard } from '@/components/settings-field';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 import { kernelChanges } from './kernel-policy';
 import { KernelParameters } from './kernel-parameters';
@@ -157,6 +158,7 @@ export function HostNetworkCard({ node, picker, visible }: { node: FleetNode; pi
   const cache = useQueryClient();
   const options = queries.hostNetwork(client);
   const read = useQuery({ ...options, enabled: visible });
+  const readError = useHeldQueryError(read, node.id);
   const status = read.data;
   const [edits, setEdits] = useState<string | null>(null);
   const [plan, setPlan] = useState<HostNetworkPlan>();
@@ -219,8 +221,8 @@ export function HostNetworkCard({ node, picker, visible }: { node: FleetNode; pi
         picker={picker}
         title={title}
       >
-        {read.isError
-          ? <RegionError className='min-h-0 flex-1' error={read.error} reload={() => void read.refetch()} title={t('node.host.readFailed')} />
+        {readError
+          ? <RegionError className='min-h-0 flex-1' error={readError} reload={() => void read.refetch()} title={t('node.host.readFailed')} />
           : <LoadingState className='min-h-0 flex-1' label={t('node.host.loading')} fullScreen={false} />}
       </SettingsCard>
     );

@@ -31,6 +31,7 @@ import { RegionError } from '@/components/region-state';
 import { toastFailure } from '@/components/error-notice';
 import { LoadingState } from '@/components/loading-state';
 import { SettingsCard } from '@/components/settings-field';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { CardToolbar, StripAction } from '@/components/title-strip';
 
 import { contentsLabel, downloadBackup } from './panel-backup';
@@ -51,6 +52,7 @@ export function PanelBackupSettings({ children, picker }: { children: ReactNode;
   const client = useApiClient();
   const cache = useQueryClient();
   const backups = useQuery(queries.panelBackups(client));
+  const backupsError = useHeldQueryError(backups);
   const [creating, setCreating] = useState(false);
   const [restoring, setRestoring] = useState<{ backup: PanelBackupInfo | null } | null>(null);
   const [deleting, setDeleting] = useState<PanelBackupInfo | null>(null);
@@ -71,10 +73,10 @@ export function PanelBackupSettings({ children, picker }: { children: ReactNode;
   }
 
   let list: ReactNode;
-  if (backups.isPending) {
+  if (backups.isPending && !backupsError) {
     list = <LoadingState fullScreen={false} label={t('panelSettings.backupLoading')} />;
-  } else if (backups.error) {
-    list = <RegionError error={backups.error} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
+  } else if (backupsError) {
+    list = <RegionError error={backupsError} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
   } else if (items.length === 0) {
     list = (
       <Empty className='grid grid-rows-[1fr_auto_1fr] justify-items-center gap-3' role='status'>

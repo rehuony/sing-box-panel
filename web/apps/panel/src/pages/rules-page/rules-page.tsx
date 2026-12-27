@@ -16,6 +16,7 @@ import { RegionError } from '@/components/region-state';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { HostRouteDialog } from '@/components/host-route-dialog';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { DEFAULT_RULE_SET_ICON } from '@/constants/rule-set-icons';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { listsOf, ownOf, useRuleSetMatches } from '@/hooks/use-rule-set-matches';
@@ -70,6 +71,8 @@ export function RulesPage() {
   const [hosts, setHosts] = useState<string[]>([]);
   // The lists' download state changes on its own; the sets are read again while in view.
   const rules = useQuery({ ...queries.rules(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
+  const rulesError = useHeldQueryError(rules);
+  const rulesLoading = rules.isPending && !rulesError;
   const draft = useRulesDraft(rules.data);
   const fleet = useQuery(queries.fleetStatus(client));
   const routedHosts = fleet.data?.items.filter(({ node }) => node.host_tun) ?? [];
@@ -215,9 +218,9 @@ export function RulesPage() {
   if (rules.data === undefined) {
     pane = (
       <div className={card}>
-        {rules.isPending
+        {rulesLoading
           ? <SubscriptionContentState loading />
-          : <RegionError className='flex-1' error={rules.error} reload={() => void rules.refetch()} title={t('rules.loadFailed')} />}
+          : <RegionError className='flex-1' error={rulesError} reload={() => void rules.refetch()} title={t('rules.loadFailed')} />}
       </div>
     );
   } else if (set) {
@@ -281,7 +284,7 @@ export function RulesPage() {
       </TitleStrip>
       <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-3 max-md:grid-cols-1 max-md:grid-rows-[minmax(0,10.5rem)_minmax(0,1fr)]'>
         {rules.data === undefined
-          ? <div className={card}>{rules.isPending ? <SubscriptionContentState loading /> : null}</div>
+          ? <div className={card}>{rulesLoading ? <SubscriptionContentState loading /> : null}</div>
           : (
               <RuleSetRail
                 count={count}

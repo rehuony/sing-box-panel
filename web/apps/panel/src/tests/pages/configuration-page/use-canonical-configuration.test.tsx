@@ -31,6 +31,22 @@ async function mount(client: ApiClient, store = createConfigurationSessionStore(
 }
 
 describe('canonical configuration lifecycle', () => {
+  it('keeps the failure visible and lets a slow retry finish', async () => {
+    const failure = new Error('offline');
+    const retry = deferred<ConfigurationFile>();
+    const client = createMockApiClient({
+      getConfigurationFile: vi.fn().mockRejectedValueOnce(failure).mockReturnValue(retry.promise),
+    });
+    const { result } = await mount(client);
+    expect(result.current.state).toMatchObject({ status: 'error', error: failure });
+    act(() => result.current.reload());
+    act(() => result.current.reload());
+    expect(client.getConfigurationFile).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toMatchObject({ status: 'error', error: failure });
+    await act(async () => retry.resolve(initial));
+    expect(result.current.state).toMatchObject({ status: 'ready', file: initial });
+  });
+
   it('saves with the current file revision and reloads persisted content', async () => {
     let file = initial;
     const client = createMockApiClient({

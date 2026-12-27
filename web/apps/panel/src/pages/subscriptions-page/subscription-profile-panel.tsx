@@ -24,6 +24,7 @@ import { usePageVisible } from '@/hooks/use-page-visible';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { FileToolbar, StripAction, StripDivider } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { CodeEditor, EditorSearchPanel, SearchPanelHost } from '@/components/code-editor';
@@ -99,6 +100,7 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
     enabled: active && visible,
     staleTime: 5_000,
   });
+  const previewError = useHeldQueryError(preview, previewClient);
   const content = preview.data?.content;
   const sections = useMemo(() => content ? documentSections(previewClient, content) : [], [content, previewClient]);
   const extensions = useMemo(() => [
@@ -258,9 +260,9 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
               </div>
             </div>
           )
-        : preview.isPending
+        : preview.isPending && !previewError
           ? <SubscriptionContentState loading />
-          : <RegionError className='flex-1' error={preview.error} reload={() => void preview.refetch()} title={t('subscriptions.profile.previewFailed')} />}
+          : <RegionError className='flex-1' error={previewError} reload={() => void preview.refetch()} title={t('subscriptions.profile.previewFailed')} />}
       {panel && createPortal(<EditorSearchPanel findOnly host={panel} />, panel.dom)}
       <SubscriptionSettingsDialog open={settings} onClose={() => setSettings(false)} />
     </section>

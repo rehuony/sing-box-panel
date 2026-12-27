@@ -20,6 +20,7 @@ import { RegionError } from '@/components/region-state';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
 type Field = keyof SubscriptionProfileSave;
@@ -37,6 +38,7 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
   const client = useApiClient();
   const cache = useQueryClient();
   const profile = useQuery({ ...queries.profile(client), enabled: open });
+  const profileError = useHeldQueryError(profile);
   const problem = useDialogProblem<'name'>(open);
   const nameRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<SubscriptionProfileSave | null>(null);
@@ -101,9 +103,9 @@ export function SubscriptionSettingsDialog({ open, onClose }: { open: boolean; o
 
   let form;
   if (!value) {
-    form = profile.isPending
+    form = profile.isPending && !profileError
       ? <SubscriptionContentState loading />
-      : <RegionError className='flex-1' error={profile.error} reload={() => void profile.refetch()} title={t('subscriptions.profile.loadFailed')} />;
+      : <RegionError className='flex-1' error={profileError} reload={() => void profile.refetch()} title={t('subscriptions.profile.loadFailed')} />;
   } else {
     const intervals = HOURS.map(hours => ({ value: hours, label: t('subscriptions.profile.hours', { count: hours }) }));
     const resolvers = DNS.map(dns => ({ value: dns, label: t(`subscriptions.profile.dnsChoice.${dns}`) }));

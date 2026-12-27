@@ -9,6 +9,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { ApiClient } from '@/api/api-client';
 
+import { deferred } from '@/tests/deferred';
 import { ApiRequestError } from '@/api/api-client';
 import { CoresPage } from '@/pages/cores-page/cores-page';
 import { ApiClientProvider } from '@/api/api-client-context';
@@ -53,8 +54,9 @@ describe('inline version library', () => {
   ])('explains installed list errors and retries automatically (%s, %s)', async (error, reason) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      const retry = deferred<typeof testArtifacts>();
       const client = createMockApiClient({
-        listCoreArtifacts: vi.fn().mockRejectedValueOnce(error).mockResolvedValue(testArtifacts),
+        listCoreArtifacts: vi.fn().mockRejectedValueOnce(error).mockReturnValue(retry.promise),
       });
       renderCores(client);
       const region = (await screen.findByText('Could not load installed core versions')).closest<HTMLElement>('[role="status"]')!;
@@ -63,6 +65,10 @@ describe('inline version library', () => {
       expect(within(region).queryByRole('button')).not.toBeInTheDocument();
       expect(screen.queryByText('No core versions installed')).not.toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(client.listCoreArtifacts).toHaveBeenCalledTimes(2);
+      expect(region).toBeVisible();
+      expect(region).toHaveTextContent(reason);
+      await act(async () => retry.resolve(testArtifacts));
       expect(await screen.findByText(testArtifacts.items[0].exact_version)).toBeVisible();
     } finally {
       vi.useRealTimers();

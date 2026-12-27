@@ -157,8 +157,8 @@ export function ConfigurationPage() {
   const versionPlaceholder = installed.status === 'loading'
     ? t('common.loading')
     : installed.status === 'error' ? t('configuration.error.versionsUnavailable') : t('configuration.schema.noInstalledOption');
-  const visualUnavailable = invalid || installed.status === 'error'
-    || (installed.status === 'ready' && (schema.status === 'unavailable' || schema.status === 'error'));
+  const schemaBlocked = installed.status === 'ready' && (schema.status === 'unavailable' || schema.status === 'error');
+  const visualUnavailable = invalid || installed.status === 'error' || schemaBlocked;
   const editor = visualUnavailable ? 'advanced' : selectedEditor;
   // A background retry must not switch an open JSON draft back to the visual editor.
   useEffect(() => {
@@ -239,7 +239,7 @@ export function ConfigurationPage() {
               )}
             >
               <TabsList aria-label={t('configuration.sections')} className='min-w-0 flex-none @max-[24rem]:*:data-[slot=tabs-trigger]:px-1.5' variant='pill'>
-                {installed.status === 'ready' && schema.status === 'unavailable'
+                {schemaBlocked
                   ? (
                       <Tooltip>
                         <TooltipTrigger
@@ -248,7 +248,9 @@ export function ConfigurationPage() {
                           <TabsTrigger disabled value='visual'>{t('configuration.file.visual')}</TabsTrigger>
                         </TooltipTrigger>
                         <TooltipContent>
-                          {noInstalledVersions ? t('configuration.schema.noInstalledTitle') : t('configuration.schema.unsupported', { version: schemaVersion })}
+                          {schema.status === 'error'
+                            ? t('configuration.schema.failClosed', { reason: describeRequestError(schema.error) })
+                            : noInstalledVersions ? t('configuration.schema.noInstalledTitle') : t('configuration.schema.unsupported', { version: schemaVersion })}
                         </TooltipContent>
                       </Tooltip>
                     )
@@ -291,17 +293,6 @@ export function ConfigurationPage() {
                 </SelectContent>
               </Select>
             </FileToolbar>
-            {schema.status === 'error' && (
-              <div className='flex items-center gap-3 border-b px-(--configuration-inset) py-2' role='alert'>
-                <p className='m-0 min-w-0 flex-1 text-xs text-[var(--color-text-secondary)] wrap-anywhere'>
-                  {t('configuration.schema.failClosed')}
-                  :
-                  {' '}
-                  {describeRequestError(schema.error)}
-                </p>
-                <Button onClick={schema.retry} size='sm' type='button' variant='outline'>{t('shell.error.retry')}</Button>
-              </div>
-            )}
             {canonical.state.status === 'error'
               ? <div className='min-h-0 flex-1 overflow-hidden px-(--configuration-inset) pt-2'><RegionError className='h-full' error={canonical.state.error} reload={canonical.reload} title={t('configuration.error.unavailable')} /></div>
               : (

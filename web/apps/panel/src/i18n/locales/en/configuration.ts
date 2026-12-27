@@ -232,7 +232,7 @@ export const configuration = {
     error: {
       contract: 'The panel\'s configuration schema does not match this core.',
     },
-    failClosed: 'Structured editor is unavailable',
+    failClosed: 'Visual editor unavailable. {{reason}}',
     noManagedFields: 'This exact version exposes no structured managed collections.',
   },
   sections: 'Configuration sections',

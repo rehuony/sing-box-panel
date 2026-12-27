@@ -18,6 +18,7 @@ import { SearchField } from '@/components/search-field';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { HostRouteDialog } from '@/components/host-route-dialog';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { RegionError, RegionState } from '@/components/region-state';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
@@ -70,6 +71,10 @@ export function NetworkPage() {
     refetchInterval: ({ state }) => state.status === 'error' ? 10_000 : 30_000,
   });
   const tokens = useQuery({ ...queries.tokens(client), ...part });
+  const fleetError = useHeldQueryError(fleet);
+  const networkError = useHeldQueryError(network);
+  const placesError = useHeldQueryError(places);
+  const routingError = useHeldQueryError(routing);
   // The nodes measure the nodes they send traffic to every 30 seconds.
   const probes = useQuery({
     ...queries.networkProbes(client), enabled: visible, refetchInterval: visible ? 30_000 : false,
@@ -316,8 +321,8 @@ export function NetworkPage() {
   };
   let waiting: ReactNode = null;
   if (!located) {
-    waiting = places.isError && places.data === undefined
-      ? <RegionError className='flex-1' error={places.error} reload={() => void readPlaces()} title={t('network.map.loadFailed')} />
+    waiting = placesError && places.data === undefined
+      ? <RegionError className='flex-1' error={placesError} reload={() => void readPlaces()} title={t('network.map.loadFailed')} />
       : <SubscriptionContentState loading />;
   }
 
@@ -326,17 +331,17 @@ export function NetworkPage() {
     : undefined;
   let content: ReactNode;
   if (fleet.data === undefined) {
-    content = fleet.isPending
+    content = fleet.isPending && !fleetError
       ? <SubscriptionContentState loading />
-      : <RegionError className='flex-1' error={fleet.error} reload={() => void fleet.refetch()} title={t('nodes.loadFailed')} />;
+      : <RegionError className='flex-1' error={fleetError} reload={() => void fleet.refetch()} title={t('nodes.loadFailed')} />;
   } else if (network.data === undefined) {
-    content = network.isPending
+    content = network.isPending && !networkError
       ? <SubscriptionContentState loading />
-      : <RegionError className='flex-1' error={network.error} reload={() => void network.refetch()} title={t('network.edit.loadFailed')} />;
+      : <RegionError className='flex-1' error={networkError} reload={() => void network.refetch()} title={t('network.edit.loadFailed')} />;
   } else if (view === 'map' && empty) {
     content = <RegionState icon={Server} title={empty} />;
   } else if (view === 'topology' && !graph) {
-    content = <SubscriptionContentState kind='rules' loading={routing.isPending} title={t('network.edit.loadFailed')} />;
+    content = <SubscriptionContentState kind='rules' loading={routing.isPending && !routingError} title={t('network.edit.loadFailed')} />;
   } else if (view === 'map') {
     content = (
       <NetworkMap

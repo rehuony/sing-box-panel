@@ -1,8 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
-import { Button } from '@shared/components/ui/button';
 import { Slider } from '@shared/components/ui/slider';
-import { CircleAlert, Languages, RefreshCw, RotateCcw } from 'lucide-react';
+import { Languages, RefreshCw, RotateCcw } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@shared/components/ui/toggle-group';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
@@ -11,7 +10,7 @@ import type { PanelSettingsView } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
 import { FormActions } from '@/components/form-actions';
-import { RegionState } from '@/components/region-state';
+import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { usePanelSettings } from '@/stores/panel-settings.store';
 import { DEFAULT_APPEARANCE, THEME_PRESETS } from '@/theme/appearance';
@@ -330,12 +329,10 @@ function SettingsState({ error, reload }: { error: string | null; reload: () => 
       <div className={settingsSurface}>
         <SettingsCardState picker={<div className='contents' inert>{picker}</div>} title={title}>
           {error
-            ? <RegionState className='flex-1' description={error} icon={CircleAlert} title={t('panelSettings.loadFailed')} />
+            ? <RegionError className='flex-1' error={error} reload={reload} title={t('panelSettings.loadFailed')} />
             : <LoadingState className='min-h-0 flex-1' fullScreen={false} label={t('common.loading')} />}
         </SettingsCardState>
-        <div className='flex min-h-[calc(var(--control-height)+1rem+1px)] justify-end border-t px-4 py-2'>
-          {error && <Button onClick={reload} variant='outline'>{t('panelSettings.retry')}</Button>}
-        </div>
+        <div className='min-h-[calc(var(--control-height)+1rem+1px)] border-t' />
       </div>
     </div>
   );

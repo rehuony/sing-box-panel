@@ -167,7 +167,9 @@ export function CoresPage() {
   const listLoading = tab === 'installed' ? library.installedLoading : library.catalogLoading;
   const listError = tab === 'installed' ? library.error : library.catalogError;
   const refreshLabel = t(tab === 'installed' ? 'cores.refreshInstalled' : 'cores.refreshCatalog');
-  const retry = () => void (tab === 'installed' ? library.refreshInstalled() : library.refreshCatalog(false));
+  const retry = () => {
+    if (!listLoading) void (tab === 'installed' ? library.refreshInstalled() : library.refreshCatalog(false));
+  };
   const total = tab === 'installed' ? library.artifacts.length : library.catalog?.assets.length ?? 0;
   return (
     <div className='flex min-h-80 min-w-0 flex-1 flex-col [contain:size]'>
@@ -351,7 +353,7 @@ export function CoresPage() {
               </TableBody>
             </Table>
             {!count
-              ? listLoading
+              ? listLoading && !listError
                 ? <LoadingState label={t(tab === 'installed' ? 'cores.loadingInstalled' : 'cores.loadingCatalog')} fullScreen={false} />
                 : listError != null
                   ? <RegionError error={listError} reload={retry} title={t(tab === 'installed' ? 'cores.error.installed' : 'cores.error.catalog')} />

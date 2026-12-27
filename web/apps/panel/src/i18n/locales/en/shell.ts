@@ -3,7 +3,6 @@ export const shell = {
     logout: 'Sign out failed; your current session is still active',
     page: 'The panel could not be displayed.',
     reload: 'Reload',
-    retry: 'Try again',
     view: 'This view could not be loaded.',
   },
   loading: {

@@ -288,8 +288,17 @@ func TestNodeSharesTheWebPortAndLosesSessionWhenRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	host, err := service.HostNetwork(t.Context(), enrolled.NodeID, &nodeapi.Command_GetHostNetwork{GetHostNetwork: &nodeapi.GetHostNetwork{}})
-	if err != nil || !host.Online || len(host.Parameters) != 7 || host.TunActive || host.TunEnabled {
+	if err != nil || !host.Online || host.TunActive || host.TunEnabled {
 		t.Fatalf("host network after a fresh proof: %+v %v", host, err)
+	}
+	// Check that both the original settings and additional limits cross
+	// the live session without tying this test to the size of the catalog.
+	parameters := make(map[string]*nodeapi.KernelParameter)
+	for _, parameter := range host.Parameters {
+		parameters[parameter.GetKey()] = parameter
+	}
+	if parameters["net.ipv4.tcp_congestion_control"] == nil || parameters["net.core.somaxconn"].GetMinimum() != 1 {
+		t.Fatalf("missing host network settings or limits after a fresh proof: %v", host.Parameters)
 	}
 	resources := filepath.Join(nodeDir, "runtime", "resources")
 	page, err := service.Browse(t.Context(), enrolled.NodeID, fleet.PathQuery{})

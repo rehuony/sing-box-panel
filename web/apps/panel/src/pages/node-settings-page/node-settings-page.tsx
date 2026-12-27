@@ -36,6 +36,7 @@ import { MAX_TAGS, TagInput } from '@/components/tag-input';
 import { useCurrentNode } from '@/stores/current-node.store';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { settingsNavigation } from '@/components/settings-navigation';
 import { useEnrollmentDialog } from '@/stores/enrollment-dialog.store';
 import { useUnsavedChangesContext } from '@/stores/unsaved-changes.store';
@@ -367,6 +368,7 @@ export function NodeSettingsPage() {
   const node = useCurrentNode();
   const client = useApiClient();
   const settings = useQuery(queries.nodeSettings(client));
+  const settingsError = useHeldQueryError(settings, node.id);
   const network = useQuery(queries.network(client));
   const inbound = network.data?.inbounds.find(each => each.node_id === node.id);
   const items = [
@@ -423,8 +425,8 @@ export function NodeSettingsPage() {
               ? <SettingsForm key={`${settings.data.revision}:${node.name}`} node={node} picker={picker} settings={settings.data} />
               : (
                   <SettingsCardState picker={picker} title={t('node.settings.title')}>
-                    {settings.isError
-                      ? <RegionError className='min-h-0 flex-1' error={settings.error} reload={() => void settings.refetch()} title={t('node.settings.unavailable')} />
+                    {settingsError
+                      ? <RegionError className='min-h-0 flex-1' error={settingsError} reload={() => void settings.refetch()} title={t('node.settings.unavailable')} />
                       : <LoadingState className='min-h-0 flex-1' label={t('node.settings.loading')} fullScreen={false} />}
                   </SettingsCardState>
                 )}

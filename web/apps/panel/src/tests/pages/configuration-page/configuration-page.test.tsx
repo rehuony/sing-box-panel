@@ -257,6 +257,7 @@ describe('configurationPage', () => {
   });
 
   it('keeps raw editing and binary checks available after Schema verification fails', async () => {
+    const user = userEvent.setup();
     const base = await createStructuredClient();
     const contract = await base.getConfigurationSchema('core_114');
     const client = await createStructuredClient({
@@ -265,8 +266,12 @@ describe('configurationPage', () => {
     renderPage(client);
     expect(await screen.findByLabelText('sing-box configuration JSON')).toHaveAttribute('contenteditable', 'true');
     await waitFor(() => expect(client.getConfigurationSchema).toHaveBeenCalled());
-    expect(screen.getByRole('tab', { name: 'Visual editor' })).toHaveAttribute('aria-disabled', 'true');
+    const visual = screen.getByRole('tab', { name: 'Visual editor' });
+    expect(visual).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'Validate configuration' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.hover(visual.parentElement!);
+    expect(await screen.findByText(/^Visual editor unavailable\./)).toBeInTheDocument();
   });
 
   it.each(['ready', 'failed'] as const)('shows a %s validation result without launching the core', async state => {
