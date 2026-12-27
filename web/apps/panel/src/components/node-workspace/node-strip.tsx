@@ -114,7 +114,7 @@ function Rate({ direction, label, value }: { direction: TrafficDirection; label:
     <span>
       <span aria-hidden='true' className={trafficDirectionText[direction]}>{direction === 'download' ? '↓ ' : '↑ '}</span>
       <span className='sr-only'>{label}</span>
-      <span className={cn('inline-block min-w-[9ch] text-end', trafficValueText(direction, value))}>{formatRate(value, locale)}</span>
+      <span className={cn('inline-block min-w-[9ch] text-end @max-[22rem]/node-strip:min-w-[8ch]', trafficValueText(direction, value))}>{formatRate(value, locale)}</span>
     </span>
   );
 }
@@ -212,7 +212,7 @@ function StripLayout({ actions, context, node }: StripLayoutProps) {
   const { t } = useTranslation();
   return (
     <TitleStrip className='@container/node-strip [view-transition-name:node-window]' label={t('node.objectRow', { name: node.name })}>
-      <div className='flex min-w-0 items-center gap-2 @max-[37rem]/node-strip:flex-1'>
+      <div className='flex min-h-(--control-height-sm) min-w-0 items-center gap-2 @max-[37rem]/node-strip:flex-1'>
         <span className='truncate font-[family-name:var(--font-display)] text-xl font-semibold' title={node.name}>{node.name}</span>
         <NodeStateBadge
           className='@max-[62rem]/node-strip:size-5 @max-[62rem]/node-strip:px-0'
@@ -220,17 +220,11 @@ function StripLayout({ actions, context, node }: StripLayoutProps) {
           state={node.state}
         />
       </div>
-      {context === null
-        ? null
-        : (
-            <>
-              <StripDivider className='@max-[37rem]/node-strip:hidden' />
-              <div className='flex min-w-0 flex-1 items-center gap-2 overflow-x-auto font-[family-name:var(--font-data)] text-compact whitespace-nowrap [scrollbar-width:none] @max-[37rem]/node-strip:order-last @max-[37rem]/node-strip:basis-full'>
-                {context}
-              </div>
-            </>
-          )}
-      <div className='ml-auto flex shrink-0 items-center gap-1' data-slot='runtime-controls'>
+      {context !== null && <StripDivider className='@max-[37rem]/node-strip:hidden' />}
+      <div className='flex min-h-5 min-w-0 flex-1 items-center gap-2 overflow-x-auto font-[family-name:var(--font-data)] text-compact whitespace-nowrap [scrollbar-width:none] @max-[37rem]/node-strip:order-last @max-[37rem]/node-strip:basis-full @max-[22rem]/node-strip:gap-1'>
+        {context}
+      </div>
+      <div className='ml-auto flex min-h-(--control-height-sm) shrink-0 items-center gap-1 @max-[37rem]/node-strip:max-w-1/2' data-slot='runtime-controls'>
         {actions}
       </div>
     </TitleStrip>
@@ -338,8 +332,13 @@ function LiveStrip({ node }: { node: FleetNode }) {
               <Reading label={t('fleet.pane.net')} stale={reconnecting}>
                 {[
                   <Rate direction='download' key='download' label={t('telemetry.metric.download')} value={traffic.download} />,
-                  <Rate direction='upload' key='upload' label={t('telemetry.metric.upload')} value={traffic.upload} />,
-                  <span key='connections'>{t('fleet.pane.connections', { count: traffic.connections })}</span>,
+                  <span key='upload'>
+                    <Rate direction='upload' label={t('telemetry.metric.upload')} value={traffic.upload} />
+                    <span className='@max-[24rem]/node-strip:sr-only'>
+                      <span aria-hidden='true' className='text-muted-foreground'>{' · '}</span>
+                      <span>{t('fleet.pane.connections', { count: traffic.connections })}</span>
+                    </span>
+                  </span>,
                 ]}
               </Reading>
             </>

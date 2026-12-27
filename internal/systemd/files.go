@@ -69,15 +69,6 @@ func (manager *Manager[T]) managedFiles(ctx context.Context, requested Scope) (F
 		}
 		result.Files = append(result.Files, item)
 	}
-	if result.StatePath == "" && scope == ScopeSystem && result.Files[0].State == "missing" {
-		// System scope has one fixed state path. Auxiliary files remain
-		// discoverable after a failed installation or a manually removed unit.
-		for _, item := range result.Files[1:] {
-			if item.Managed {
-				result.StatePath = manager.layout.SystemStatePath
-			}
-		}
-	}
 	return result, nil
 }
 

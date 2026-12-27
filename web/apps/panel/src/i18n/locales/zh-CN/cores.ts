@@ -12,7 +12,7 @@ export const cores = {
   error: {
     configurationNotSaved: '请先在配置管理中保存 sing-box 配置，再启用或校验核心。',
     catalog: '核心目录不可用',
-    installed: '已安装制品不可用',
+    installed: '暂时无法获取已安装的核心版本',
   },
   filter: {
     search: '搜索版本',
@@ -21,7 +21,7 @@ export const cores = {
     archive: '压缩包',
     archiveFormat: '请选择 .tar.gz 或 .tgz 压缩包。',
     chooseArchive: '或点击选择文件',
-    description: '选择适用于此服务器的 Linux musl 压缩包，确认版本后导入。',
+    description: '请选择可信的 Linux musl 压缩包。核心会以节点服务的身份运行，系统服务使用 root。',
     unsupportedBuild: '请选择与服务器架构匹配的 musl 压缩包。',
     dragArchive: '拖拽压缩包到此处',
     dropArchive: '松开以选择文件',

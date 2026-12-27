@@ -78,31 +78,6 @@ func (application *Service) RuntimeHistory(
 	return result, nil
 }
 
-// NodeRuntimeTransition is one runtime transition with the node it belongs to.
-type NodeRuntimeTransition struct {
-	NodeID   string `json:"node_id"`
-	NodeName string `json:"node_name"`
-	RuntimeTransition
-}
-
-type FleetRuntimeHistoryPage struct {
-	Items []NodeRuntimeTransition `json:"items"`
-	Total int                     `json:"total"`
-}
-
-// FleetRuntimeHistory lists every node's runtime history, newest first.
-func (application *Service) FleetRuntimeHistory(ctx context.Context, filter store.FleetRuntimeHistoryFilter) (FleetRuntimeHistoryPage, error) {
-	page, err := application.database.ListFleetRuntimeTransitions(ctx, filter)
-	if err != nil {
-		return FleetRuntimeHistoryPage{}, err
-	}
-	result := FleetRuntimeHistoryPage{Items: make([]NodeRuntimeTransition, len(page.Items)), Total: page.Total}
-	for index, item := range page.Items {
-		result.Items[index] = NodeRuntimeTransition{NodeID: item.NodeID, NodeName: item.NodeName, RuntimeTransition: applicationRuntimeTransition(item.RuntimeTransition)}
-	}
-	return result, nil
-}
-
 func applicationRuntimeTransition(value store.RuntimeTransition) RuntimeTransition {
 	return RuntimeTransition{
 		ID:                 value.ID,
@@ -115,29 +90,6 @@ func applicationRuntimeTransition(value store.RuntimeTransition) RuntimeTransiti
 		OccurredAt:         value.OccurredAt,
 		UncertainSince:     store.CloneTime(value.UncertainSince),
 	}
-}
-
-type RuntimeHistoryClearResult struct {
-	Deleted int64 `json:"deleted"`
-}
-
-// ClearRuntimeHistory deletes the node's runtime history except each of its
-// instances' newest transition, the current state and where the node resumes
-// replicating, makes its dashboard read every bucket again and records one
-// entry about the node saying how many it deleted.
-func (application *Service) ClearRuntimeHistory(ctx context.Context, nodeID string) (RuntimeHistoryClearResult, error) {
-	deleted, err := application.database.ClearRuntimeTransitions(ctx, nodeID)
-	if deleted > 0 {
-		application.resetDashboardHistory(nodeID)
-	}
-	if err != nil {
-		return RuntimeHistoryClearResult{}, err
-	}
-	application.RecordEvent(LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelInfo, Code: "runtime.history.cleared", Message: "Runtime history cleared",
-		Metadata: LogMetadata(map[string]any{"node_id": nodeID, "deleted": deleted}),
-	})
-	return RuntimeHistoryClearResult{Deleted: deleted}, nil
 }
 
 // RecordRuntimeTransition stores one entry of a node's runtime history.

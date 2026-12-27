@@ -48,11 +48,13 @@ func (service *Service) receiveEvent(ctx context.Context, current *session, even
 		code, err = "node.runtime_history_failed", service.records.RecordRuntimeTransition(ctx, runtimeTransitionInput(current, body.RuntimeTransition))
 	case *nodeapi.Event_MetricsSample:
 		code, err = "node.metrics_failed", service.records.RecordNodeSample(ctx, current.nodeID, current.instanceID, nodeSample(body.MetricsSample, service.now()))
+	case *nodeapi.Event_ProbeReport:
+		code, err = "node.probes_failed", service.recordProbes(current.nodeID, body.ProbeReport)
 	}
 	if err == nil || ctx.Err() != nil {
 		return nil
 	}
-	service.recordNodeEvent(store.LogLevelWarn, code, "A node report could not be recorded", current.nodeID)
+	service.recordNodeEvent(telemetry.LogLevelWarn, code, "A node report could not be recorded", current.nodeID)
 	if opening {
 		return nodeapi.Errorf(nodeapi.CodeUnavailable, "the panel could not record the session's first state report")
 	}
@@ -84,9 +86,6 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 	if err != nil {
 		return err
 	}
-	if published {
-		service.publicationChanged(ctx)
-	}
 	if existing != nil {
 		service.seedConfiguration(ctx, current.nodeID, existing)
 	}
@@ -94,7 +93,13 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 		current.lastUpdate = last
 		service.recordUpdateReport(current.nodeID, last)
 	}
+	opening := !current.isReady()
 	current.open()
+	if published {
+		service.publicationChanged(ctx)
+	} else if opening && service.connected != nil {
+		service.connected()
+	}
 	return nil
 }
 
@@ -109,7 +114,7 @@ func (service *Service) seedConfiguration(ctx context.Context, nodeID string, ex
 	}
 	if _, err := service.configs.SeedConfigurationFile(ctx, nodeID, file.Revision,
 		existing.GetRevisionId(), string(existing.GetContent())); err == nil {
-		service.recordNodeEvent(store.LogLevelInfo, "node.configuration_seeded", "Node configuration taken from the configuration it runs", nodeID)
+		service.recordNodeEvent(telemetry.LogLevelInfo, "node.configuration_seeded", "Node configuration taken from the configuration it runs", nodeID)
 	}
 }
 
@@ -443,7 +448,26 @@ func nodeSample(sample *nodeapi.MetricsSample, now time.Time) telemetry.NodeSamp
 			ActivationBundleID: traffic.GetBundleId(), PID: int(traffic.GetPid()), ProcessStartToken: traffic.GetProcessStartToken(),
 			UploadTotal: int64(traffic.GetUploadBytes()), DownloadTotal: int64(traffic.GetDownloadBytes()),
 			Connections: int64(traffic.GetConnections()), MemoryBytes: int64(traffic.GetMemoryBytes()),
+			Links: linkBytes(traffic.GetLinks()),
 		}
+	}
+	return result
+}
+
+// linkBytes reads a sample's link counters, or none when any is malformed:
+// they only feed live rates, so the rest of the sample still counts.
+func linkBytes(links []*nodeapi.LinkCounters) map[string]telemetry.LinkBytes {
+	if len(links) == 0 || len(links) > nodeapi.MaximumExits {
+		return nil
+	}
+	result := make(map[string]telemetry.LinkBytes, len(links))
+	for _, link := range links {
+		exit := link.GetExitId()
+		if _, repeated := result[exit]; repeated || exit == "" || !boundedText(exit, nodeapi.MaximumExitIDBytes) ||
+			link.GetUploadBytes() > maximumCounter || link.GetDownloadBytes() > maximumCounter {
+			return nil
+		}
+		result[exit] = telemetry.LinkBytes{Upload: int64(link.GetUploadBytes()), Download: int64(link.GetDownloadBytes())}
 	}
 	return result
 }

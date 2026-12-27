@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/rehuony/sing-box-panel/internal/coreartifact"
@@ -29,6 +30,7 @@ var (
 
 // executor carries out panel commands with the node runtime.
 type executor struct {
+	owner    string
 	node     *service.Node
 	database *store.Store
 	// fetch streams one cached core artifact from the panel.
@@ -131,6 +133,12 @@ func (executor *executor) execute(ctx context.Context, command *nodeapi.Command)
 func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nodeapi.ResultOutcome {
 	node := executor.node
 	switch body := command.GetBody().(type) {
+	case *nodeapi.Command_GetHostNetwork, *nodeapi.Command_PreviewHostNetwork, *nodeapi.Command_ApplyHostNetwork, *nodeapi.Command_ResolveHostNetwork:
+		status, err := node.HostNetwork(ctx, executor.owner, body)
+		if err != nil {
+			return problem("host_network_failed", err.Error())
+		}
+		return &nodeapi.Result_HostNetwork{HostNetwork: status}
 	case *nodeapi.Command_CheckConfiguration:
 		if err := executor.receive(ctx, body.CheckConfiguration.GetConfiguration()); err != nil {
 			return failure(err)
@@ -180,9 +188,18 @@ func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nod
 			return failure(err)
 		}
 		return &nodeapi.Result_CoreSchema{CoreSchema: &nodeapi.CoreSchemaOutcome{Schema: schema}}
+	case *nodeapi.Command_TraceRoute:
+		route, err := host.TraceRoute(ctx, body.TraceRoute.GetHost())
+		if err != nil {
+			return failure(err)
+		}
+		return &nodeapi.Result_Route{Route: routeOutcome(route)}
 	case *nodeapi.Command_InstallCore:
 		return executor.installCore(ctx, body.InstallCore)
 	case *nodeapi.Command_UpdateNode:
+		if node != nil && node.HostNetworkStatus().GetPending() != nil {
+			return problem("host_network_failed", "Confirm or revert the pending host network trial before updating.")
+		}
 		return executor.updateNode(ctx, command.GetRequestId(), body.UpdateNode)
 	case *nodeapi.Command_RemoveCore:
 		if err := node.RemoveCoreArtifact(ctx, body.RemoveCore.GetArtifactId()); err != nil {
@@ -428,7 +445,7 @@ func pathMode(mode nodeapi.FilesystemMode) host.PathMode {
 
 func browseOutcome(page host.PathPage) *nodeapi.BrowseOutcome {
 	outcome := &nodeapi.BrowseOutcome{
-		Path: page.Path, Parent: page.Parent, RequestedPath: page.RequestedPath, Fallback: page.Fallback,
+		Root: page.Root, Path: page.Path, Parent: page.Parent, RequestedPath: page.RequestedPath, Fallback: page.Fallback,
 		Total: uint32(page.Total), Offset: uint32(page.Offset), Limit: uint32(page.Limit),
 		Items: make([]*nodeapi.FilesystemEntry, 0, len(page.Items)),
 	}
@@ -448,4 +465,19 @@ func coreLogFiles(files []corelogs.File) []*nodeapi.CoreLogFile {
 		})
 	}
 	return result
+}
+
+func routeOutcome(route host.Route) *nodeapi.RouteOutcome {
+	outcome := &nodeapi.RouteOutcome{Address: route.Address.String(), Reached: route.Reached}
+	for _, hop := range route.Hops {
+		value := &nodeapi.RouteHop{Ttl: uint32(hop.TTL), Sent: uint32(hop.Sent), Received: uint32(hop.Received)}
+		if hop.Address.IsValid() {
+			value.Address = hop.Address.String()
+		}
+		if hop.Received > 0 {
+			value.RoundTrip = durationpb.New(hop.RoundTrip)
+		}
+		outcome.Hops = append(outcome.Hops, value)
+	}
+	return outcome
 }

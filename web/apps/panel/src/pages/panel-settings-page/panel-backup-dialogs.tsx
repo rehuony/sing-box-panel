@@ -20,11 +20,11 @@ import { queries } from '@/api/queries';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { awaitRestart } from '@/components/status-line';
+import { formatLogTimeCompact } from '@/utils/format-time';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { describeRequestError } from '@/components/error-notice';
 import { usePanelSettings } from '@/stores/panel-settings.store';
 import { HeightTransition } from '@/components/height-transition';
-import { formatLogTimeCompact } from '@/utils/panel-log-presentation';
 
 import { BACKUP_CATEGORIES, categoryCount, categoryList, contentsLabel, DEFAULT_CATEGORIES, effectsLine } from './panel-backup';
 

@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react';
-
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
@@ -10,10 +8,11 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 import { IconAction } from '@/components/icon-action';
 import { ErrorNotice } from '@/components/error-notice';
+import { SearchField } from '@/components/search-field';
 import { SelectField } from '@/components/select-field';
 import { LoadingState } from '@/components/loading-state';
 import { RegionError, RegionState } from '@/components/region-state';
-import { CardToolbar, StripDivider, StripSearch } from '@/components/title-strip';
+import { CardToolbar, StripDivider } from '@/components/title-strip';
 
 import type { CoreLevel, CoreLine } from './core-log-lines';
 
@@ -43,9 +42,9 @@ CoreLogLine.displayName = 'CoreLogLine';
 
 /**
  * The node's core log: today's file follows live, earlier files read as
- * history, under a toolbar that lead, the window's tabs, starts.
+ * history, under the file and playback tools.
  */
-export function CoreLogView({ lead }: { lead: ReactNode }) {
+export function CoreLogView() {
   const { t } = useTranslation();
   const log = useCoreLogs(true);
   const [level, setLevel] = useState('');
@@ -142,47 +141,47 @@ export function CoreLogView({ lead }: { lead: ReactNode }) {
         </AlertDialogContent>
       </AlertDialog>
       <div className='relative flex min-h-80 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
-        <CardToolbar>
-          {lead}
-          <StripDivider className='max-sm:hidden' />
+        <CardToolbar className='max-sm:gap-x-1 max-sm:px-2'>
           {/* What the view shows: the file, led by whether it is live, then its level. */}
-          <div className='flex min-w-0 flex-none items-center'>
-            <Tooltip>
-              <TooltipTrigger render={(
-                <span
-                  className='inline-flex h-(--control-height-sm) w-4 flex-none items-center justify-center rounded-[var(--radius-control)] text-muted-foreground data-[state=live]:text-[var(--color-success)]'
-                  data-state={state}
-                  role='status'
-                  aria-label={t(`productLogs.${state}`)}
-                />
-              )}>
-                <i aria-hidden='true' className='size-2 rounded-full bg-current' />
-              </TooltipTrigger>
-              <TooltipContent>{t(`productLogs.${state}`)}</TooltipContent>
-            </Tooltip>
+          <div className='contents max-sm:flex max-sm:w-full max-sm:items-center max-sm:gap-1'>
+            <div className='flex min-w-0 flex-none items-center max-sm:flex-1'>
+              <Tooltip>
+                <TooltipTrigger render={(
+                  <span
+                    className='inline-flex h-(--control-height-sm) w-4 flex-none items-center justify-center rounded-[var(--radius-control)] text-muted-foreground data-[state=live]:text-[var(--color-success)]'
+                    data-state={state}
+                    role='status'
+                    aria-label={t(`productLogs.${state}`)}
+                  />
+                )}>
+                  <i aria-hidden='true' className='size-2 rounded-full bg-current' />
+                </TooltipTrigger>
+                <TooltipContent>{t(`productLogs.${state}`)}</TooltipContent>
+              </Tooltip>
+              <SelectField
+                aria-label={t('productLogs.file')}
+                className='-ms-1 max-w-56 min-w-0 flex-none max-sm:flex-1 max-sm:gap-1 max-sm:px-1'
+                disabled={mutating}
+                items={log.files.length ? log.files.map((file) => ({ value: file.name, label: `${file.name.slice(0, 10)} · ${(file.size / 1048576).toFixed(1)} MB` })) : [{ value: '', label: t('productLogs.noFiles') }]}
+                onValueChange={log.selectFile}
+                value={log.file}
+                variant='flat'
+              />
+            </div>
             <SelectField
-              aria-label={t('productLogs.file')}
-              className='-ms-1 max-w-56 min-w-0 flex-none'
-              disabled={mutating}
-              items={log.files.length ? log.files.map((file) => ({ value: file.name, label: `${file.name.slice(0, 10)} · ${(file.size / 1048576).toFixed(1)} MB` })) : [{ value: '', label: t('productLogs.noFiles') }]}
-              onValueChange={log.selectFile}
-              value={log.file}
+              active={level !== ''}
+              aria-label={t('productLogs.level')}
+              className='min-w-0 flex-none max-sm:gap-1 max-sm:px-1'
+              items={[{ value: '', label: t('productLogs.allLevels') }, ...coreLevels.map((value) => ({ value, label: value.toUpperCase() }))]}
+              onValueChange={setLevel}
+              value={level}
               variant='flat'
             />
           </div>
-          <SelectField
-            active={level !== ''}
-            aria-label={t('productLogs.level')}
-            className='min-w-0 flex-none'
-            items={[{ value: '', label: t('productLogs.allLevels') }, ...coreLevels.map((value) => ({ value, label: value.toUpperCase() }))]}
-            onValueChange={setLevel}
-            value={level}
-            variant='flat'
-          />
           <StripDivider className='max-sm:hidden' />
-          <StripSearch className='max-sm:order-last max-sm:basis-full' label={t('productLogs.search')} onValueChange={setSearch} value={search} />
+          <SearchField label={t('productLogs.search')} onValueChange={setSearch} value={search} />
           <StripDivider className='max-sm:hidden' />
-          <div className='flex items-center gap-0.5 max-sm:ms-auto' role='group' aria-label={t('productLogs.actions')}>
+          <div className='flex shrink-0 items-center gap-0.5 max-sm:ms-auto max-sm:gap-0' role='group' aria-label={t('productLogs.actions')}>
             <IconAction
               aria-pressed={canToggle && !log.paused}
               disabled={!canToggle || mutating}
@@ -205,7 +204,7 @@ export function CoreLogView({ lead }: { lead: ReactNode }) {
               <ListEnd aria-hidden='true' />
             </IconAction>
             {/* Icons named by their tooltips: the view's controls, then after a divider the file's. */}
-            <StripDivider className='mx-1' />
+            <StripDivider className='mx-1 max-sm:hidden' />
             <IconAction
               disabled={!log.file || mutating}
               label={t('productLogs.clearDescription')}

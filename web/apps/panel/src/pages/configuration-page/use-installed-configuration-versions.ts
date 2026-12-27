@@ -5,6 +5,8 @@ import type { CoreArtifact } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
+import { useRegionRetry } from '@/hooks/use-region-retry';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { installedCoreVersions } from '@/utils/installed-core-artifacts';
 import { nodePlatform, useCurrentNode } from '@/stores/current-node.store';
 
@@ -13,13 +15,16 @@ export function useInstalledConfigurationVersions() {
   const platform = nodePlatform(useCurrentNode());
   const installed = useQuery(queries.installed(client, platform));
   const runtime = useQuery(queries.runtime(client));
+  const installedError = useHeldQueryError(installed, `${client.nodeID}:${platform?.os}/${platform?.arch}`);
+  const runtimeError = useHeldQueryError(runtime, client.nodeID);
+  const error = installedError ?? runtimeError;
   const state = {
-    status: (platform && installed.isPending) || runtime.isPending
-      ? 'loading' as const
-      : installed.error || runtime.error ? 'error' as const : 'ready' as const,
+    status: error
+      ? 'error' as const
+      : (platform && installed.isPending) || runtime.isPending ? 'loading' as const : 'ready' as const,
     artifacts: installed.data ?? [],
     runtime: runtime.data ?? null,
-    error: installed.error ?? runtime.error,
+    error,
   };
   const versions = useMemo(() => installedCoreVersions(state.artifacts), [state.artifacts]);
   const artifactsByVersion = useMemo(() => {
@@ -36,5 +41,6 @@ export function useInstalledConfigurationVersions() {
     if (runtime.error) void runtime.refetch();
   }
 
-  return { ...state, artifactsByVersion, retry, versions };
+  useRegionRetry(retry, state.status === 'error');
+  return { ...state, artifactsByVersion, versions };
 }

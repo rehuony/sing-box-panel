@@ -119,7 +119,8 @@ func TestApplyStagedInstallsOneWayAndRecordsTheResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	attempt, err := fixture.apply(t, fixture.updater(), "v1.2.0")
+	// A major version change uses the very same unit install step.
+	attempt, err := fixture.apply(t, fixture.updater(), "v0.6.3")
 	if err != nil || attempt == nil || !attempt.Succeeded || attempt.Version != "v1.3.0" {
 		t.Fatalf("attempt = %+v, %v", attempt, err)
 	}

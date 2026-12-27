@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -19,6 +21,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,6 +33,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/configuration"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/app"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/httpapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/settings"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
@@ -40,45 +45,54 @@ import (
 // TestBrowserReview serves the real HTTP boundary and built web assets against
 // an isolated database for manual browser verification on development hosts.
 // It deliberately has no runtime executor: it cannot validate process lifecycle.
-// Without a seeded fleet, nodes can enroll and connect on the same port, as
-// with the real server; a seeded fleet's sessions are recorded directly, and
-// the node service would clear them when it starts.
+// Nodes can enroll and connect on the same port, as with the real server; a
+// seeded fleet's sessions are recorded directly.
 // Run with SBP_BROWSER_REVIEW=1 go test ./internal/sing-box-panel/server -run '^TestBrowserReview$' -v -timeout 30m.
 // SBP_BROWSER_NODES sets the number of share links in the uploaded source;
 // SBP_BROWSER_FLEET seeds that many fleet nodes, none with 0, in place of the
 // two default ones. Some fleet nodes run a configuration whose inbounds join
 // the subscription node pool.
+// SBP_BROWSER_SETTINGS names a panel settings file to serve with, its
+// address, administrator and data directory, in place of a temporary one on
+// 127.0.0.1:3337. The review seeds its data directory once; a later run keeps
+// what changed there and brings the seeded nodes that were online back.
 func TestBrowserReview(t *testing.T) {
 	if os.Getenv("SBP_BROWSER_REVIEW") != "1" {
 		t.Skip("opt-in browser review")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	reviewRoot := t.TempDir()
-	db, err := store.Open(ctx, filepath.Join(reviewRoot, "panel.db"))
+	configPath := os.Getenv("SBP_BROWSER_SETTINGS")
+	if configPath == "" {
+		reviewRoot := t.TempDir()
+		configuration := settings.Defaults()
+		configuration.Auth.Email = testutil.AdminEmail
+		configuration.Auth.PasswordHash = testutil.PasswordHash
+		configuration.Server.Host = "127.0.0.1"
+		configuration.Server.Port = 3337
+		configuration.Server.ExternalOrigin = "http://127.0.0.1:3337"
+		configuration.DataDir = reviewRoot
+		raw, err := json.Marshal(configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		configPath = filepath.Join(reviewRoot, "setting.json")
+		if err := settings.WriteAtomic(configPath, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configuration, err := settings.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(configuration.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, filepath.Join(configuration.DataDir, store.PanelFile))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	configuration := settings.Defaults()
-	configuration.Auth.Email = testutil.AdminEmail
-	configuration.Auth.PasswordHash = testutil.PasswordHash
-	configuration.Server.Host = "127.0.0.1"
-	configuration.Server.Port = 3337
-	configuration.Server.ExternalOrigin = "http://127.0.0.1:3337"
-	configuration.DataDir = reviewRoot
-	raw, err := json.Marshal(configuration)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configPath := filepath.Join(reviewRoot, "setting.json")
-	if err := settings.WriteAtomic(configPath, raw); err != nil {
-		t.Fatal(err)
-	}
-	configuration, err = settings.Load(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	fleetCount := -1
 	if raw := os.Getenv("SBP_BROWSER_FLEET"); raw != "" {
 		count, err := strconv.Atoi(raw)
@@ -93,6 +107,8 @@ func TestBrowserReview(t *testing.T) {
 		build.Version = reviewRelease
 	}
 	commands := app.New(db, configuration, app.Options{Build: build})
+	// The review places its nodes and keys without geolocation databases.
+	commands.Subscriptions.SetLocator(&reviewLocator{hosts: map[netip.Addr]string{}})
 	nodeCount := 10
 	if raw := os.Getenv("SBP_BROWSER_NODES"); raw != "" {
 		count, err := strconv.Atoi(raw)
@@ -101,38 +117,77 @@ func TestBrowserReview(t *testing.T) {
 		}
 		nodeCount = count
 	}
-	if fleetCount >= 0 {
-		go feedReviewFleet(ctx, commands.Telemetry, seedReviewFleet(t, db, fleetCount))
-	} else {
+	// No session outlives the run that recorded it.
+	if err := commands.Fleet.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Each run's simulated cores start anew, so their counters do too.
+	token := fmt.Sprintf("token_%d", time.Now().Unix())
+	seeded := filepath.Join(configuration.DataDir, reviewSeededFile)
+	_, err = os.Stat(seeded)
+	fresh := os.IsNotExist(err)
+	var reviewFleet []*reviewNode
+	switch {
+	case !fresh:
+		reviewFleet = reviveReviewFleet(t, db, token)
+	case fleetCount >= 0:
+		reviewFleet = seedReviewFleet(t, db, fleetCount, token)
+	default:
 		// edge-tokyo publishes its inbounds from a configuration it ran
 		// before the review server started; edge-frankfurt never connected,
 		// so node-scoped pages show its offline state.
 		testutil.PublishNode(t, db, "edge-tokyo", reviewInbounds, "tokyo.review.example.net", "")
 		testutil.CreateNode(t, db, "edge-frankfurt")
 	}
-	seedReviewSubscriptions(t, commands, nodeCount)
+	if fresh {
+		seedReviewSubscriptions(t, commands, db, nodeCount)
+		if err := os.WriteFile(seeded, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work, stopWork := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	defer func() { stopWork(); background.Wait() }()
+	if len(reviewFleet) > 0 {
+		// Nodes count traffic to the nodes the routing links them to.
+		network, err := commands.Subscriptions.Network(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range reviewFleet {
+			node.links = map[string]telemetry.LinkBytes{}
+			for _, link := range network.Links {
+				if link.From == node.id {
+					node.links[link.To] = telemetry.LinkBytes{}
+				}
+			}
+		}
+		background.Go(func() { feedReviewFleet(work, commands.Telemetry, reviewFleet, fresh) })
+	}
+	// Rule lists download and the pool follows its sources as in the panel.
+	refreshed := startSubscriptionRefresh(work, commands.Subscriptions, commands.Telemetry)
+	background.Go(func() { <-refreshed })
+	background.Go(func() { commands.RunNetworkSync(work) })
 	handler := httpapi.NewHandler(httpapi.HandlerOptions{
 		Settings: configuration, Build: build, Services: commands,
 		Assets: os.DirFS("../../../web/apps/panel/dist"),
 	})
-	listener, err := net.Listen("tcp", "127.0.0.1:3337")
+	address := net.JoinHostPort(configuration.Server.Host, strconv.Itoa(configuration.Server.Port))
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Without a seeded fleet, real nodes may connect to the review panel.
-	if fleetCount <= 0 {
-		if err := commands.Fleet.Open(ctx); err != nil {
-			t.Fatal(err)
-		}
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	defer server.Close()
 	go func() { <-ctx.Done(); _ = server.Close() }()
-	t.Log("Browser review: http://127.0.0.1:3337 (isolated database; no runtime executor)")
+	t.Logf("Browser review: http://%s%s/ (data in %s; no runtime executor)", address, configuration.Server.BasePath, configuration.DataDir)
 	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		t.Fatal(err)
 	}
 }
+
+// reviewSeededFile marks a data directory the review has seeded.
+const reviewSeededFile = "browser-review-seeded"
 
 // reviewRelease is the panel release a seeded review fleet runs against.
 const reviewRelease = "v0.9.1"
@@ -140,9 +195,11 @@ const reviewRelease = "v0.9.1"
 // reviewNode is a seeded node the review server shows online, with the
 // totals its simulated core has counted.
 type reviewNode struct {
-	id, instance     string
-	index            int
-	upload, download int64
+	id, instance, token string
+	index               int
+	upload, download    int64
+	// links is what its core moved to each exit it sends traffic out of.
+	links map[string]telemetry.LinkBytes
 }
 
 // seedReviewFleet enrolls count fleet nodes in mixed states and returns the
@@ -152,7 +209,7 @@ type reviewNode struct {
 // three tags, every eighth runs an older release, and online nodes cycle
 // through no quota, a reached quota, a nearly reached one and a comfortable
 // one.
-func seedReviewFleet(t *testing.T, database *store.Store, count int) []*reviewNode {
+func seedReviewFleet(t *testing.T, database *store.Store, count int, token string) []*reviewNode {
 	t.Helper()
 	ctx, now := t.Context(), time.Now().UTC()
 	regions := []string{"hk", "jp", "sg", "us", "de", "uk"}
@@ -209,7 +266,7 @@ func seedReviewFleet(t *testing.T, database *store.Store, count int) []*reviewNo
 		}); err != nil {
 			t.Fatal(err)
 		}
-		report, summary := reviewReport(index, now)
+		report, summary := reviewReport(index, now, token)
 		if index%3 == 0 {
 			publishReviewConfiguration(t, database, id, report, &summary)
 		}
@@ -229,20 +286,62 @@ func seedReviewFleet(t *testing.T, database *store.Store, count int) []*reviewNo
 				t.Fatal(err)
 			}
 		}
-		online = append(online, &reviewNode{id: id, instance: "instance_" + session, index: index})
+		online = append(online, &reviewNode{id: id, instance: "instance_" + session, token: token, index: index})
+	}
+	return online
+}
+
+// reviveReviewFleet brings the seeded nodes that were online back for a new
+// run: each gets a new session and reports its last state with the core
+// started now under token. A seeded node keeps its seeded instance, which
+// gives its index; a real node that enrolled since has its own.
+func reviveReviewFleet(t *testing.T, database *store.Store, token string) []*reviewNode {
+	t.Helper()
+	ctx, now := t.Context(), time.Now().UTC()
+	nodes, err := database.Nodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var online []*reviewNode
+	for _, node := range nodes {
+		var number int
+		if _, err := fmt.Sscanf(node.InstanceID, "instance_session_review_%d", &number); err != nil || node.StateReport == nil {
+			continue
+		}
+		report := &nodeapi.StateReport{}
+		if err := proto.Unmarshal(node.StateReport, report); err != nil {
+			t.Fatal(err)
+		}
+		if running := report.GetRuntime().GetRunning(); running != nil {
+			running.ProcessStartToken, running.StartedAt = token, timestamppb.New(now)
+		}
+		encoded, err := proto.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := strings.TrimPrefix(node.InstanceID, "instance_")
+		if err := database.RecordNodeSession(ctx, node.ID, node.PublicKey, store.NodeSession{
+			ID: session, InstanceID: node.InstanceID, OS: node.OS, Arch: node.Arch, BuildVersion: node.BuildVersion, SeenAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.RecordNodeStateReport(ctx, node.ID, session, encoded, node.Report, now); err != nil {
+			t.Fatal(err)
+		}
+		online = append(online, &reviewNode{id: node.ID, instance: node.InstanceID, token: token, index: number - 1})
 	}
 	return online
 }
 
 // reviewReport is what an online review node reports: a running core, or
 // every tenth a stopped one, under one of two core versions.
-func reviewReport(index int, now time.Time) (*nodeapi.StateReport, store.NodeReport) {
+func reviewReport(index int, now time.Time, token string) (*nodeapi.StateReport, store.NodeReport) {
 	core, bundle := "1.13.19", fmt.Sprintf("bundle_review_%03d", index+1)
 	if index%3 == 1 {
 		core = "1.12.8"
 	}
 	runtime := &nodeapi.RuntimeStatus{ObservationState: "running", AppliedBundleId: bundle, DesiredRunning: true, Running: &nodeapi.RunningCore{
-		Pid: int64(1000 + index), ProcessStartToken: "token", ExactCoreVersion: core, CoreArtifactId: "artifact",
+		Pid: int64(1000 + index), ProcessStartToken: token, ExactCoreVersion: core, CoreArtifactId: "artifact",
 		ActivationBundleId: bundle, StartedAt: timestamppb.New(now.Add(-time.Duration(index*97) * time.Minute)),
 	}}
 	if index%10 == 6 {
@@ -259,10 +358,11 @@ func reviewReport(index int, now time.Time) (*nodeapi.StateReport, store.NodeRep
 
 // feedReviewFleet sends every online review node a sample every five
 // seconds: host load that reaches the warning and danger thresholds on some
-// nodes, and, while the core runs, traffic at the node's own rate. The first
-// two samples count each quota's share, so quotas read reached, nearly
-// reached or comfortable.
-func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*reviewNode) {
+// nodes, and, while the core runs, traffic at the node's own rate. On a fresh
+// seed the first two samples count each quota's share, so quotas read
+// reached, nearly reached or comfortable; a revived fleet's counters start
+// from nothing, so what earlier runs counted stays as it was.
+func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*reviewNode, fresh bool) {
 	sample := func(node *reviewNode, at time.Time) {
 		cpu, load, memory, disk := float64(node.index*37%100), float64(node.index%9)/2, uint64(8<<30), uint64(64<<30)
 		memoryUsed, diskUsed := memory*uint64(node.index*53%100)/100, disk*uint64(node.index*71%100)/100
@@ -272,15 +372,19 @@ func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*r
 		}}
 		if node.index%10 != 6 {
 			value.Traffic = &telemetry.NodeTraffic{
-				ActivationBundleID: fmt.Sprintf("bundle_review_%03d", node.index+1), PID: 1000 + node.index, ProcessStartToken: "token",
+				ActivationBundleID: fmt.Sprintf("bundle_review_%03d", node.index+1), PID: 1000 + node.index, ProcessStartToken: node.token,
 				UploadTotal: node.upload, DownloadTotal: node.download, Connections: int64(node.index * 3 % 200), MemoryBytes: 64 << 20,
+				Links: maps.Clone(node.links),
 			}
 		}
 		_ = records.RecordNodeSample(ctx, node.id, node.instance, value)
 	}
-	start := time.Now().Add(-3 * time.Minute)
 	for _, node := range nodes {
-		sample(node, start)
+		if !fresh {
+			sample(node, time.Now())
+			continue
+		}
+		sample(node, time.Now().Add(-3*time.Minute))
 		switch node.index % 10 {
 		case 0:
 			node.download = 1288 << 20
@@ -303,6 +407,12 @@ func feedReviewFleet(ctx context.Context, records *telemetry.Service, nodes []*r
 				rate := int64(node.index%7+1) << 17
 				node.download += rate * 5
 				node.upload += rate * 5 / 3
+				for exit, moved := range node.links {
+					share := int64(len(exit)%3 + 1)
+					moved.Download += rate * 5 * share / 4
+					moved.Upload += rate * 5 * share / 12
+					node.links[exit] = moved
+				}
 				sample(node, at)
 			}
 		}
@@ -345,8 +455,8 @@ func publishReviewConfiguration(t *testing.T, database *store.Store, id string, 
 
 // seedReviewSubscriptions uploads a source of linkCount share links across
 // the supported protocols, with an unnamed link and a filter that drops
-// expired ones, and a channel with two strategy groups over the pool.
-func seedReviewSubscriptions(t *testing.T, services app.Services, linkCount int) {
+// expired ones, rule sets with every kind of target, and a key.
+func seedReviewSubscriptions(t *testing.T, services app.Services, database *store.Store, linkCount int) {
 	t.Helper()
 	ctx := t.Context()
 	regions := []string{"🇭🇰 Hong Kong", "🇯🇵 Tokyo", "🇸🇬 Singapore", "🇺🇸 Los Angeles", "🇩🇪 Frankfurt"}
@@ -399,35 +509,149 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, linkCount int)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := []map[string]string{}
-	auto := []map[string]string{}
+	imported := []string{}
 	for _, node := range pool.Items {
-		if node.Origin.SourceID == source.ID && len(auto) < 4 {
-			auto = append(auto, map[string]string{"kind": "node", "id": node.ID})
-		}
-		if node.Origin.Kind == "inbound" || len(proxy) < 6 {
-			proxy = append(proxy, map[string]string{"kind": "node", "id": node.ID})
+		if node.Origin.SourceID == source.ID {
+			imported = append(imported, node.ID)
 		}
 	}
-	proxy = append([]map[string]string{{"kind": "group", "id": "auto"}}, append(proxy, map[string]string{"kind": "builtin", "id": "direct"})...)
-	config, err := json.Marshal(map[string]any{
-		"incompatible_nodes": "skip",
-		"groups": []any{
-			map[string]any{"id": "proxy", "name": "Proxy", "enabled": true, "type": "select", "members": proxy},
-			map[string]any{"id": "auto", "name": "Auto", "enabled": true, "type": "url-test", "members": auto},
-		},
-		"routes": []any{
-			map[string]any{"id": "google", "enabled": true, "rule": map[string]any{"kind": "domain_suffix", "value": "google.com"}, "exit": map[string]any{"kind": "group", "id": "proxy"}},
-			map[string]any{"id": "lan", "enabled": true, "rule": map[string]any{"kind": "ip_cidr", "value": "192.168.0.0/16"}, "exit": map[string]any{"kind": "direct"}},
-		},
-		"default_exit": map[string]any{"kind": "group", "id": "proxy"},
-	})
+	current, err := services.Subscriptions.Rules(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := services.Subscriptions.CreateSubscriptionChannel(ctx, subscription.CreateSubscriptionChannelRequest{
-		Name: "Review channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true,
-	}); err != nil {
+	line := func(kind, value string) subscription.RuleLine { return subscription.RuleLine{Kind: kind, Value: value} }
+	sets := []subscription.RuleSet{
+		{Name: "广告拦截", Icon: "shield", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:category-ads-all")}},
+		{Name: "AI 服务", Icon: "sparkles", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:openai"), line(subscription.LineList, "geosite:anthropic"),
+			line(subscription.LineDomainSuffix, "gemini.google.com")}},
+		{Name: "局域网", Icon: "house", Lines: []subscription.RuleLine{line(subscription.LineIPCIDR, "192.168.0.0/16"), line(subscription.LineDomainSuffix, "lan")}},
+		{Name: "流媒体", Icon: "film", Lines: []subscription.RuleLine{line(subscription.LineList, "geosite:netflix"), line(subscription.LineDomainKeyword, "youtube")}},
+		{Name: "开发者", Icon: "github", Lines: []subscription.RuleLine{line(subscription.LineDomainSuffix, "github.com"),
+			line(subscription.LineDomainSuffix, "githubusercontent.com")}},
+	}
+	rules, err := services.Subscriptions.SaveRules(ctx, subscription.SaveRulesRequest{Sets: sets, ExpectedUpdatedAt: current.UpdatedAt})
+	if err != nil {
 		t.Fatal(err)
 	}
+	ads, ai, lan, streaming, developer := rules.Sets[0].ID, rules.Sets[1].ID, rules.Sets[2].ID, rules.Sets[3].ID, rules.Sets[4].ID
+	// The client rejects ads, keeps the LAN direct, sends streaming to a
+	// group of imported nodes and the rest to the first fleet node that
+	// publishes, which keeps AI and sends developer sites to another fleet
+	// node.
+	entry, exit := "", ""
+	for _, node := range pool.Items {
+		if id := node.Origin.NodeID; id != "" && id != entry {
+			if entry == "" {
+				entry = id
+			} else {
+				exit = id
+				break
+			}
+		}
+	}
+	routing := subscription.SaveRoutingRequest{Groups: []subscription.RoutingGroup{}, Tables: []subscription.RoutingTable{}}
+	client := subscription.RoutingTable{Unit: subscription.UnitClient, Lines: []subscription.RoutingLine{
+		{Target: subscription.TargetReject, Sets: []string{ads}}, {Target: subscription.TargetDirect, Sets: []string{lan}},
+	}, Rest: subscription.TargetDirect}
+	if len(imported) > 1 {
+		routing.Groups = append(routing.Groups, subscription.RoutingGroup{ID: "group_streaming", Name: "流媒体出口", Kind: subscription.GroupImported,
+			Mode: subscription.GroupURLTest, Members: imported[:2]})
+		client.Lines = append(client.Lines, subscription.RoutingLine{Target: "group_streaming", Sets: []string{streaming}})
+	}
+	if entry != "" {
+		client.Rest = entry
+		table := subscription.RoutingTable{Unit: entry, Lines: []subscription.RoutingLine{{Target: subscription.TargetDirect, Sets: []string{ai}}},
+			Rest: subscription.TargetDirect}
+		if exit != "" {
+			table.Lines = append(table.Lines, subscription.RoutingLine{Target: exit, Sets: []string{developer}})
+		}
+		routing.Tables = append(routing.Tables, table)
+	}
+	routing.Tables = append([]subscription.RoutingTable{client}, routing.Tables...)
+	saved, err := services.Subscriptions.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing.ExpectedUpdatedAt = saved.UpdatedAt
+	if _, err := services.Subscriptions.SaveRouting(ctx, routing); err != nil {
+		t.Fatal(err)
+	}
+	// Keys last downloaded from three places, which the network map shows as users.
+	for index, label := range []string{"Review phone", "Review laptop", "Review tablet"} {
+		key, err := services.Subscriptions.CreateSubscriptionToken(ctx, subscription.CreateSubscriptionTokenRequest{Label: label})
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := fmt.Sprintf("198.51.100.%d", 23+index*22)
+		if err := database.RecordSubscriptionTokenUse(ctx, key.Metadata.ID, time.Now().UTC(), 4096, address, store.SubscriptionFormatSingBox); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// reviewLocator places the review fleet, its imported nodes and its keys'
+// downloads in the cities their names and addresses stand for, under
+// networks from the documentation range, without geolocation databases.
+type reviewLocator struct {
+	mu    sync.Mutex
+	hosts map[netip.Addr]string
+}
+
+func reviewPlace(city, cityZH, country, countryZH, code string, latitude, longitude float64, asn uint) geo.Place {
+	return geo.Place{
+		CountryCode: code, Country: geo.Names{"en": country, "zh-CN": countryZH}, City: geo.Names{"en": city, "zh-CN": cityZH},
+		Latitude: latitude, Longitude: longitude, ASN: asn, Organization: "Review Transit " + code,
+	}
+}
+
+var reviewRegions = map[string]geo.Place{
+	"hk": reviewPlace("Hong Kong", "香港", "Hong Kong", "香港", "HK", 22.32, 114.17, 64500),
+	"jp": reviewPlace("Tokyo", "东京", "Japan", "日本", "JP", 35.68, 139.69, 64501),
+	"sg": reviewPlace("Singapore", "新加坡", "Singapore", "新加坡", "SG", 1.35, 103.82, 64502),
+	"us": reviewPlace("Los Angeles", "洛杉矶", "United States", "美国", "US", 34.05, -118.24, 64503),
+	"de": reviewPlace("Frankfurt", "法兰克福", "Germany", "德国", "DE", 50.11, 8.68, 64504),
+	"uk": reviewPlace("London", "伦敦", "United Kingdom", "英国", "GB", 51.51, -0.13, 64505),
+}
+
+var reviewUsers = map[string]geo.Place{
+	"198.51.100.23": reviewPlace("Shanghai", "上海", "China", "中国", "CN", 31.23, 121.47, 64506),
+	"198.51.100.45": reviewPlace("Shenzhen", "深圳", "China", "中国", "CN", 22.54, 114.06, 64507),
+	"198.51.100.67": reviewPlace("Vancouver", "温哥华", "Canada", "加拿大", "CA", 49.28, -123.12, 64508),
+}
+
+func (locator *reviewLocator) Address(_ context.Context, host string) (netip.Addr, bool) {
+	if address, err := netip.ParseAddr(host); err == nil {
+		return address, true
+	}
+	sum := sha256.Sum256([]byte(host))
+	address := netip.AddrFrom4([4]byte{198, 18, sum[0], sum[1]})
+	locator.mu.Lock()
+	locator.hosts[address] = host
+	locator.mu.Unlock()
+	return address, true
+}
+
+func (locator *reviewLocator) Locate(address netip.Addr) (geo.Place, bool) {
+	if place, ok := reviewUsers[address.String()]; ok {
+		return place, true
+	}
+	regions := []string{"hk", "jp", "sg", "us", "de", "uk"}
+	if raw := address.As4(); raw[0] == 203 && raw[1] == 0 && raw[2] == 113 {
+		return reviewRegions[regions[(int(raw[3])-1)%len(regions)]], true
+	}
+	locator.mu.Lock()
+	host := locator.hosts[address]
+	locator.mu.Unlock()
+	var number int
+	if _, err := fmt.Sscanf(host, "node-%d.review", &number); err == nil {
+		return reviewRegions[regions[(number-1)%5]], true
+	}
+	if region, ok := reviewRegions[strings.SplitN(host, "-", 2)[0]]; ok {
+		return region, true
+	}
+	return geo.Place{}, false
+}
+
+func (locator *reviewLocator) Status() geo.Status {
+	return geo.Status{CityRelease: "2026-12", ASNRelease: "2026-12"}
 }

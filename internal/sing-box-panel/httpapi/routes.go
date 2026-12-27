@@ -69,7 +69,6 @@ var routes = []route{
 	{http.MethodGet, "/fleet/stream", "streamFleetStatus", accessSession, (*Handler).streamFleetStatus},
 	{http.MethodPost, "/fleet/commands", "runFleetCommand", accessSession, (*Handler).fleetCommands},
 	{http.MethodGet, "/fleet/commands/{commandId}", "followFleetCommand", accessSession, withPathValue("commandId", (*Handler).followFleetCommand)},
-	{http.MethodGet, "/fleet/runtime/history", "listFleetRuntimeHistory", accessSession, (*Handler).fleetRuntimeHistory},
 	{http.MethodGet, "/nodes", "listNodes", accessSession, (*Handler).listNodes},
 	{http.MethodPost, "/nodes", "createNode", accessSession, (*Handler).createNode},
 	{http.MethodGet, "/nodes/{nodeId}", "getNode", accessSession, withPathValue("nodeId", (*Handler).getNode)},
@@ -79,6 +78,11 @@ var routes = []route{
 	{http.MethodDelete, "/nodes/{nodeId}/enrollment", "cancelNodeEnrollment", accessSession, withPathValue("nodeId", (*Handler).cancelNodeEnrollment)},
 	{http.MethodGet, "/nodes/{nodeId}/settings", "getNodeSettings", accessNode, (*Handler).nodeSettings},
 	{http.MethodPut, "/nodes/{nodeId}/settings", "saveNodeSettings", accessNode, (*Handler).saveNodeSettings},
+	{http.MethodGet, "/nodes/{nodeId}/host-network", "getHostNetwork", accessNode, (*Handler).hostNetwork},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/preview", "previewHostNetwork", accessNode, (*Handler).previewHostNetwork},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/apply", "applyHostNetwork", accessNode, hostNetworkTransition("apply")},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/confirm", "confirmHostNetwork", accessNode, hostNetworkTransition("confirm")},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/cancel", "cancelHostNetwork", accessNode, hostNetworkTransition("cancel")},
 	{http.MethodPost, "/nodes/{nodeId}/update", "updateNodeRelease", accessNode, (*Handler).updateNodeRelease},
 
 	{http.MethodGet, "/nodes/{nodeId}/filesystem/entries", "listFilesystemEntries", accessNode, (*Handler).listFilesystemEntries},
@@ -100,7 +104,6 @@ var routes = []route{
 	{http.MethodPost, "/nodes/{nodeId}/core/import", "importCoreArtifact", accessNode, (*Handler).importCore},
 	{http.MethodGet, "/nodes/{nodeId}/core/status", "getCoreRuntimeStatus", accessNode, (*Handler).coreRuntimeStatus},
 	{http.MethodGet, "/nodes/{nodeId}/core/runtime/history", "getCoreRuntimeHistory", accessNode, (*Handler).coreRuntimeHistory},
-	{http.MethodDelete, "/nodes/{nodeId}/core/runtime/history", "clearCoreRuntimeHistory", accessNode, (*Handler).clearCoreRuntimeHistory},
 	{http.MethodPost, "/nodes/{nodeId}/core/check", "checkStartupArtifact", accessNode, (*Handler).checkStartup},
 	{http.MethodPost, "/nodes/{nodeId}/core/start", "startCoreRuntime", accessNode, runtimeLifecycle("start")},
 	{http.MethodPost, "/nodes/{nodeId}/core/stop", "stopCoreRuntime", accessNode, runtimeLifecycle("stop")},
@@ -121,41 +124,30 @@ var routes = []route{
 	{http.MethodGet, "/nodes/{nodeId}/traffic/periods/{periodId}", "getTrafficPeriod", accessNode, withPathValue("periodId", (*Handler).getTrafficPeriod)},
 	{http.MethodGet, "/traffic/status", "getTrafficStatus", accessSession, (*Handler).trafficStatus},
 
-	{http.MethodGet, "/logs", "listLogs", accessSession, (*Handler).listDurableLogs},
-	{http.MethodDelete, "/logs", "clearLogs", accessSession, (*Handler).clearDurableLogs},
-	{http.MethodGet, "/logs/stream", "streamLogs", accessSession, (*Handler).streamDurableLogs},
-	{http.MethodGet, "/logs/panel", "listPanelLogs", accessSession, (*Handler).listPanelLogs},
-	{http.MethodGet, "/logs/usage", "getLogUsage", accessSession, (*Handler).logUsage},
-	{http.MethodGet, "/logs/{logId}", "getLog", accessSession, withPathValue("logId", (*Handler).getDurableLog)},
-	{http.MethodDelete, "/logs/{logId}", "deleteLog", accessSession, withPathValue("logId", (*Handler).deleteDurableLog)},
-
 	{http.MethodGet, "/subscription/nodes", "listSubscriptionNodes", accessSession, (*Handler).listSubscriptionNodes},
 	{http.MethodPut, "/subscription/node-order", "setSubscriptionNodeOrder", accessSession, (*Handler).setSubscriptionNodeOrder},
 	{http.MethodGet, "/subscription/nodes/{nodeId}", "getSubscriptionNode", accessSession, withPathValue("nodeId", (*Handler).getSubscriptionNode)},
 	{http.MethodPut, "/subscription/nodes/{nodeId}", "updateSubscriptionNode", accessSession, withPathValue("nodeId", (*Handler).updateSubscriptionNode)},
 
-	{http.MethodGet, "/subscription/users", "listSubscriptionUsers", accessSession, (*Handler).listSubscriptionUsers},
-	{http.MethodPost, "/subscription/users", "createSubscriptionUser", accessSession, (*Handler).createSubscriptionUser},
-	{http.MethodGet, "/subscription/users/{userId}", "getSubscriptionUser", accessSession, withPathValue("userId", (*Handler).getSubscriptionUser)},
-	{http.MethodPut, "/subscription/users/{userId}", "updateSubscriptionUser", accessSession, withPathValue("userId", (*Handler).updateSubscriptionUser)},
-	{http.MethodDelete, "/subscription/users/{userId}", "deleteSubscriptionUser", accessSession, withPathValue("userId", (*Handler).deleteSubscriptionUser)},
-	{http.MethodGet, "/subscription/users/{userId}/grants", "getSubscriptionUserGrants", accessSession, withPathValue("userId", (*Handler).getSubscriptionUserGrants)},
-	{http.MethodPut, "/subscription/users/{userId}/grants", "replaceSubscriptionUserGrants", accessSession, withPathValue("userId", (*Handler).replaceSubscriptionUserGrants)},
+	{http.MethodGet, "/rules", "getRules", accessSession, (*Handler).getRules},
+	{http.MethodPut, "/rules", "saveRules", accessSession, (*Handler).saveRules},
+	{http.MethodGet, "/rules/match", "matchRule", accessSession, (*Handler).matchRule},
+	{http.MethodGet, "/rules/lists/entries", "getRuleListEntries", accessSession, (*Handler).getRuleListEntries},
+	{http.MethodPost, "/rules/lists/refresh", "refreshRuleLists", accessSession, (*Handler).refreshRuleLists},
+	{http.MethodGet, "/routing", "getRouting", accessSession, (*Handler).getRouting},
+	{http.MethodPut, "/routing", "saveRouting", accessSession, (*Handler).saveRouting},
 
-	{http.MethodGet, "/subscription/channels", "listSubscriptionChannels", accessSession, (*Handler).listSubscriptionChannels},
-	{http.MethodPost, "/subscription/channels", "createSubscriptionChannel", accessSession, (*Handler).createSubscriptionChannel},
-	{http.MethodPut, "/subscription/channel-order", "setSubscriptionChannelOrder", accessSession, (*Handler).setSubscriptionChannelOrder},
-	{http.MethodGet, "/subscription/channels/{channelId}", "getSubscriptionChannel", accessSession, withPathValue("channelId", (*Handler).getSubscriptionChannel)},
-	{http.MethodPut, "/subscription/channels/{channelId}", "updateSubscriptionChannel", accessSession, withPathValue("channelId", (*Handler).updateSubscriptionChannel)},
-	{http.MethodDelete, "/subscription/channels/{channelId}", "deleteSubscriptionChannel", accessSession, withPathValue("channelId", (*Handler).deleteSubscriptionChannel)},
-	{http.MethodPost, "/subscription/channels/{channelId}/preview", "previewSubscriptionChannel", accessSession, withPathValue("channelId", (*Handler).previewSubscriptionChannel)},
+	{http.MethodGet, "/network", "getNetwork", accessSession, (*Handler).getNetwork},
+	{http.MethodPut, "/network/inbounds/{nodeId}", "updateNetworkInbound", accessSession, withPathValue("nodeId", (*Handler).updateNetworkInbound)},
+	{http.MethodGet, "/network/places", "getNetworkPlaces", accessSession, (*Handler).getNetworkPlaces},
+	{http.MethodGet, "/network/probes", "getNetworkProbes", accessSession, (*Handler).getNetworkProbes},
+	{http.MethodGet, "/network/probes/history", "getNetworkProbeHistory", accessSession, (*Handler).getNetworkProbeHistory},
+	{http.MethodGet, "/network/trace", "traceNetwork", accessSession, (*Handler).traceNetwork},
+	{http.MethodGet, "/network/route", "traceNetworkLink", accessSession, (*Handler).traceNetworkLink},
 
-	{http.MethodGet, "/subscription/rule-sets", "listSubscriptionRuleSets", accessSession, (*Handler).listSubscriptionRuleSets},
-	{http.MethodPost, "/subscription/rule-sets", "createSubscriptionRuleSet", accessSession, (*Handler).createSubscriptionRuleSet},
-	{http.MethodPut, "/subscription/rule-set-order", "setSubscriptionRuleSetOrder", accessSession, (*Handler).setSubscriptionRuleSetOrder},
-	{http.MethodGet, "/subscription/rule-sets/{ruleSetId}", "getSubscriptionRuleSet", accessSession, withPathValue("ruleSetId", (*Handler).getSubscriptionRuleSet)},
-	{http.MethodPut, "/subscription/rule-sets/{ruleSetId}", "updateSubscriptionRuleSet", accessSession, withPathValue("ruleSetId", (*Handler).updateSubscriptionRuleSet)},
-	{http.MethodDelete, "/subscription/rule-sets/{ruleSetId}", "deleteSubscriptionRuleSet", accessSession, withPathValue("ruleSetId", (*Handler).deleteSubscriptionRuleSet)},
+	{http.MethodGet, "/subscription/profile", "getSubscriptionProfile", accessSession, (*Handler).getSubscriptionProfile},
+	{http.MethodPut, "/subscription/profile", "saveSubscriptionProfile", accessSession, (*Handler).saveSubscriptionProfile},
+	{http.MethodGet, "/subscription/preview", "previewSubscription", accessSession, (*Handler).previewSubscription},
 
 	{http.MethodGet, "/subscription/sources", "listSubscriptionSources", accessSession, (*Handler).listSubscriptionSources},
 	{http.MethodPost, "/subscription/sources", "createSubscriptionSource", accessSession, (*Handler).createSubscriptionSource},
@@ -177,7 +169,8 @@ var routes = []route{
 	{http.MethodPost, "/subscription/tokens/{tokenId}/enable", "enableSubscriptionToken", accessSession, subscriptionTokenEnabled(true)},
 	{http.MethodPost, "/subscription/tokens/{tokenId}/disable", "disableSubscriptionToken", accessSession, subscriptionTokenEnabled(false)},
 
-	{http.MethodGet, "/sub/{token}/{channelId}", "downloadSubscription", accessDownload, nil},
+	{http.MethodGet, "/sub/{token}", "downloadSubscription", accessDownload, nil},
+	{http.MethodGet, "/sub/{token}/rules/{file}", "downloadRuleSet", accessDownload, nil},
 }
 
 // serveOperation serves a /api/v1 request, given as the path below /api/v1.
@@ -204,7 +197,7 @@ func (handler *Handler) serveOperation(w http.ResponseWriter, request *http.Requ
 
 // matchRoute selects the route for a path below /api/v1 and sets its path
 // values on request. The path that matches with the most literal segments
-// wins whatever the method, so /logs/panel is never read as a log ID: a
+// wins whatever the method, so a literal segment is never read as an ID: a
 // method that path lacks is not allowed rather than routed elsewhere.
 func matchRoute(request *http.Request, contractPath string) (route, bool, bool) {
 	segments := strings.Split(strings.TrimPrefix(contractPath, "/"), "/")

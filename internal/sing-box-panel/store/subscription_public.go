@@ -10,24 +10,26 @@ import (
 	"time"
 )
 
-// PublicSubscriptionState is one point-in-time authorization and publication
-// view: the key and its user, the channel, the rule sets it routes by and
-// the pool nodes it may publish, read in one transaction.
+// PublicSubscriptionState is one point-in-time view of what a key
+// receives: the key, the configuration, the rule sets, the remote lists'
+// contents, the routing, the fleet and the pool, read in one transaction.
 type PublicSubscriptionState struct {
 	TokenID string
-	UserID  string
 	// TokenExpiresAt is when the key expires, nil when it never does.
 	TokenExpiresAt *time.Time
-	Channel        SubscriptionChannel
-	// RuleSets are the rule sets the channel's exit rules route by, without
-	// their channels.
-	RuleSets []SubscriptionRuleSet
-	// Pool is the pool in its saved order, only the user's granted nodes for
-	// a user-scoped key.
-	Pool []SubscriptionPoolNode
+	Profile        SubscriptionProfile
+	Rules          Rules
+	// Lists are the remote lists the rule sets name, with their content.
+	Lists   []RuleList
+	Routing Routing
+	// Nodes is every fleet node, ordered by name.
+	Nodes []NetworkNode
+	Pool  []SubscriptionPoolNode
+	// Link credentials are loaded only for network planning, never for public downloads.
+	Inbounds []NetworkInbound
 }
 
-// ErrNoAppliedBundle means there is nothing to publish: the pool is empty.
+// ErrNoAppliedBundle means the empty pool has no policy to publish.
 var ErrNoAppliedBundle = errors.New("no applied configuration is available")
 
 // NodePublication is one node's applied configuration, the input of its
@@ -87,14 +89,9 @@ func loadNodePublications(ctx context.Context, tx *sql.Tx) ([]NodePublication, e
 	return publications, rows.Err()
 }
 
-// LoadPublicSubscriptionState authenticates the token and assembles its
-// channel and pool in one consistent SQLite read.
-func (s *Store) LoadPublicSubscriptionState(
-	ctx context.Context,
-	tokenSHA256 string,
-	channelID string,
-	at time.Time,
-) (PublicSubscriptionState, error) {
+// LoadPublicSubscriptionState authenticates the key and reads what it
+// receives in one consistent SQLite read.
+func (s *Store) LoadPublicSubscriptionState(ctx context.Context, tokenSHA256 string, at time.Time) (PublicSubscriptionState, error) {
 	digest, err := normalizeTokenDigest(tokenSHA256)
 	if err != nil {
 		return PublicSubscriptionState{}, err
@@ -103,23 +100,12 @@ func (s *Store) LoadPublicSubscriptionState(
 	if err != nil {
 		return PublicSubscriptionState{}, err
 	}
-	if err := validateSubscriptionID(channelID, "channel"); err != nil {
-		return PublicSubscriptionState{}, ErrSubscriptionChannelNotFound
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return PublicSubscriptionState{}, fmt.Errorf("begin public subscription read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	var state PublicSubscriptionState
-	token, err := scanSubscriptionToken(tx.QueryRowContext(ctx, `SELECT
-            t.id, t.user_id, t.label, t.token_sha256, t.enabled, t.expires_at, t.revoked_at,
-            t.successful_request_count, t.body_response_count, t.bytes_served,
-            t.last_used_at, t.created_at, t.download_limit
-        FROM subscription_tokens AS t
-        LEFT JOIN subscription_users AS u ON u.id = t.user_id
-        WHERE t.token_sha256 = ? AND (t.user_id IS NULL OR u.enabled = 1)`, digest))
+	token, err := scanSubscriptionToken(tx.QueryRowContext(ctx, `SELECT `+subscriptionTokenColumns+` FROM subscription_tokens WHERE token_sha256 = ?`, digest))
 	if errors.Is(err, sql.ErrNoRows) {
 		return PublicSubscriptionState{}, ErrSubscriptionTokenNotFound
 	}
@@ -129,8 +115,8 @@ func (s *Store) LoadPublicSubscriptionState(
 	if !token.Active(at) {
 		return PublicSubscriptionState{}, ErrSubscriptionTokenInactive
 	}
-	state.TokenID, state.UserID, state.TokenExpiresAt = token.ID, token.UserID, token.ExpiresAt
-	if err := loadSubscriptionPublicationState(ctx, tx, &state, channelID, true); err != nil {
+	state := PublicSubscriptionState{TokenID: token.ID, TokenExpiresAt: token.ExpiresAt}
+	if err := loadPublicationState(ctx, tx, &state); err != nil {
 		return PublicSubscriptionState{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -139,33 +125,36 @@ func (s *Store) LoadPublicSubscriptionState(
 	return state, nil
 }
 
-// LoadSubscriptionPreviewState assembles the same view as a public request,
-// starting from an administrator-selected enabled user, or none for the
-// channel itself, instead of a token.
-func (s *Store) LoadSubscriptionPreviewState(ctx context.Context, userID, channelID string) (PublicSubscriptionState, error) {
-	if userID != "" {
-		if err := validateSubscriptionID(userID, "user"); err != nil {
-			return PublicSubscriptionState{}, ErrSubscriptionUserNotFound
-		}
-	}
-	if err := validateSubscriptionID(channelID, "channel"); err != nil {
-		return PublicSubscriptionState{}, ErrSubscriptionChannelNotFound
-	}
+// LoadSubscriptionPreviewState reads the same view as a key's download,
+// without a key.
+func (s *Store) LoadSubscriptionPreviewState(ctx context.Context) (PublicSubscriptionState, error) {
+	return s.loadPreview(ctx, false, false)
+}
+
+// LoadNetworkState includes the node-only inputs in the same read as the routing.
+func (s *Store) LoadNetworkState(ctx context.Context, withLists bool) (PublicSubscriptionState, error) {
+	return s.loadPreview(ctx, true, withLists)
+}
+
+func (s *Store) loadPreview(ctx context.Context, network, withLists bool) (PublicSubscriptionState, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return PublicSubscriptionState{}, fmt.Errorf("begin subscription preview read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var state PublicSubscriptionState
-	if userID != "" {
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM subscription_users WHERE id = ? AND enabled = 1`, userID).Scan(&state.UserID); errors.Is(err, sql.ErrNoRows) {
-			return PublicSubscriptionState{}, ErrSubscriptionUserNotFound
-		} else if err != nil {
+	if err := loadPublicationState(ctx, tx, &state); err != nil {
+		return PublicSubscriptionState{}, err
+	}
+	if network {
+		if state.Inbounds, err = readNetworkInbounds(ctx, tx); err != nil {
 			return PublicSubscriptionState{}, err
 		}
 	}
-	if err := loadSubscriptionPublicationState(ctx, tx, &state, channelID, false); err != nil {
-		return PublicSubscriptionState{}, err
+	if withLists {
+		if state.Lists, err = readRuleListContents(ctx, tx); err != nil {
+			return PublicSubscriptionState{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return PublicSubscriptionState{}, fmt.Errorf("commit subscription preview read: %w", err)
@@ -173,52 +162,58 @@ func (s *Store) LoadSubscriptionPreviewState(ctx context.Context, userID, channe
 	return state, nil
 }
 
-func loadSubscriptionPublicationState(
-	ctx context.Context,
-	tx *sql.Tx,
-	state *PublicSubscriptionState,
-	channelID string,
-	publicDelivery bool,
-) error {
-	var err error
-	state.Channel, err = getSubscriptionChannel(ctx, tx, channelID)
-	if errors.Is(err, ErrSubscriptionChannelNotFound) || err == nil && publicDelivery && !state.Channel.Enabled {
-		return ErrSubscriptionChannelNotFound
+// PublicRuleSetState is what a key's rule set download needs: the set and
+// the remote lists' contents.
+type PublicRuleSetState struct {
+	Set   RuleSet
+	Lists []RuleList
+}
+
+// LoadPublicRuleSet authenticates the key without counting a download and
+// reads one rule set with the remote lists it names.
+func (s *Store) LoadPublicRuleSet(ctx context.Context, tokenSHA256, ruleSetID string, at time.Time) (PublicRuleSetState, error) {
+	if _, err := s.FindActiveSubscriptionToken(ctx, tokenSHA256, at); err != nil {
+		return PublicRuleSetState{}, err
 	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return PublicRuleSetState{}, fmt.Errorf("begin rule set read: %w", err)
 	}
-	state.RuleSets, err = loadSubscriptionRuleSets(ctx, tx,
-		`WHERE id IN (SELECT rule_set_id FROM subscription_channel_routes WHERE channel_id = ?) ORDER BY id`, channelID)
+	defer func() { _ = tx.Rollback() }()
+	rules, err := readRules(ctx, tx)
 	if err != nil {
-		return err
+		return PublicRuleSetState{}, err
 	}
-	pool, err := loadSubscriptionPool(ctx, tx)
-	if err != nil {
-		return err
-	}
-	// Management preview can validate a draft before the pool has nodes;
-	// public delivery has nothing to publish.
-	if publicDelivery && len(pool) == 0 {
-		return ErrNoAppliedBundle
-	}
-	if state.UserID == "" {
-		state.Pool = pool
-		return nil
-	}
-	granted, err := loadSubscriptionUserGrants(ctx, tx, state.UserID)
-	if err != nil {
-		return err
-	}
-	allowed := make(map[string]bool, len(granted))
-	for _, id := range granted {
-		allowed[id] = true
-	}
-	state.Pool = []SubscriptionPoolNode{}
-	for _, node := range pool {
-		if allowed[node.ID] {
-			state.Pool = append(state.Pool, node)
+	var state PublicRuleSetState
+	found := false
+	for _, set := range rules.Sets {
+		if set.ID == ruleSetID {
+			state.Set, found = set, true
 		}
 	}
-	return nil
+	if !found {
+		return PublicRuleSetState{}, ErrRuleSetNotFound
+	}
+	if state.Lists, err = readRuleListContents(ctx, tx); err != nil {
+		return PublicRuleSetState{}, err
+	}
+	return state, tx.Commit()
+}
+
+func loadPublicationState(ctx context.Context, tx *sql.Tx, state *PublicSubscriptionState) error {
+	var err error
+	if state.Profile, err = readSubscriptionProfile(ctx, tx); err != nil {
+		return err
+	}
+	if state.Rules, err = readRules(ctx, tx); err != nil {
+		return err
+	}
+	if state.Routing, err = readRouting(ctx, tx); err != nil {
+		return err
+	}
+	if state.Nodes, err = readNetworkNodes(ctx, tx); err != nil {
+		return err
+	}
+	state.Pool, err = loadSubscriptionPool(ctx, tx)
+	return err
 }

@@ -26,6 +26,7 @@ var DefaultCoreLogPolicy = corelogs.Policy{RetentionDays: 7, MaxFileBytes: 32 <<
 
 // Options supplies a Node's collaborators.
 type Options struct {
+	Panel PanelLink
 	// DataDir holds installed cores, runtime files and core logs.
 	DataDir string
 	// Events receives operation outcomes and runtime events; nil discards
@@ -35,6 +36,7 @@ type Options struct {
 
 // Node runs the node's sing-box runtime.
 type Node struct {
+	panel          PanelLink
 	coreLogsMu     sync.Mutex
 	coreLogs       *corelogs.Files
 	artifacts      ArtifactInstaller
@@ -61,6 +63,7 @@ func New(database *store.Store, options Options) (*Node, error) {
 	}
 	return &Node{
 		database:   database,
+		panel:      options.Panel,
 		dataDir:    options.DataDir,
 		events:     options.Events,
 		publicIP:   host.NewPublicIPDetector(),

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/app"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
@@ -24,8 +23,8 @@ func enforceRetention(ctx context.Context, services app.Services) error {
 	if err != nil {
 		if ctx.Err() == nil {
 			records.RecordEvent(telemetry.LogRecordRequest{
-				Source: store.LogSourcePanel, Level: store.LogLevelError,
-				Code: "records.retention_failed", Message: "Expired records could not be deleted",
+				Level: telemetry.LogLevelError,
+				Code:  "records.retention_failed", Message: "Expired records could not be deleted",
 				Metadata: telemetry.LogMetadata(map[string]any{}),
 			})
 		}
@@ -33,8 +32,8 @@ func enforceRetention(ctx context.Context, services app.Services) error {
 	}
 	if deleted.TrafficSamples+deleted.RuntimeTransitions+revisions > 0 {
 		records.RecordEvent(telemetry.LogRecordRequest{
-			Source: store.LogSourcePanel, Level: store.LogLevelInfo,
-			Code: "records.retention_enforced", Message: "Expired records were deleted",
+			Level: telemetry.LogLevelInfo,
+			Code:  "records.retention_enforced", Message: "Expired records were deleted",
 			Metadata: telemetry.LogMetadata(map[string]any{
 				"traffic_samples": deleted.TrafficSamples, "runtime_transitions": deleted.RuntimeTransitions,
 				"configuration_revisions": revisions,

@@ -16,19 +16,17 @@ import (
 
 // MergeEffects are the records a restore of some categories changes in the
 // categories it keeps, so that every reference still holds. They follow the
-// schema's own rules: what refers to a removed record goes with it, and an
-// exit that named a removed pool node falls back.
+// schema's own rules: what refers to a removed record goes with it, and the
+// routing lets go of a node that is gone.
 type MergeEffects struct {
 	// PoolNodes are pool nodes published from fleet nodes that are gone.
 	PoolNodes int `json:"pool_nodes"`
-	// ExitRules are exit rules whose rule set is gone.
-	ExitRules int `json:"exit_rules"`
-	// RejectedExits are exit rules whose exit node is gone; they reject.
-	RejectedExits int `json:"rejected_exits"`
-	// DirectExits are channels whose final exit node is gone; they go direct.
-	DirectExits int `json:"direct_exits"`
-	// Grants are users' grants of pool nodes that are gone.
-	Grants int `json:"grants"`
+	// RejectedLines are routing lines whose node is gone; their traffic is
+	// rejected.
+	RejectedLines int `json:"rejected_lines"`
+	// DirectRests retains the wire name for defaults whose target is gone.
+	// Like other missing destinations these now reject.
+	DirectRests int `json:"direct_rests"`
 	// HistoryNodes are nodes that are gone whose records go with them.
 	HistoryNodes int `json:"history_nodes"`
 }
@@ -37,10 +35,12 @@ type MergeEffects struct {
 const stagedSchema = "staged"
 
 // effectsQuery counts MergeEffects with each category read from the schema
-// it would come from: nodes, subscriptions, rule sets, keys and history, in
-// that order. Planning reads the current and staged databases side by side;
-// merging reads the merged database alone.
-func effectsQuery(nodes, subscriptions, ruleSets, keys, history string) string {
+// it would come from: nodes, subscriptions, rule sets and history, in that
+// order; keys refer to nothing outside their category. A routing target that
+// is neither a place of its own nor a group names a node. Planning reads the
+// current and staged databases side by side; merging reads the merged
+// database alone.
+func effectsQuery(nodes, subscriptions, ruleSets, history string) string {
 	var historyNodes []string
 	for _, table := range historyTables {
 		historyNodes = append(historyNodes, "SELECT node_id FROM "+history+"."+table)
@@ -48,25 +48,33 @@ func effectsQuery(nodes, subscriptions, ruleSets, keys, history string) string {
 	return fmt.Sprintf(`WITH gone AS (
     SELECT id FROM %[2]s.subscription_nodes
      WHERE node_id IS NOT NULL AND node_id NOT IN (SELECT id FROM %[1]s.nodes)
+),
+present AS (
+    SELECT id FROM %[1]s.nodes
+    UNION SELECT id FROM %[2]s.subscription_nodes WHERE source_id IS NOT NULL
+),
+tables AS (
+    SELECT t.value AS value FROM %[3]s.routing AS r, json_each(r.document, '$.tables') AS t
+),
+lines AS (
+    SELECT json_extract(l.value, '$.target') AS target FROM tables, json_each(tables.value, '$.lines') AS l
+),
+rests AS (
+    SELECT json_extract(value, '$.rest') AS target FROM tables
 )
 SELECT
     (SELECT count(*) FROM gone),
-    (SELECT count(*) FROM %[2]s.subscription_channel_routes
-      WHERE rule_set_id IS NOT NULL AND rule_set_id NOT IN (SELECT id FROM %[3]s.subscription_rule_sets)),
-    (SELECT count(*) FROM %[2]s.subscription_channel_routes
-      WHERE exit_node_id IN (SELECT id FROM gone)
-        AND (rule_set_id IS NULL OR rule_set_id IN (SELECT id FROM %[3]s.subscription_rule_sets))),
-    (SELECT count(*) FROM %[2]s.subscription_channels WHERE default_exit_node_id IN (SELECT id FROM gone)),
-    (SELECT count(*) FROM %[4]s.subscription_user_grants
-      WHERE node_id IN (SELECT id FROM gone) OR node_id NOT IN (SELECT id FROM %[2]s.subscription_nodes)),
-    (SELECT count(*) FROM (%[6]s) WHERE node_id NOT IN (SELECT id FROM %[1]s.nodes))`,
-		nodes, subscriptions, ruleSets, keys, history, strings.Join(historyNodes, " UNION "))
+    (SELECT count(*) FROM lines WHERE target NOT IN ('direct', 'reject') AND substr(target, 1, 6) <> 'group_'
+        AND target NOT IN (SELECT id FROM present)),
+    (SELECT count(*) FROM rests WHERE target NOT IN ('direct', 'reject') AND substr(target, 1, 6) <> 'group_'
+        AND target NOT IN (SELECT id FROM present)),
+    (SELECT count(*) FROM (%[4]s) WHERE node_id NOT IN (SELECT id FROM %[1]s.nodes))`,
+		nodes, subscriptions, ruleSets, strings.Join(historyNodes, " UNION "))
 }
 
 func countEffects(ctx context.Context, db queryRower, query string) (MergeEffects, error) {
 	var effects MergeEffects
-	err := db.QueryRowContext(ctx, query).Scan(&effects.PoolNodes, &effects.ExitRules, &effects.RejectedExits,
-		&effects.DirectExits, &effects.Grants, &effects.HistoryNodes)
+	err := db.QueryRowContext(ctx, query).Scan(&effects.PoolNodes, &effects.RejectedLines, &effects.DirectRests, &effects.HistoryNodes)
 	return effects, err
 }
 
@@ -98,7 +106,7 @@ func PlanMerge(ctx context.Context, dataDir, stageDir string, categories []Categ
 		return MergeEffects{}, fmt.Errorf("attach the staged database: %w", err)
 	}
 	from := sourceOf(categories)
-	return countEffects(ctx, db, effectsQuery(from(CategoryNodes), from(CategorySubscriptions), from(CategoryRuleSets), from(CategoryKeys), from(CategoryHistory)))
+	return countEffects(ctx, db, effectsQuery(from(CategoryNodes), from(CategorySubscriptions), from(CategoryRuleSets), from(CategoryHistory)))
 }
 
 // ErrMergeInconsistent is a merge that would leave a reference without its
@@ -165,20 +173,16 @@ func MergeSnapshot(ctx context.Context, dataDir, stageDir string, categories []C
 			}
 		}
 	}
-	if effects, err = countEffects(ctx, tx, effectsQuery("main", "main", "main", "main", "main")); err != nil {
+	if effects, err = countEffects(ctx, tx, effectsQuery("main", "main", "main", "main")); err != nil {
 		return MergeEffects{}, err
 	}
 	repairs := []string{
 		`CREATE TEMP TABLE restore_gone_pool AS
              SELECT id FROM subscription_nodes WHERE node_id IS NOT NULL AND node_id NOT IN (SELECT id FROM nodes)`,
-		`DELETE FROM subscription_channel_members WHERE node_id IN (SELECT id FROM temp.restore_gone_pool)`,
-		`DELETE FROM subscription_user_grants
-          WHERE node_id IN (SELECT id FROM temp.restore_gone_pool) OR node_id NOT IN (SELECT id FROM subscription_nodes)`,
-		// Its trigger releases the exits that named each removed pool node.
 		`DELETE FROM subscription_nodes WHERE id IN (SELECT id FROM temp.restore_gone_pool)`,
 		`DROP TABLE temp.restore_gone_pool`,
-		`DELETE FROM subscription_channel_routes
-          WHERE rule_set_id IS NOT NULL AND rule_set_id NOT IN (SELECT id FROM subscription_rule_sets)`,
+		// A routing restored apart from the fleet or the pool may name nodes
+		// it never held; it lets them go when it is read.
 	}
 	for _, table := range historyTables {
 		repairs = append(repairs, `DELETE FROM `+table+` WHERE node_id NOT IN (SELECT id FROM nodes)`)

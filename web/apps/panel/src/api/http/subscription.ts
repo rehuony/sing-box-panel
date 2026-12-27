@@ -2,13 +2,22 @@ import type { HttpApiContext } from './shared';
 import type {
   ApiClient,
   CreatedSubscriptionToken,
-  SubscriptionChannel,
-  SubscriptionChannelList,
+  Network,
+  NetworkInbound,
+  NetworkLinkRoute,
+  NetworkPlaces,
+  NetworkProbeHistory,
+  NetworkProbes,
+  NetworkTrace,
+  Routing,
+  RuleListEntries,
+  RuleListStatus,
+  RuleMatches,
+  Rules,
   SubscriptionNodeDetail,
   SubscriptionNodeList,
   SubscriptionPreview,
-  SubscriptionRuleSet,
-  SubscriptionRuleSetList,
+  SubscriptionProfile,
   SubscriptionSource,
   SubscriptionSourceList,
   SubscriptionSourcePreview,
@@ -22,70 +31,72 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
     baseUrl, buildQuery, fetcher, quoteETag, request, writeHeaders, writeJSONHeaders,
   } = context;
   return {
-    listSubscriptionChannels(signal) {
-      return request<SubscriptionChannelList>(fetcher, `${baseUrl}/subscription/channels`, { method: 'GET', signal });
+    getRules(signal) {
+      return request<Rules>(fetcher, `${baseUrl}/rules`, { method: 'GET', signal });
     },
-    setSubscriptionChannelOrder(ids, signal) {
-      return request<void>(fetcher, `${baseUrl}/subscription/channel-order`, {
-        method: 'PUT', body: JSON.stringify({ ids }), headers: writeJSONHeaders(), signal,
+    saveRules(input, updatedAt, signal) {
+      return request<Rules>(fetcher, `${baseUrl}/rules`, {
+        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
       });
     },
-    getSubscriptionChannel(channelID, signal) {
-      return request<SubscriptionChannel>(
-        fetcher,
-        `${baseUrl}/subscription/channels/${encodeURIComponent(channelID)}`,
-        { method: 'GET', signal },
+    matchRule(target, signal) {
+      return request<RuleMatches>(fetcher, `${baseUrl}/rules/match${buildQuery({ target })}`, { method: 'GET', signal });
+    },
+    getRuleListEntries(source, signal) {
+      return request<RuleListEntries>(fetcher, `${baseUrl}/rules/lists/entries${buildQuery({ source })}`, { method: 'GET', signal });
+    },
+    async refreshRuleLists(sources, signal) {
+      const result = await request<{ lists: RuleListStatus[] }>(fetcher, `${baseUrl}/rules/lists/refresh`, {
+        method: 'POST', body: JSON.stringify({ sources }), headers: writeJSONHeaders(), signal,
+      });
+      return result.lists;
+    },
+    getRouting(signal) {
+      return request<Routing>(fetcher, `${baseUrl}/routing`, { method: 'GET', signal });
+    },
+    saveRouting(input, updatedAt, signal) {
+      return request<Routing>(fetcher, `${baseUrl}/routing`, {
+        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
+      });
+    },
+    getNetwork(signal) {
+      return request<Network>(fetcher, `${baseUrl}/network`, { method: 'GET', signal });
+    },
+    getNetworkPlaces(signal, exits) {
+      const query = buildQuery({ exits: exits?.join(',') });
+      return request<NetworkPlaces>(fetcher, `${baseUrl}/network/places${query}`, { method: 'GET', signal });
+    },
+    getNetworkProbes(signal) {
+      return request<NetworkProbes>(fetcher, `${baseUrl}/network/probes`, { method: 'GET', signal });
+    },
+    traceNetworkLink(entryNodeID, exitID, direction, signal) {
+      return request<NetworkLinkRoute>(
+        fetcher, `${baseUrl}/network/route${buildQuery({ direction, entry_node_id: entryNodeID, exit_id: exitID })}`, { method: 'GET', signal },
       );
     },
-    createSubscriptionChannel(input, signal) {
-      return request<SubscriptionChannel>(
-        fetcher,
-        `${baseUrl}/subscription/channels`,
-        {
-          method: 'POST',
-          body: JSON.stringify(input),
-          headers: writeJSONHeaders(),
-          signal,
-        },
+    getNetworkProbeHistory(entryNodeID, exitID, signal) {
+      return request<NetworkProbeHistory>(
+        fetcher, `${baseUrl}/network/probes/history${buildQuery({ entry_node_id: entryNodeID, exit_id: exitID })}`, { method: 'GET', signal },
       );
     },
-    updateSubscriptionChannel(channelID, input, updatedAt, signal) {
-      return request<SubscriptionChannel>(
-        fetcher,
-        `${baseUrl}/subscription/channels/${encodeURIComponent(channelID)}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify(input),
-          headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }),
-          signal,
-        },
-      );
+    traceNetwork(target, signal) {
+      return request<NetworkTrace>(fetcher, `${baseUrl}/network/trace${buildQuery({ target })}`, { method: 'GET', signal });
     },
-    deleteSubscriptionChannel(channelID, updatedAt, signal) {
-      return request<void>(
-        fetcher,
-        `${baseUrl}/subscription/channels/${encodeURIComponent(channelID)}`,
-        {
-          method: 'DELETE',
-          headers: writeHeaders({ 'If-Match': quoteETag(updatedAt) }),
-          signal,
-        },
-      );
+    updateNetworkInbound(nodeID, input, signal) {
+      return request<NetworkInbound>(fetcher, `${baseUrl}/network/inbounds/${encodeURIComponent(nodeID)}`, {
+        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders(), signal,
+      });
     },
-    async previewSubscriptionChannel(channelID, userID, signal, draft) {
-      const preview = await request<SubscriptionPreview>(
-        fetcher,
-        `${baseUrl}/subscription/channels/${encodeURIComponent(channelID)}/preview`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ user_id: userID, draft }),
-          headers: writeJSONHeaders(),
-          signal,
-        },
-      );
-      // OpenAPI format: byte is Base64 on the wire; the UI contract exposes UTF-8 text.
-      const bytes = Uint8Array.from(atob(preview.result.content), value => value.charCodeAt(0));
-      return { ...preview, result: { ...preview.result, content: new TextDecoder('utf-8', { fatal: true }).decode(bytes) } };
+    getSubscriptionProfile(signal) {
+      return request<SubscriptionProfile>(fetcher, `${baseUrl}/subscription/profile`, { method: 'GET', signal });
+    },
+    saveSubscriptionProfile(input, updatedAt, signal) {
+      return request<SubscriptionProfile>(fetcher, `${baseUrl}/subscription/profile`, {
+        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
+      });
+    },
+    previewSubscription(subscriptionClient, signal) {
+      return request<SubscriptionPreview>(fetcher, `${baseUrl}/subscription/preview${buildQuery({ client: subscriptionClient })}`, { method: 'GET', signal });
     },
     listSubscriptionNodes(signal) {
       return request<SubscriptionNodeList>(fetcher, `${baseUrl}/subscription/nodes`, { method: 'GET', signal });
@@ -101,29 +112,6 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
     updateSubscriptionNode(id, input, updatedAt, signal) {
       return request<SubscriptionNodeDetail>(fetcher, `${baseUrl}/subscription/nodes/${encodeURIComponent(id)}`, {
         method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
-      });
-    },
-    listSubscriptionRuleSets(client, signal) {
-      return request<SubscriptionRuleSetList>(fetcher, `${baseUrl}/subscription/rule-sets${buildQuery({ client })}`, { method: 'GET', signal });
-    },
-    setSubscriptionRuleSetOrder(client, ids, signal) {
-      return request<void>(fetcher, `${baseUrl}/subscription/rule-set-order`, {
-        method: 'PUT', body: JSON.stringify({ client, ids }), headers: writeJSONHeaders(), signal,
-      });
-    },
-    createSubscriptionRuleSet(input, signal) {
-      return request<SubscriptionRuleSet>(fetcher, `${baseUrl}/subscription/rule-sets`, {
-        method: 'POST', body: JSON.stringify(input), headers: writeJSONHeaders(), signal,
-      });
-    },
-    updateSubscriptionRuleSet(ruleSetID, input, updatedAt, signal) {
-      return request<SubscriptionRuleSet>(fetcher, `${baseUrl}/subscription/rule-sets/${encodeURIComponent(ruleSetID)}`, {
-        method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
-      });
-    },
-    deleteSubscriptionRuleSet(ruleSetID, updatedAt, signal) {
-      return request<void>(fetcher, `${baseUrl}/subscription/rule-sets/${encodeURIComponent(ruleSetID)}`, {
-        method: 'DELETE', headers: writeHeaders({ 'If-Match': quoteETag(updatedAt) }), signal,
       });
     },
     listSubscriptionSources(signal) {
@@ -203,7 +191,6 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
         {
           method: 'POST',
           body: JSON.stringify({
-            user_id: input.userID,
             label: input.label,
             expires_at: input.expiresAt,
             download_limit: input.downloadLimit,

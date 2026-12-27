@@ -2,13 +2,14 @@ import { EditorView } from '@codemirror/view';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@shared/components/ui/toast-manager';
 import { TooltipProvider } from '@shared/components/ui/tooltip';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { ApiClient, ConfigurationCompile, ConfigurationFile, ConfigurationSchemaContract } from '@/api/api-client';
 
+import { ApiRequestError } from '@/api/api-client';
 import { ApiClientProvider } from '@/api/api-client-context';
 import { CurrentNodeContext } from '@/stores/current-node.store';
 import { TestRouter as MemoryRouter } from '@/tests/test-router';
@@ -111,9 +112,11 @@ describe('configurationPage', () => {
     // The refusal opens the inbound that holds the problem, which the status keeps in reach.
     await waitFor(() => expect(screen.getByRole('button', { name: /^local/ })).toHaveFocus());
     expect(screen.getByRole('button', { name: 'Listen port must be between 0 and 65535' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Revert' }));
+    const revert = screen.getByRole('button', { name: 'Revert changes' });
+    await user.click(revert);
     expect(screen.queryByText('1 unsaved change')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Revert' })).not.toBeInTheDocument();
+    expect(revert).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
     expect(client.saveConfigurationFile).not.toHaveBeenCalled();
   });
 
@@ -139,23 +142,57 @@ describe('configurationPage', () => {
     expect(client.saveConfigurationFile).not.toHaveBeenCalled();
   });
 
-  it('says no core is installed without blocking Advanced JSON', async () => {
+  it('opens Advanced JSON when the version list fails and keeps the draft open after recovery', async () => {
+    const client = await createStructuredClient();
+    client.listCoreArtifacts.mockRejectedValueOnce(new ApiRequestError('Node command failed', {
+      code: 'core_artifact_list_failed', status: 503,
+    }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderPage(client, '/configuration#configuration-visual/route');
+      const select = screen.getByRole('combobox', { name: 'Configuration version' });
+      const editor = await screen.findByLabelText('sing-box configuration JSON');
+      expect(screen.getByRole('tab', { name: 'Visual editor' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('tab', { name: 'Advanced JSON' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('button', { name: 'Validate configuration' })).toBeDisabled();
+      expect(select).toBeDisabled();
+      expect(select).toHaveTextContent('Unavailable');
+      expect(select).toHaveAttribute('title', 'The node did not return a version list. Try refreshing in a moment.');
+      expect(screen.queryByRole('button', { name: 'Refresh installed versions' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Node command failed')).not.toBeInTheDocument();
+      changeEditor(editor, '{"log":{"level":"debug"}}');
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Visual editor' })).not.toHaveAttribute('aria-disabled', 'true'));
+      expect(screen.getByLabelText('sing-box configuration JSON')).toBe(editor);
+      expect(editorView(editor).state.doc.toString()).toBe('{"log":{"level":"debug"}}');
+      expect(screen.getByRole('combobox', { name: 'Configuration version' })).toBe(select);
+      expect(select).toBeEnabled();
+      expect(select).toHaveTextContent('1.14.4');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens Advanced JSON and allows saving when no core is installed', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({
       listCoreArtifacts: vi.fn().mockResolvedValue({ items: [] }),
       getConfigurationFile: vi.fn().mockResolvedValue({ revision: 0, content: '{}', syntax_valid: true }),
     });
     renderPage(client);
-    expect(await screen.findByText('No core versions installed')).toBeVisible();
-    expect(screen.getByRole('tab', { name: 'Visual editor' })).toHaveAttribute('aria-selected', 'true');
+    const editor = await screen.findByLabelText('sing-box configuration JSON');
+    expect(screen.getByRole('tab', { name: 'Visual editor' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('tab', { name: 'Advanced JSON' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('combobox', { name: 'Configuration version' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Configuration version' })).toHaveTextContent('None');
     expect(screen.getByRole('button', { name: 'Validate configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Revert changes' })).toBeDisabled();
     expect(client.getConfigurationSchema).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('tab', { name: 'Advanced JSON' }));
-    // Let the real lazy editor load before starting the DOM assertion's timeout.
-    await act(() => vi.dynamicImportSettled());
-    const editor = await screen.findByLabelText('sing-box configuration JSON');
+    const tools = within(screen.getByRole('group', { name: 'File tools' }));
+    await user.click(tools.getByRole('button', { name: 'Find / replace' }));
+    expect(screen.getByRole('textbox', { name: 'Find' })).toHaveFocus();
+    await user.keyboard('{Escape}');
     changeEditor(editor, '{"log":{"level":"debug"}}');
     await user.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(client.saveConfigurationFile).toHaveBeenCalledWith({
@@ -220,6 +257,7 @@ describe('configurationPage', () => {
   });
 
   it('keeps raw editing and binary checks available after Schema verification fails', async () => {
+    const user = userEvent.setup();
     const base = await createStructuredClient();
     const contract = await base.getConfigurationSchema('core_114');
     const client = await createStructuredClient({
@@ -228,8 +266,12 @@ describe('configurationPage', () => {
     renderPage(client);
     expect(await screen.findByLabelText('sing-box configuration JSON')).toHaveAttribute('contenteditable', 'true');
     await waitFor(() => expect(client.getConfigurationSchema).toHaveBeenCalled());
-    expect(screen.getByRole('tab', { name: 'Visual editor' })).toHaveAttribute('aria-disabled', 'true');
+    const visual = screen.getByRole('tab', { name: 'Visual editor' });
+    expect(visual).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'Validate configuration' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.hover(visual.parentElement!);
+    expect(await screen.findByText(/^Visual editor unavailable\./)).toBeInTheDocument();
   });
 
   it.each(['ready', 'failed'] as const)('shows a %s validation result without launching the core', async state => {

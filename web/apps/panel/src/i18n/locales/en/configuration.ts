@@ -16,11 +16,11 @@ export const configuration = {
   },
   file: {
     loaded: 'Saved · Loaded', restartRequired: 'Saved · Restart to load changes', nextStart: 'Saved · Validated on next start',
-    visual: 'Visual editor', save: 'Save configuration', saved: 'Configuration saved',
-    savedInvalid: 'Saved · JSON needs correction', check: 'Validate configuration', checking: 'Validating…',
+    visual: 'Visual editor', save: 'Save configuration', saved: 'Saved',
+    savedInvalid: 'Saved · JSON needs correction', check: 'Validate configuration', checkShort: 'Validate', checking: 'Validating…',
     checked: 'Configuration validation passed', checkFailed: 'Configuration validation failed',
     noCore: 'Install and select a core version before validating.',
-    saveAndCheck: 'Save and validate', revert: 'Revert', unsaved_one: '{{count}} unsaved change', unsaved_other: '{{count}} unsaved changes',
+    saveAndCheck: 'Save and validate',
   },
   unsaved: 'Unsaved changes',
   problem: {
@@ -66,7 +66,7 @@ export const configuration = {
   error: {
     notSaved: 'Configuration was not saved',
     unavailable: 'Configuration is unavailable',
-    versionsUnavailable: 'Installed versions are unavailable',
+    versionsUnavailable: 'Unavailable',
   },
   loading: 'Loading configuration…',
   managed: {
@@ -102,7 +102,6 @@ export const configuration = {
     repair: 'Repair identity',
     untyped: 'Untyped',
   },
-  saving: 'Saving…',
   fields: {
     action: 'Action', client_subnet: 'Client subnet', domain: 'Domain', domain_suffix: 'Domain suffix', ip_cidr: 'IP CIDR', ip_is_private: 'Private destination IP', inbound: 'Inbound', protocol: 'Protocol', port: 'Port', invert: 'Invert match', outbound: 'Outbound',
     headers: 'Request headers', method: 'Request method', neighbor_domain: 'Neighbor domains', prefer_go: 'Prefer Go resolver', optimistic: 'Optimistic cache', connect_timeout: 'Connection timeout', fallback_delay: 'Fallback delay', fallback_network_type: 'Fallback networks', inet4_bind_address: 'IPv4 bind address', inet6_bind_address: 'IPv6 bind address', bind_address_no_port: 'Bind without port', network_strategy: 'Network strategy', network_type: 'Network types', protect_path: 'Socket protection path',
@@ -233,7 +232,7 @@ export const configuration = {
     error: {
       contract: 'The panel\'s configuration schema does not match this core.',
     },
-    failClosed: 'Structured editor is unavailable',
+    failClosed: 'Visual editor unavailable. {{reason}}',
     noManagedFields: 'This exact version exposes no structured managed collections.',
   },
   sections: 'Configuration sections',

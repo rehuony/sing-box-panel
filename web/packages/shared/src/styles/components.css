@@ -1,40 +1,5 @@
 /* Shared component classes and primitive shape rules. */
 
-/* Floating actions share one quiet surface over code and log output. */
-
-.floating-toolbar {
-  position: absolute;
-  top: var(--space-xs);
-  right: var(--space-xs);
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  padding: 2px;
-  border: 1px solid color-mix(in srgb, var(--muted-foreground) 16%, transparent);
-  border-radius: calc(var(--radius-control) + var(--space-2xs));
-  background: var(--color-surface);
-  box-shadow: var(--shadow-popover);
-}
-
-/* Tooltip triggers replace data-slot, so style the shared buttons directly. */
-.floating-toolbar > button {
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--muted-foreground);
-}
-
-.floating-toolbar > button:not(:disabled):hover {
-  background: var(--color-hover);
-  color: var(--foreground);
-}
-
-@media (prefers-contrast: more) {
-  .floating-toolbar {
-    border-color: var(--color-border-strong);
-  }
-}
-
 .panel-logo {
   align-items: center;
   display: inline-flex;
@@ -132,9 +97,6 @@
   }
 }
 
-@media (max-width: 700px) {
-}
-
 @media (prefers-reduced-motion: reduce) {
   .loading-screen__content,
   .loading-screen__spinner {
@@ -143,7 +105,6 @@
 }
 
 /* Shared shape tokens also cover primitives rendered through portals. */
-[data-slot='button'],
 [data-slot='toggle-group-item'] {
   border-radius: var(--radius-control);
 }

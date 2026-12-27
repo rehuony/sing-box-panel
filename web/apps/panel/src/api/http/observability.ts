@@ -1,27 +1,17 @@
 import type { HttpApiContext } from './shared';
 import type { ApiClient, CoreLogChunk, CoreLogFile,
   DashboardStreamSnapshot,
-  FleetRuntimeHistoryPage,
-  LogClearResult,
-  LogScope,
-  LogUsage,
+  HostNetwork,
   MetricsSnapshot,
   NodeSettings,
   NodeUpdate,
-  PanelLogPage,
-  RecentMetrics,
-  RuntimeHistoryClearResult } from '../api-client';
+  RecentMetrics } from '../api-client';
 
 import { ApiRequestError } from '../api-client';
 import { readJSONEvents } from './event-stream';
 
-function logScopeQuery(scope?: LogScope) {
-  if (!scope) return {};
-  return 'nodeID' in scope ? { node_id: scope.nodeID } : { scope: 'panel' };
-}
-
 export function createObservabilityHttpApi(context: HttpApiContext) {
-  const { baseUrl, buildQuery, fetcher, nodeUrl, openEventStream, request, writeHeaders, writeJSONHeaders } = context;
+  const { buildQuery, fetcher, nodeUrl, openEventStream, request, writeHeaders, writeJSONHeaders } = context;
   return {
     listCoreLogFiles(signal) {
       return request<{ items: CoreLogFile[] }>(fetcher, `${nodeUrl()}/core/logs/files`, {
@@ -57,29 +47,6 @@ export function createObservabilityHttpApi(context: HttpApiContext) {
         { method: 'GET', signal },
       );
       yield* readJSONEvents<CoreLogChunk>(response, 'output');
-    },
-    listPanelLogs(filter = {}, signal) {
-      return request<PanelLogPage>(
-        fetcher,
-        `${baseUrl}/logs/panel${buildQuery({ offset: filter.offset, before_time: filter.beforeTime, before_id: filter.beforeID, limit: filter.limit ?? 10, search: filter.search, search_codes: filter.searchCodes?.length ? filter.searchCodes.join(',') : undefined, ...logScopeQuery(filter.scope), level: filter.level, since: filter.since, until: filter.until })}`,
-        { method: 'GET', signal },
-      );
-    },
-    getLogUsage(scope, signal) {
-      return request<LogUsage>(fetcher, `${baseUrl}/logs/usage${buildQuery(logScopeQuery(scope))}`, { method: 'GET', signal });
-    },
-    clearPanelLogs(scope, signal) {
-      return request<LogClearResult>(fetcher, `${baseUrl}/logs${buildQuery(logScopeQuery(scope))}`, { method: 'DELETE', headers: writeHeaders(), signal });
-    },
-    clearCoreRuntimeHistory(signal) {
-      return request<RuntimeHistoryClearResult>(fetcher, `${nodeUrl()}/core/runtime/history`, { method: 'DELETE', headers: writeHeaders(), signal });
-    },
-    listFleetRuntimeHistory(filter = {}, signal) {
-      return request<FleetRuntimeHistoryPage>(
-        fetcher,
-        `${baseUrl}/fleet/runtime/history${buildQuery({ offset: filter.offset, limit: filter.limit ?? 10, node_id: filter.nodeID, state: filter.state, search: filter.search, search_codes: filter.searchCodes?.length ? filter.searchCodes.join(',') : undefined })}`,
-        { method: 'GET', signal },
-      );
     },
     async* streamMetrics(signal) {
       const response = await openEventStream(fetcher, `${nodeUrl()}/metrics/stream`, {
@@ -126,6 +93,19 @@ export function createObservabilityHttpApi(context: HttpApiContext) {
     },
     getRecentMetrics(signal) {
       return request<RecentMetrics>(fetcher, `${nodeUrl()}/metrics/recent`, { method: 'GET', signal });
+    },
+    getHostNetwork(signal) {
+      return request<HostNetwork>(fetcher, `${nodeUrl()}/host-network`, { method: 'GET', signal });
+    },
+    previewHostNetwork(input, signal) {
+      return request<HostNetwork>(fetcher, `${nodeUrl()}/host-network/preview`, {
+        method: 'POST', signal, headers: writeJSONHeaders(), body: JSON.stringify(input),
+      });
+    },
+    changeHostNetwork(action, planId, signal) {
+      return request<HostNetwork>(fetcher, `${nodeUrl()}/host-network/${action}`, {
+        method: 'POST', signal, headers: writeJSONHeaders(), body: JSON.stringify({ plan_id: planId }),
+      });
     },
     getNodeSettings(signal) {
       return request<NodeSettings>(fetcher, `${nodeUrl()}/settings`, { method: 'GET', signal });

@@ -13,21 +13,7 @@ import { LanguageMenu } from '@shared/components/language-menu';
 import { buttonVariants } from '@shared/components/ui/button-variants';
 import { ThemeCycleButton } from '@shared/components/theme-cycle-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Cpu,
-  Ellipsis,
-  FileJson,
-  Gauge,
-  House,
-  LogOut,
-  Rss,
-  ScrollText,
-  Server,
-  Settings,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Cpu, Ellipsis, FileJson, Gauge, House, LogOut, Network, Route, Rss, ScrollText, Server, Settings, X } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,8 +58,10 @@ const windowIcons: Record<NodeWindow | PanelWindow, LucideIcon> = {
   configuration: FileJson,
   cores: Cpu,
   logs: ScrollText,
+  network: Network,
   nodes: Server,
   overview: Gauge,
+  rules: Route,
   settings: Settings,
   subscriptions: Rss,
 };
@@ -189,7 +177,7 @@ function Windows({ shell }: { shell: ShellScopeState }) {
         <NavLink
           aria-label={t('shell.window', { name: t(windowNameKeys[window]), number: index + 1 })}
           className='inline-flex h-(--control-height-xs) flex-none items-center gap-[1ch] rounded-[var(--radius-control)] px-2 whitespace-nowrap text-muted-foreground outline-none hover:bg-[var(--color-hover)] hover:text-foreground focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] aria-[current=page]:bg-accent aria-[current=page]:text-foreground'
-          end
+          end={page !== 'settings'}
           key={window}
           onFocus={() => preloadPage(page)}
           onPointerEnter={() => preloadPage(page)}
@@ -255,7 +243,7 @@ function PanelUpdateHint() {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Link aria-label={label} className={cn('inline-flex h-(--control-height-xs) flex-none items-center gap-1.5 rounded-[var(--radius-control)] px-2 whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]', tone)} to='/settings' />}
+        render={<Link aria-label={label} className={cn('inline-flex h-(--control-height-xs) flex-none items-center gap-1.5 rounded-[var(--radius-control)] px-2 whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]', tone)} to='/settings/updates' />}
       >
         {update.state === 'updating' || update.state === 'restarting' ? <Spinner className='size-3.5' /> : null}
         <span aria-hidden='true'>{text}</span>
@@ -440,7 +428,7 @@ function PhoneBar({ commandId, shell }: { commandId: string; shell: ShellScopeSt
                   <NavLink
                     aria-label={t('shell.window', { name: t(windowNameKeys[window]), number: index + 1 })}
                     className={cn(item, 'aria-[current=page]:bg-accent aria-[current=page]:text-foreground')}
-                    end
+                    end={page !== 'settings'}
                     key={window}
                     onFocus={() => preloadPage(page)}
                     onPointerEnter={() => preloadPage(page)}

@@ -98,7 +98,7 @@ func Enroll(ctx context.Context, dataDir, rawCode string, build buildinfo.Info) 
 	if err != nil {
 		return settings.Enrollment{}, err
 	}
-	client, err := nodeapi.NewClient(code.URL)
+	client, err := panelClient(code.URL)
 	if err != nil {
 		return settings.Enrollment{}, err
 	}
@@ -177,7 +177,7 @@ func Run(ctx context.Context, link *Link, options Options) (runErr error) {
 		return fmt.Errorf("open node database: %w", err)
 	}
 	defer func() { runErr = errors.Join(runErr, database.Close()) }()
-	node, err := service.New(database, service.Options{DataDir: dataDir, Events: func(event service.Event) {
+	node, err := service.New(database, service.Options{DataDir: dataDir, Panel: link, Events: func(event service.Event) {
 		if len(event.Metadata) == 0 {
 			options.logf(event.Level, "%s", event.Message)
 			return
@@ -235,13 +235,13 @@ func Run(ctx context.Context, link *Link, options Options) (runErr error) {
 	var inFlight sync.WaitGroup
 	defer inFlight.Wait()
 	link.supervise(ctx, func(attempt context.Context, enrollment settings.Enrollment, connected func()) error {
-		client, err := nodeapi.NewClient(enrollment.URL)
+		client, err := panelClient(enrollment.URL)
 		if err != nil {
 			return err
 		}
 		defer client.Close()
 		commands := &executor{
-			node: node, database: database, fetch: fetchArtifact(client), now: time.Now, slots: slots, updates: self,
+			node: node, owner: networkOwner(enrollment), database: database, fetch: fetchArtifact(client), now: time.Now, slots: slots, updates: self,
 			fetchRelease: func(ctx context.Context, version, dir string) error {
 				_, err := fetchRelease(ctx, client, enrollment, link.build, version, dir)
 				return err
@@ -278,7 +278,6 @@ type sessionIdentity struct {
 func holdSession(attempt, lifetime context.Context, client *nodeapi.Client, identity sessionIdentity, commands *executor,
 	sampler *host.Sampler, dataDir string, inFlight *sync.WaitGroup, connected func(),
 ) error {
-	enrollment := identity.enrollment
 	ctx, cancel := context.WithCancel(attempt)
 	defer cancel()
 	stream, err := client.Connect(ctx)
@@ -288,35 +287,9 @@ func holdSession(attempt, lifetime context.Context, client *nodeapi.Client, iden
 	// A panel that stops answering ends the session, whatever proxies stand
 	// between them.
 	stream.KeepAlive()
-	if err := stream.Send(&nodeapi.ConnectRequest{Frame: &nodeapi.ConnectRequest_Hello{Hello: &nodeapi.Hello{
-		NodeId: enrollment.NodeID, Protocol: protocol(), BuildVersion: identity.build.Version, Platform: platform(),
-		InstanceId: identity.instanceID,
-	}}}); err != nil {
-		return err
-	}
-	frame, err := stream.RecvWithin(handshakeTimeout)
+	welcome, err := authenticate(stream, identity, false)
 	if err != nil {
 		return err
-	}
-	challenge := frame.GetChallenge()
-	if challenge == nil {
-		return errors.New("the panel did not send a challenge")
-	}
-	if challenge.GetPanelId() != enrollment.PanelID {
-		return fmt.Errorf("the panel identifies as %q, not the enrolled panel %q", challenge.GetPanelId(), enrollment.PanelID)
-	}
-	if err := stream.Send(&nodeapi.ConnectRequest{Frame: &nodeapi.ConnectRequest_Proof{
-		Proof: nodeapi.SignProof(enrollment.Key, enrollment.PanelID, enrollment.NodeID, challenge.GetNonce()),
-	}}); err != nil {
-		return err
-	}
-	frame, err = stream.RecvWithin(handshakeTimeout)
-	if err != nil {
-		return err
-	}
-	welcome := frame.GetWelcome()
-	if welcome == nil {
-		return errors.New("the panel did not welcome the session")
 	}
 	commands.applyCoreLogPolicy(ctx, welcome.GetCoreLogPolicy())
 	var sendMu sync.Mutex
@@ -450,4 +423,39 @@ func describe(err error) string {
 		return "the panel closed the connection"
 	}
 	return err.Error()
+}
+
+func authenticate(stream *nodeapi.ConnectClient, identity sessionIdentity, checkOnly bool) (*nodeapi.Welcome, error) {
+	enrollment := identity.enrollment
+	if err := stream.Send(&nodeapi.ConnectRequest{Frame: &nodeapi.ConnectRequest_Hello{Hello: &nodeapi.Hello{
+		NodeId: enrollment.NodeID, Protocol: protocol(), BuildVersion: identity.build.Version, Platform: platform(),
+		InstanceId: identity.instanceID, CheckOnly: checkOnly,
+	}}}); err != nil {
+		return nil, err
+	}
+	frame, err := stream.RecvWithin(handshakeTimeout)
+	if err != nil {
+		return nil, err
+	}
+	challenge := frame.GetChallenge()
+	if challenge == nil {
+		return nil, errors.New("the panel did not send a challenge")
+	}
+	if challenge.GetPanelId() != enrollment.PanelID {
+		return nil, fmt.Errorf("the panel identifies as %q, not the enrolled panel %q", challenge.GetPanelId(), enrollment.PanelID)
+	}
+	if err := stream.Send(&nodeapi.ConnectRequest{Frame: &nodeapi.ConnectRequest_Proof{
+		Proof: nodeapi.SignProof(enrollment.Key, enrollment.PanelID, enrollment.NodeID, challenge.GetNonce()),
+	}}); err != nil {
+		return nil, err
+	}
+	frame, err = stream.RecvWithin(handshakeTimeout)
+	if err != nil {
+		return nil, err
+	}
+	welcome := frame.GetWelcome()
+	if welcome == nil {
+		return nil, errors.New("the panel did not welcome the session")
+	}
+	return welcome, nil
 }

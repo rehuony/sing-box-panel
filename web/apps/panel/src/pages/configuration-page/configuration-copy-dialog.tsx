@@ -6,19 +6,21 @@ import { Button } from '@shared/components/ui/button';
 import { useDeferredValue, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { ArrowLeftRight, CircleCheck, Copy, Search, Server } from 'lucide-react';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
+import { ArrowLeftRight, CircleCheck, Copy, Server } from 'lucide-react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
 import type { FleetNode } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
+import { IconAction } from '@/components/icon-action';
 import { useApiClient } from '@/api/api-client-context';
+import { SearchField } from '@/components/search-field';
 import { LoadingState } from '@/components/loading-state';
+import { formatLogTimeCompact } from '@/utils/format-time';
 import { useCurrentNode } from '@/stores/current-node.store';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { RegionError, RegionState } from '@/components/region-state';
-import { formatLogTimeCompact } from '@/utils/panel-log-presentation';
 
 import { ConfigurationDiff } from './configuration-diff';
 import { ConfigurationDiffPanel } from './configuration-diff-panel';
@@ -72,6 +74,8 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
     queryFn: ({ signal }) => client.forNode(source).getConfigurationFile(signal),
     queryKey: ['configurationCopy', source],
   });
+  const nodesError = useHeldQueryError(nodes);
+  const fileError = useHeldQueryError(file, source);
   const content = file.data?.content ?? null;
 
   const savedAt = file.data?.updated_at;
@@ -89,12 +93,12 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
   let difference;
   if (!chosen) {
     difference = <ConfigurationDiffPanel><RegionState className='flex-1' icon={ArrowLeftRight} title={t('configuration.copy.choose')} /></ConfigurationDiffPanel>;
-  } else if (file.isPending) {
+  } else if (file.isPending && !fileError) {
     difference = <ConfigurationDiffPanel source={sourceLine}><LoadingState className='flex-1' fullScreen={false} label={t('configuration.copy.loading')} /></ConfigurationDiffPanel>;
   } else if (content === null) {
     difference = (
       <ConfigurationDiffPanel source={sourceLine}>
-        <RegionError className='flex-1' error={file.error} reload={() => void file.refetch()} title={t('configuration.copy.failed', { name: chosen.name })} />
+        <RegionError className='flex-1' error={fileError} reload={() => void file.refetch()} title={t('configuration.copy.failed', { name: chosen.name })} />
       </ConfigurationDiffPanel>
     );
   } else if (content === draft) {
@@ -156,10 +160,10 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
   }
 
   let list;
-  if (nodes.isPending) {
+  if (nodes.isPending && !nodesError) {
     list = <LoadingState className='flex-1' fullScreen={false} label={t('configuration.copy.loadingNodes')} />;
-  } else if (nodes.isError) {
-    list = <RegionError className='flex-1' error={nodes.error} reload={() => void nodes.refetch()} title={t('configuration.copy.nodesFailed')} />;
+  } else if (nodesError) {
+    list = <RegionError className='flex-1' error={nodesError} reload={() => void nodes.refetch()} title={t('configuration.copy.nodesFailed')} />;
   } else if (others.length === 0) {
     list = <RegionState className='flex-1' icon={Server} title={t('configuration.copy.noNodes')} />;
   } else {
@@ -192,24 +196,21 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
 
   return (
     <>
-      {/* In the bar's secondary colour at rest, as the version select beside it. */}
-      <Button
-        className='font-normal text-[var(--color-text-secondary)] hover:text-foreground [&_svg]:text-muted-foreground'
+      <IconAction
+        aria-haspopup='dialog'
+        label={t('configuration.copy.action')}
         disabled={disabled}
         onClick={() => {
           setSource(NO_SOURCE);
           setSearch('');
           setOpen(true);
         }}
-        size='sm'
-        type='button'
         variant='flat'
       >
-        <Copy aria-hidden='true' data-icon='inline-start' />
-        <span className='max-sm:sr-only'>{t('configuration.copy.action')}</span>
-      </Button>
+        <Copy aria-hidden />
+      </IconAction>
       <Dialog onOpenChange={setOpen} open={open}>
-        <DialogContent className='flex h-[min(44rem,calc(100dvh-2rem))] flex-col overflow-hidden max-sm:gap-4 max-sm:p-4' initialFocus={titleRef} size='workspace'>
+        <DialogContent className='flex h-[min(44rem,calc(100dvh-2rem))] flex-col overflow-hidden max-sm:gap-4 max-sm:[--dialog-inset:1rem]' initialFocus={titleRef} size='workspace'>
           <DialogHeader>
             <DialogTitle className='outline-none' ref={titleRef} tabIndex={-1}>{t('configuration.copy.title')}</DialogTitle>
             <DialogDescription>{t('configuration.copy.description', { name: node.name })}</DialogDescription>
@@ -217,17 +218,9 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
           {/* From 768px the nodes sit beside the difference; below it one select picks the node above it. */}
           <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-4 max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:gap-3'>
             <div className='flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card max-md:hidden'>
-              <InputGroup className='h-10 flex-none rounded-none border-0 border-b bg-transparent has-[[data-slot=input-group-control]:focus-visible]:border-b-primary dark:bg-transparent'>
-                <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
-                <InputGroupInput
-                  aria-label={t('configuration.copy.search')}
-                  autoComplete='off'
-                  onChange={event => setSearch(event.target.value)}
-                  onKeyDown={navigate}
-                  placeholder={t('configuration.copy.search')}
-                  value={search}
-                />
-              </InputGroup>
+              <div className='flex h-10 flex-none items-center border-b px-1'>
+                <SearchField label={t('configuration.copy.search')} onKeyDown={navigate} onValueChange={setSearch} value={search} />
+              </div>
               {list}
             </div>
             <Select<string>

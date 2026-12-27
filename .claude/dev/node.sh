@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs a development node, enrolled with the development panel and with its
-# console on 127.0.0.1:8000. The node runtime needs Linux, so the node runs
+# console on 127.0.0.1:8001. The node runtime needs Linux, so the node runs
 # in a Debian container on the host network. Its binary is built into
 # .claude/dev/state/bin/linux; its data stays in .claude/dev/state/node
 # (ignored). Start the panel first. The first start creates the node's
@@ -24,6 +24,8 @@ GOOS=linux GOARCH="$(go env GOARCH)" CGO_ENABLED=0 go build -o "$state/bin/linux
 if [ ! -f "$instance/setting.json" ]; then
   docker run --rm -v "$binaries" -v "$data" "$image" \
     /opt/sbp/sing-box-node config init --config "$config"
+  docker run --rm -v "$binaries" -v "$data" "$image" \
+    /opt/sbp/sing-box-node config set server.port 8001 --config "$config" >/dev/null
 fi
 if [ ! -f "$instance/enrollment.json" ]; then
   go build -o "$state/bin/" ./cmd/sing-box-panel

@@ -11,6 +11,7 @@ import (
 
 	"github.com/rehuony/sing-box-panel/internal/atomicfile"
 	"github.com/rehuony/sing-box-panel/internal/coreartifact"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/host"
 )
 
 func materializeStartupConfig(
@@ -69,6 +70,26 @@ func materializeStartupConfig(
 		return "", errors.Join(ErrMaterialization, err)
 	}
 	return finalPath, nil
+}
+
+// PrepareResources separates files selected by a user from the immutable
+// startup configurations kept under runtime/configs.
+func PrepareResources(runtimeDir string) error {
+	if err := ensurePrivateDirectory(runtimeDir); err != nil {
+		return err
+	}
+	return ensurePrivateDirectory(filepath.Join(runtimeDir, "resources"))
+}
+
+func (manager *Manager) workingDir() string {
+	return filepath.Join(manager.options.RuntimeDir, "resources")
+}
+
+func (manager *Manager) prepareResources(config []byte) error {
+	if err := PrepareResources(manager.options.RuntimeDir); err != nil {
+		return err
+	}
+	return host.ValidateResources(manager.workingDir(), config)
 }
 
 func ensurePrivateDirectory(path string) error {

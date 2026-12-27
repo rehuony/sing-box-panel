@@ -37,10 +37,25 @@ describe('configuration Schema lifecycle', () => {
     await waitFor(() => expect(result.current).toMatchObject({ status: 'ready', artifactID: 'core_later' }));
   });
 
-  it('reports a version the panel has no schema for as unavailable', async () => {
+  it('retries a failed read until the panel confirms the schema is unavailable', async () => {
+    const failure = new Error('offline');
     const refusal = new ApiRequestError('No schema', { status: 409, code: 'configuration_schema_unavailable' });
-    const { result } = mount(vi.fn().mockRejectedValue(refusal));
-    await waitFor(() => expect(result.current).toMatchObject({ status: 'unavailable', artifactID: artifact.id }));
+    const retry = deferred<ConfigurationSchemaContract>();
+    const read = vi.fn().mockRejectedValueOnce(failure).mockReturnValue(retry.promise);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = mount(read);
+      await waitFor(() => expect(result.current.status).toBe('error'));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(result.current).toMatchObject({ status: 'error', error: failure });
+      await act(async () => retry.reject(refusal));
+      await waitFor(() => expect(result.current).toMatchObject({ status: 'unavailable', artifactID: artifact.id }));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

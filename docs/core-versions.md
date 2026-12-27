@@ -43,6 +43,14 @@ change which artifact a management request selects.
 
 ## Import a local archive
 
+If GitHub is unreachable, a panel administrator can upload a trusted archive.
+The node runs the archive's executable with `sing-box version` during import,
+before the administrator enables it. Only import builds you trust to run with
+the node service's privileges. A system node runs as root with the network
+permissions of its [system unit](systemd.md#system-service). The imported
+program itself can use those permissions even when host routing is off.
+Pair and share administrator credentials only with people you trust.
+
 The Web import dialog accepts one `.tar.gz`/`.tgz` file and an exact version.
 Recognized filenames suggest an editable version and reject a clearly incompatible
 architecture or non-musl package. Custom filenames require the operator to specify
@@ -82,8 +90,8 @@ The running server checks in the background without delaying HTTP readiness.
 A refresh runs on the panel until it finishes or reaches its deadline, whether
 or not the browser that asked for it still waits, and a refresh asked for while
 one runs shares that one's outcome. A core download likewise finishes and stays
-cached when the browser stops waiting for the installation. The panel log
-records each refresh and download with its duration and, when it fails, its
+cached when the browser stops waiting for the installation. The panel's
+service output records each refresh and download with its duration and, when it fails, its
 failure code and any HTTP status.
 
 Opening Web version management reads the cache and initializes it only if missing.
@@ -282,7 +290,9 @@ core. TLS settings are evaluated only when TLS is enabled.
 
 These discriminators follow the exact `include/` registries and official feature
 reports, not the set of structs alone. Removed compatibility stubs such as
-ShadowsocksR, DNS outbound and WireGuard outbound are excluded.
+ShadowsocksR, DNS outbound and WireGuard outbound are excluded. The node
+reserves the core's `tun`, `redirect` and `tproxy` types for
+[host networking](host-network.md) and rejects them in user configuration.
 
 | Collection | Supported types |
 | --- | --- |

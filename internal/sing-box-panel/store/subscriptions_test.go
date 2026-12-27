@@ -6,33 +6,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestSubscriptionTokenHashRotationRevocationExpiryAndGlobalScope(t *testing.T) {
+func TestSubscriptionTokenHashRotationRevocationAndExpiry(t *testing.T) {
 	ctx := testContext(t)
 	database := openTestStore(t, ctx)
 	now := time.Date(2026, time.August, 26, 10, 0, 0, 0, time.UTC)
-	channel, err := database.CreateSubscriptionChannel(ctx, SubscriptionChannel{
-		ID: "channel-token", Name: "token", Format: SubscriptionFormatSingBox,
-		Enabled: true, CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := database.CreateSubscriptionUser(ctx, SubscriptionUser{
-		ID: "user-token", Name: "token user", Enabled: true, CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	expires := now.Add(time.Hour)
 	original, err := database.CreateSubscriptionToken(ctx, SubscriptionToken{
-		ID: "token-original", UserID: user.ID, Label: "original", Enabled: true,
+		ID: "token-original", Label: "original", Enabled: true,
 		TokenSHA256: testTokenDigest("original-secret"),
 		ExpiresAt:   &expires, CreatedAt: now.Add(time.Second),
 	})
@@ -61,7 +47,7 @@ func TestSubscriptionTokenHashRotationRevocationExpiryAndGlobalScope(t *testing.
 		t.Fatalf("expired token lookup error = %v", err)
 	}
 	if _, err := database.CreateSubscriptionToken(ctx, SubscriptionToken{
-		ID: "token-duplicate", UserID: user.ID, Label: "duplicate", Enabled: true,
+		ID: "token-duplicate", Label: "duplicate", Enabled: true,
 		TokenSHA256: original.TokenSHA256, CreatedAt: now.Add(2 * time.Second),
 	}); !errors.Is(err, ErrSubscriptionTokenExists) {
 		t.Fatalf("duplicate token digest error = %v", err)
@@ -70,7 +56,7 @@ func TestSubscriptionTokenHashRotationRevocationExpiryAndGlobalScope(t *testing.
 	rotationAt := now.Add(2 * time.Minute)
 	newExpiry := now.Add(2 * time.Hour)
 	rotation, err := database.RotateSubscriptionToken(ctx, original.ID, SubscriptionToken{
-		ID: "token-rotated", UserID: user.ID, Label: original.Label, Enabled: true,
+		ID: "token-rotated", Label: original.Label, Enabled: true,
 		TokenSHA256: testTokenDigest("rotated-secret"),
 		ExpiresAt:   &newExpiry,
 	}, rotationAt)
@@ -89,7 +75,7 @@ func TestSubscriptionTokenHashRotationRevocationExpiryAndGlobalScope(t *testing.
 	}
 
 	rollbackCandidate, err := database.CreateSubscriptionToken(ctx, SubscriptionToken{
-		ID: "token-rollback", UserID: user.ID, Label: "rollback", Enabled: true,
+		ID: "token-rollback", Label: "rollback", Enabled: true,
 		TokenSHA256: testTokenDigest("rollback-secret"),
 		CreatedAt:   now.Add(3 * time.Minute),
 	})
@@ -97,7 +83,7 @@ func TestSubscriptionTokenHashRotationRevocationExpiryAndGlobalScope(t *testing.
 		t.Fatal(err)
 	}
 	if _, err := database.RotateSubscriptionToken(ctx, rollbackCandidate.ID, SubscriptionToken{
-		ID: "token-collision", UserID: user.ID, Label: rollbackCandidate.Label, Enabled: true,
+		ID: "token-collision", Label: rollbackCandidate.Label, Enabled: true,
 		TokenSHA256: rotation.Created.TokenSHA256,
 	}, now.Add(4*time.Minute)); !errors.Is(err, ErrSubscriptionTokenExists) {
 		t.Fatalf("colliding rotation error = %v", err)
@@ -120,18 +106,6 @@ func TestSubscriptionTokenHashRotationRevocationExpiryAndGlobalScope(t *testing.
 	tokens, err := database.ListSubscriptionTokens(ctx)
 	if err != nil || len(tokens) != 3 || tokens[0].ID != rotation.Created.ID || tokens[1].ID != original.ID || tokens[2].ID != rollbackCandidate.ID {
 		t.Fatalf("ordered tokens = %+v, err=%v", tokens, err)
-	}
-	if err := database.DeleteSubscriptionChannel(ctx, channel.ID, channel.UpdatedAt); err != nil {
-		t.Fatalf("delete channel with global token: %v", err)
-	}
-	if err := database.DeleteSubscriptionUser(ctx, user.ID, user.UpdatedAt); err != nil {
-		t.Fatalf("delete user with owned tokens: %v", err)
-	}
-	if _, err := database.GetSubscriptionToken(ctx, rollbackCandidate.ID); !errors.Is(err, ErrSubscriptionTokenNotFound) {
-		t.Fatalf("token survived owner deletion: %v", err)
-	}
-	if _, err := database.GetSubscriptionUser(ctx, user.ID); !errors.Is(err, ErrSubscriptionUserNotFound) {
-		t.Fatalf("user survived deletion: %v", err)
 	}
 }
 
@@ -172,57 +146,30 @@ func TestSubscriptionNamesAndTokenMetadataAreStrict(t *testing.T) {
 	ctx := testContext(t)
 	database := openTestStore(t, ctx)
 	now := time.Date(2026, time.August, 26, 11, 0, 0, 0, time.UTC)
-	user, err := database.CreateSubscriptionUser(ctx, SubscriptionUser{
-		ID: "user-strict", Name: "strict user", Enabled: true, CreatedAt: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, name := range []string{"", " leading", "trailing ", "line\nbreak", strings.Repeat("x", 129)} {
-		_, err := database.CreateSubscriptionChannel(ctx, SubscriptionChannel{
-			ID: "channel-" + testTokenDigest(name)[:8], Name: name,
-			Format: SubscriptionFormatLoon, CreatedAt: now,
+		_, err := database.CreateSubscriptionToken(ctx, SubscriptionToken{
+			ID: "token-" + testTokenDigest(name)[:8], Label: name, Enabled: true,
+			TokenSHA256: testTokenDigest(name), CreatedAt: now,
 		})
 		if err == nil {
 			t.Fatalf("invalid name %q was accepted", name)
 		}
 	}
 	if _, err := database.CreateSubscriptionToken(ctx, SubscriptionToken{
-		ID: "token-uppercase", UserID: user.ID, Label: "uppercase", Enabled: true,
+		ID: "token-uppercase", Label: "uppercase", Enabled: true,
 		TokenSHA256: strings.ToUpper(testTokenDigest("secret")), CreatedAt: now,
 	}); err == nil {
 		t.Fatal("uppercase token digest was accepted")
 	}
 	past := now.Add(-time.Second)
 	if _, err := database.CreateSubscriptionToken(ctx, SubscriptionToken{
-		ID: "token-past", UserID: user.ID, Label: "past", Enabled: true,
+		ID: "token-past", Label: "past", Enabled: true,
 		TokenSHA256: testTokenDigest("past"), ExpiresAt: &past, CreatedAt: now,
 	}); err == nil {
 		t.Fatal("token expiring before creation was accepted")
 	}
 	if _, err := database.FindActiveSubscriptionToken(ctx, testTokenDigest("missing"), now); !errors.Is(err, ErrSubscriptionTokenNotFound) {
 		t.Fatalf("missing token error = %v", err)
-	}
-}
-
-func TestSubscriptionChannelEnabledLimit(t *testing.T) {
-	ctx := testContext(t)
-	database := openTestStore(t, ctx)
-	now := time.Date(2026, time.August, 26, 12, 0, 0, 0, time.UTC)
-	for index := 0; index < MaximumEnabledSubscriptionChannels; index++ {
-		if _, err := database.CreateSubscriptionChannel(ctx, SubscriptionChannel{
-			ID: fmt.Sprintf("enabled-%03d", index), Name: fmt.Sprintf("enabled %03d", index),
-			Format: SubscriptionFormatLoon, Enabled: true,
-			CreatedAt: now.Add(time.Duration(index+1) * time.Second),
-		}); err != nil {
-			t.Fatalf("create enabled channel %d: %v", index, err)
-		}
-	}
-	if _, err := database.CreateSubscriptionChannel(ctx, SubscriptionChannel{
-		ID: "enabled-overflow", Name: "enabled overflow", Format: SubscriptionFormatLoon,
-		Enabled: true, CreatedAt: now.Add(time.Hour),
-	}); !errors.Is(err, ErrSubscriptionLimitExceeded) {
-		t.Fatalf("enabled overflow error = %v", err)
 	}
 }
 

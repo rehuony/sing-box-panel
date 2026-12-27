@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
+import { useTranslation } from 'react-i18next';
 
 interface TitleStripProps {
   /** The strip's name for assistive technology, where its content does not name it. */
@@ -50,5 +51,29 @@ export function CardToolbar({ children, className, label }: TitleStripProps) {
     >
       {children}
     </div>
+  );
+}
+
+/** File selectors stay labelled. Local tools share an icon row with copy at its end. */
+export function FileToolbar({ children, tools, toolsClassName, copy }: {
+  children: ReactNode;
+  tools?: ReactNode;
+  toolsClassName?: string;
+  copy: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <CardToolbar className='border-[var(--color-border-strong)] max-sm:gap-x-1 max-sm:px-1'>
+      {children}
+      <div
+        aria-label={t('common.fileTools')}
+        className={cn('ms-auto flex items-center justify-end gap-1 max-sm:gap-0', '@max-[21rem]:basis-full @max-[27rem]:pointer-coarse:basis-full', toolsClassName)}
+        role='group'
+      >
+        {tools}
+        {tools && <StripDivider className='mx-1 max-sm:hidden' />}
+        {copy}
+      </div>
+    </CardToolbar>
   );
 }

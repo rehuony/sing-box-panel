@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// MaximumRuleSets bounds the rule list.
+const MaximumRuleSets = 256
+
+// ErrRuleSetNotFound means no rule set has the ID.
+var ErrRuleSetNotFound = errors.New("rule set not found")
+
+// RuleSet is one named group of matches. Lines is the JSON array the
+// subscription service validated.
+type RuleSet struct {
+	ID    string
+	Name  string
+	Icon  string
+	Lines json.RawMessage
+}
+
+// Rules is the rule sets in the order the user keeps them, and when they last
+// changed. The order carries no matching meaning: the network's routing
+// orders the sets each node tries.
+type Rules struct {
+	Sets      []RuleSet
+	UpdatedAt time.Time
+}
+
+// RuleList is a remote list as the panel last downloaded it. Content holds
+// one match per line in the classical form; it is nil until a download reads.
+type RuleList struct {
+	Source        string
+	Content       []byte
+	EntryCount    int
+	FetchedAt     *time.Time
+	LastAttemptAt *time.Time
+	LastError     string
+	NextRefreshAt time.Time
+}
+
+// Rules reads the rule list.
+func (s *Store) Rules(ctx context.Context) (Rules, error) {
+	return readRules(ctx, s.db)
+}
+
+// rulesReader reads in or outside a transaction.
+type rulesReader interface {
+	queryer
+	queryRower
+}
+
+func readRules(ctx context.Context, q rulesReader) (Rules, error) {
+	rules := Rules{Sets: []RuleSet{}}
+	rows, err := q.QueryContext(ctx, `SELECT id, name, icon, lines FROM rule_sets ORDER BY position`)
+	if err != nil {
+		return Rules{}, fmt.Errorf("list rule sets: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var set RuleSet
+		var lines string
+		if err := rows.Scan(&set.ID, &set.Name, &set.Icon, &lines); err != nil {
+			return Rules{}, fmt.Errorf("scan rule set: %w", err)
+		}
+		set.Lines = json.RawMessage(lines)
+		rules.Sets = append(rules.Sets, set)
+	}
+	if err := rows.Err(); err != nil {
+		return Rules{}, fmt.Errorf("iterate rule sets: %w", err)
+	}
+	var updated string
+	if err := q.QueryRowContext(ctx, `SELECT updated_at FROM rule_sets_state WHERE id = 1`).Scan(&updated); err != nil {
+		return Rules{}, fmt.Errorf("read rule sets time: %w", err)
+	}
+	if rules.UpdatedAt, err = parseTime(updated); err != nil {
+		return Rules{}, fmt.Errorf("parse rule sets time: %w", err)
+	}
+	return rules, nil
+}
+
+// ReplaceRules saves the rule sets in place of the ones read at expected,
+// and keeps exactly the remote lists sources names: a new source is due at
+// once, a dropped one is deleted with what it downloaded. A set the routing
+// names and the request drops leaves the routing, which reads without it.
+func (s *Store) ReplaceRules(ctx context.Context, rules Rules, expected time.Time, sources []string, at time.Time) (Rules, error) {
+	if len(rules.Sets) > MaximumRuleSets {
+		return Rules{}, fmt.Errorf("%w: more than %d rule sets", ErrSubscriptionLimitExceeded, MaximumRuleSets)
+	}
+	at, err := requiredUTC(at, "rule list time")
+	if err != nil {
+		return Rules{}, err
+	}
+	var saved Rules
+	err = s.WithTx(ctx, func(tx *sql.Tx) error {
+		current, err := readRules(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !current.UpdatedAt.Equal(expected.UTC()) {
+			return subscriptionConflict("rules", "", expected, current.UpdatedAt)
+		}
+		updated := at
+		if !updated.After(current.UpdatedAt) {
+			updated = current.UpdatedAt.Add(time.Microsecond)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rule_sets`); err != nil {
+			return fmt.Errorf("clear rule sets: %w", err)
+		}
+		for index, set := range rules.Sets {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO rule_sets (id, position, name, icon, lines) VALUES (?, ?, ?, ?, ?)`,
+				set.ID, index, set.Name, set.Icon, string(set.Lines)); err != nil {
+				return fmt.Errorf("insert rule set: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE rule_sets_state SET updated_at = ? WHERE id = 1`, formatTime(updated)); err != nil {
+			return fmt.Errorf("update rule sets time: %w", err)
+		}
+		if err := keepRuleLists(ctx, tx, sources, at); err != nil {
+			return err
+		}
+		saved, err = readRules(ctx, tx)
+		return err
+	})
+	return saved, err
+}
+
+func keepRuleLists(ctx context.Context, tx *sql.Tx, sources []string, at time.Time) error {
+	keep := map[string]bool{}
+	for _, source := range sources {
+		keep[source] = true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO rule_lists (source, next_refresh_at) VALUES (?, ?) ON CONFLICT (source) DO NOTHING`,
+			source, formatTime(at)); err != nil {
+			return fmt.Errorf("add rule list: %w", err)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT source FROM rule_lists`)
+	if err != nil {
+		return fmt.Errorf("list rule lists: %w", err)
+	}
+	dropped := []string{}
+	for rows.Next() {
+		var source string
+		if err := rows.Scan(&source); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan rule list: %w", err)
+		}
+		if !keep[source] {
+			dropped = append(dropped, source)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate rule lists: %w", err)
+	}
+	for _, source := range dropped {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rule_lists WHERE source = ?`, source); err != nil {
+			return fmt.Errorf("delete rule list: %w", err)
+		}
+	}
+	return nil
+}
+
+// RuleListStatuses reads every remote list without its content.
+func (s *Store) RuleListStatuses(ctx context.Context) ([]RuleList, error) {
+	return s.readRuleLists(ctx, false, `SELECT source, NULL, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at FROM rule_lists ORDER BY source`)
+}
+
+// DueRuleLists reads the remote lists due for a download at at, without
+// their content.
+func (s *Store) DueRuleLists(ctx context.Context, at time.Time) ([]RuleList, error) {
+	return s.readRuleLists(ctx, false, `SELECT source, NULL, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at
+	    FROM rule_lists WHERE next_refresh_at <= ? ORDER BY next_refresh_at, source`, formatTime(at))
+}
+
+// ErrRuleListNotFound means the rule sets name no such remote list.
+var ErrRuleListNotFound = errors.New("rule list not found")
+
+// RuleListContent reads one remote list with its content.
+func (s *Store) RuleListContent(ctx context.Context, source string) (RuleList, error) {
+	lists, err := readRuleLists(ctx, s.db, true, `SELECT source, content, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at
+	    FROM rule_lists WHERE source = ?`, source)
+	if err != nil {
+		return RuleList{}, err
+	}
+	if len(lists) == 0 {
+		return RuleList{}, ErrRuleListNotFound
+	}
+	return lists[0], nil
+}
+
+// RuleListContents reads the remote lists with their content.
+func (s *Store) RuleListContents(ctx context.Context) ([]RuleList, error) {
+	return readRuleListContents(ctx, s.db)
+}
+
+func readRuleListContents(ctx context.Context, q queryer) ([]RuleList, error) {
+	return readRuleLists(ctx, q, true, `SELECT source, content, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at FROM rule_lists ORDER BY source`)
+}
+
+func (s *Store) readRuleLists(ctx context.Context, content bool, query string, args ...any) ([]RuleList, error) {
+	return readRuleLists(ctx, s.db, content, query, args...)
+}
+
+func readRuleLists(ctx context.Context, q queryer, content bool, query string, args ...any) ([]RuleList, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list rule lists: %w", err)
+	}
+	defer rows.Close()
+	lists := []RuleList{}
+	for rows.Next() {
+		var list RuleList
+		var body []byte
+		var fetched, attempted, failure sql.NullString
+		var next string
+		if err := rows.Scan(&list.Source, &body, &list.EntryCount, &fetched, &attempted, &failure, &next); err != nil {
+			return nil, fmt.Errorf("scan rule list: %w", err)
+		}
+		if content {
+			list.Content = body
+		}
+		list.LastError = failure.String
+		if list.FetchedAt, err = parseOptionalTime(fetched); err != nil {
+			return nil, err
+		}
+		if list.LastAttemptAt, err = parseOptionalTime(attempted); err != nil {
+			return nil, err
+		}
+		if list.NextRefreshAt, err = parseTime(next); err != nil {
+			return nil, fmt.Errorf("parse rule list refresh time: %w", err)
+		}
+		lists = append(lists, list)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate rule lists: %w", err)
+	}
+	return lists, nil
+}
+
+// SaveRuleListContent records a download that read content, when the list
+// is still named. It reports whether the content changed.
+func (s *Store) SaveRuleListContent(ctx context.Context, source string, content []byte, entries int, at, next time.Time) (bool, error) {
+	digest := sha256.Sum256(content)
+	sum := hex.EncodeToString(digest[:])
+	var previous sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT content_sha256 FROM rule_lists WHERE source = ?`, source).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read rule list digest: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE rule_lists SET content = ?, entry_count = ?, content_sha256 = ?, fetched_at = ?,
+	    last_attempt_at = ?, last_error = NULL, next_refresh_at = ? WHERE source = ?`,
+		content, entries, sum, formatTime(at), formatTime(at), formatTime(next), source); err != nil {
+		return false, fmt.Errorf("save rule list: %w", err)
+	}
+	return previous.String != sum, nil
+}
+
+// RecordRuleListFailure records a download that failed with code, keeping
+// what the list last read.
+func (s *Store) RecordRuleListFailure(ctx context.Context, source, code string, at, next time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE rule_lists SET last_attempt_at = ?, last_error = ?, next_refresh_at = ? WHERE source = ?`,
+		formatTime(at), code, formatTime(next), source); err != nil {
+		return fmt.Errorf("record rule list failure: %w", err)
+	}
+	return nil
+}
+
+func nullableString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func parseOptionalTime(value sql.NullString) (*time.Time, error) {
+	if !value.Valid {
+		return nil, nil
+	}
+	parsed, err := parseTime(value.String)
+	if err != nil {
+		return nil, fmt.Errorf("parse time: %w", err)
+	}
+	return &parsed, nil
+}

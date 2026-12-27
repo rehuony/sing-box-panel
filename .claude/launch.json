@@ -5,28 +5,28 @@
       "name": "backend-panel",
       "runtimeExecutable": "sh",
       "runtimeArgs": [".claude/dev/panel.sh"],
-      "port": 3000,
+      "port": 4001,
       "autoPort": false
     },
     {
       "name": "backend-node",
       "runtimeExecutable": "sh",
       "runtimeArgs": [".claude/dev/node.sh"],
-      "port": 8000,
+      "port": 8001,
       "autoPort": false
     },
     {
       "name": "frontend-panel",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "cd web && exec corepack pnpm --filter @sing-box-panel/panel run dev --host 127.0.0.1 --port 5173 --strictPort"],
-      "port": 5173,
+      "runtimeArgs": ["-c", "cd web && exec env SBP_API_URL=http://127.0.0.1:4001 corepack pnpm --filter @sing-box-panel/panel run dev --host 127.0.0.1 --port 4002 --strictPort"],
+      "port": 4002,
       "autoPort": false
     },
     {
       "name": "frontend-node",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "cd web && exec corepack pnpm --filter @sing-box-panel/node run dev --host 127.0.0.1 --port 5174 --strictPort"],
-      "port": 5174,
+      "runtimeArgs": ["-c", "cd web && exec env SBP_API_URL=http://127.0.0.1:8001 corepack pnpm --filter @sing-box-panel/node run dev --host 127.0.0.1 --port 8002 --strictPort"],
+      "port": 8002,
       "autoPort": false
     }
   ]

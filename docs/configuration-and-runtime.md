@@ -24,7 +24,7 @@ The control plane separates four layers:
    verification succeeds.
 
 Subscriptions remain live authorization and rendering state; activation
-bundles do not freeze channel response bodies or third-party source snapshots.
+bundles do not freeze subscription response bodies or third-party source snapshots.
 
 ## One editable file and internal JSON history
 
@@ -50,7 +50,10 @@ The Web editor manages this document through `GET/PUT /api/v1/nodes/{nodeId}/con
 The numeric file revision is a compare-and-swap guard: `0` means no save yet,
 and enrolling a new node advances its file to `1`.
 Reads return the stored text exactly, including unfinished
-JSON, together with `revision`, `syntax_valid`, and `canonical_revision_id`.
+JSON, together with `revision`, `syntax_valid`, `canonical_revision_id`, and
+`effective_revision_id`, the revision the panel sends the node: the saved one
+with the [node network's](subscriptions-and-observability.md#node-network) part,
+or the saved one when the network adds nothing.
 A stale save fails instead of merging implicitly. The logical name `config.json`
 is not a filesystem path: the text lives in the `node_configurations` table of
 the panel's `panel.db`, and the file stays editable while the node is offline. There is no second writable runtime configuration
@@ -125,9 +128,11 @@ offline or runs an older protocol, the node's problem (`node_offline`,
 
 The Web configuration selector lists compatible installed versions,
 defaults to the enabled core when available and otherwise uses the highest
-installed semantic version. With no installed core, the Web UI keeps Advanced JSON editing and
-saving available, while the visual editor states that no core version is
-installed. Native validation and runtime startup always require an installed
+installed semantic version. If no core is installed or the list cannot be
+read, the selector stays in place, disabled, and the file opens in Advanced
+JSON. A failed read retries every ten seconds while the page is visible.
+When the list returns, the selection becomes available without switching
+away from the open JSON draft. Native validation and runtime startup require an installed
 matching core. A version without a line keeps the visual editor tab disabled with
 a tooltip; any other failure to load the schema shows a notice with a retry. A
 missing schema disables only structured controls, never JSON save,
@@ -228,19 +233,13 @@ against the 1.13 and 1.14 test schemas.
 
 Filesystem fields in configuration forms share a Browse control while remaining
 editable.
-The dialog browses the selected node's filesystem namespace (inside its
-container or service sandbox when applicable), subject to the node process's
-OS permissions. The panel's own data directory is a plain path field, because
-the panel host has no browse API. It provides parent and breadcrumb navigation,
+The dialog browses only `<data_dir>/runtime/resources/` on the selected
+node. Browsing and selecting paths require node protocol 1.6 or later.
+Update older nodes first. Place certificates and local rule sets in this directory before selecting them.
+The dialog provides parent and breadcrumb navigation within this root,
 direct path entry, name filtering, hidden-file visibility and pagination.
-
-A node's packaged system service runs as `sing-box-node`, even when installed or
-started by root. Its default `CAP_DAC_READ_SEARCH` permits reading root-owned
-certificates and traversing their directories without changing file ownership
-or modes, including symlink targets. The capability covers the service's visible
-filesystem; service sandbox restrictions still apply. Check the effective
-service identity, capabilities and drop-ins; see
-[systemd permissions](systemd.md#system-service).
+The panel's own data directory is shown for reference and can be changed
+only on the panel host.
 
 Click an entry to select it, then use the toolbar's Confirm button to validate and
 use that path. Double-click a directory, or press Enter / Right Arrow on its row,
@@ -252,25 +251,28 @@ eye icon beside the navigation controls toggles hidden files. Closing the dialog
 pressing Escape cancels without changing the field; Escape while editing the
 location only exits location editing.
 
-Input-file fields select existing regular files; directory fields select an
-existing directory; socket fields select Unix sockets. Output-file fields such
+Input-file fields select existing regular files and directory fields select an
+existing directory. Output-file fields such
 as logs and caches can select an existing file in the dialog or accept a new path
 typed into the form field. Selection never creates a file or directory. Confirming checks
 the current target type and existence again and updates only the form draft.
 Manual paths and the ordinary Save / Validate / runtime workflows remain available.
 
-Relative paths are resolved against `runtime/` in the node's data directory, the
-core's working directory, and selections fill in absolute paths. Missing initial paths open the
-nearest existing parent with a notice. Errors appear once in the center of the
-directory area, replacing its entries until a retry or navigation clears the error.
-Symbolic links retain their selected path while their target determines the type.
-Dot components such as `link/..` are interpreted by the OS without lexical path
-cleaning that could change the target. Broken links cannot be selected.
+The resource directory is also the core's working directory. Relative
+paths resolve there. Selections fill in absolute paths below that root.
+Missing initial paths open the nearest existing parent inside it. Parent
+traversal, symbolic links and hard-linked regular files are refused. The same
+resource boundary applies to native configuration before checking or running
+the core, including raw JSON, restored revisions and generated configurations.
+The node rejects external executable paths, network namespaces and settings
+that ask the core to alter system proxy, network interfaces or clock. Use
+[Host networking](host-network.md) to manage TUN.
 A successful selection does not validate file
 contents or guarantee access, write permission or continued existence at startup.
 
-HTTP request paths, URLs, regular expressions and namespace tags are not filesystem
-fields. Path annotations are frontend presentation metadata, never executable JSON
+HTTP request paths, URLs, process matchers and regular expressions have no file
+picker. The editor also omits it for executable, socket and network namespace
+paths blocked by the node. Path annotations are frontend presentation metadata, never executable JSON
 or modifications to the served schema. The browser endpoints return
 only directory/path metadata, require management authentication and disable caching.
 Browsing is non-recursive, returns at most 200 entries per page, and rejects
@@ -331,10 +333,13 @@ checks, superseded intents and concurrent edits cannot replace the live process.
 Start remains idempotent for unchanged configuration and the same running
 identity. A changed configuration cannot implicitly restart an already running
 core: use Restart. Restart always performs a real stop/start transition after
-preflight. A save alone never stops, starts or reloads a service. Runtime status
+preflight. Saving a manual file alone never changes the running service.
+[Network saves](subscriptions-and-observability.md#node-network) can restart an
+affected running core using the manual base of its applied revision. The panel
+retains that base during revision cleanup. Runtime status
 returns `loaded_canonical_revision_id` only for a verified live process; the UI
-compares this identity with the saved file to distinguish loaded and
-restart-required states.
+compares this identity with the file's effective revision to distinguish loaded
+and restart-required states.
 Rollback uses the previous immutable bundle and its corresponding configuration
 and binary evidence; it does not reinterpret current configuration.
 
@@ -388,15 +393,17 @@ CLI and manual edits have one source; no database preferences override it.
 The API's revision is an opaque JSON-safe fingerprint of the exact file bytes,
 not a sequence number. Manual edits, including formatting changes, invalidate
 older forms; stale writes return a conflict without changing either resource.
-The Web settings page is one window of cards, in two columns on wide screens:
-Service access (listener, access origin, base path and data directory),
-Appearance (theme, accent color, corner radius and display language) and Data
-retention (traffic metrics, runtime states and sing-box log captures), then
-Administrator, Version updates and Backup and restore.
-The panel log does not expire automatically.
-All cards share one draft; the title strip counts unsaved changes and holds
-Revert changes and Save settings. Leaving `/settings` or closing the page warns
-about unsaved changes. Validation focuses the offending field; failed saves retain drafts.
+The Web settings window opens on Appearance. A rail or a compact picker selects
+Appearance, Service access, Administrator, Data retention, Backup and restore
+or Version updates. Each section has its own URL. Reloading restores the section.
+The title strip reports the panel version, host platform and process uptime.
+Service access shows the data directory in a selectable, read-only field.
+Change it on the panel host.
+
+All sections share one draft. The active section's footer counts unsaved changes
+and holds Revert changes and Save settings. Switching sections keeps the draft.
+Leaving settings or reloading warns about unsaved changes. Validation opens the
+first affected section and focuses the field. A failed save retains the draft.
 Email and password are fields in Administrator; Change password opens the new
 password field. Neither requires an old password or repeated password
 confirmation. Both remain drafts until Save settings is used. An empty new
@@ -430,8 +437,8 @@ changes take effect after restart.
 | `server.host` / `server.port` | Listen address / Listen port | `127.0.0.1` / `3000` |
 | `server.external_origin` | Access origin | Empty |
 | `server.base_path` | Base path | Empty |
-| `nodes.runtime_history_retention_days` | Runtime states retention | `90` |
-| `data_dir` | Data directory (absolute path) | Root or XDG data directory |
+| `nodes.runtime_history_retention_days` | Runtime history retention | `90` |
+| `data_dir` | Data directory (read-only absolute path) | Root or XDG data directory |
 | `auth.email` | Administrator email | `admin@example.com` |
 | `auth.password_hash` | Password (hash stored only) | Argon2id hash of a random password |
 | `github.token` | GitHub token | Empty |
@@ -526,7 +533,6 @@ are not duplicated as independent settings:
 ```text
 data_dir/
   panel.db                # product state, nodes and their configurations, metrics and runtime history
-  logs.db                 # the panel log, kept until it is cleared
   artifact-cache/         # verified core archives that nodes install from
   imports/                # temporary core uploads
   backups/                # panel backups and a restore staged for the next start
@@ -538,7 +544,7 @@ data_dir/
 
 Each node keeps its installed cores, disposable configuration snapshots and
 core logs in its own data directory and runs sing-box with that directory's
-`runtime/` as the working directory, so relative paths inside a native
+`runtime/resources/` as the working directory, so relative paths inside a native
 configuration resolve there on the node; see [Nodes](cli.md#nodes). The panel
 settings file and its write/recovery sidecars remain beside the selected
 `--config` path.
@@ -556,7 +562,7 @@ notifications and read consistent snapshots. Credentials invalidate old sessions
 Listener host/port, base path, origin, secure cookies and data directory are bound
 to the running HTTP service and require a panel restart, shown in the UI; see
 [Restarting the panel](cli.md#restarting-the-panel).
-Changing `data_dir` requests relocation on the next explicit start/restart; saving
+Changing `data_dir` locally requests relocation on the next explicit start/restart; saving
 does not interrupt the service or change the running sing-box process.
 
 Writers use a private persistent `.lock` sidecar and atomic file replacement.
@@ -565,7 +571,7 @@ marker so settings saves recover to a known outcome after interruption. The
 marker contains transaction identity, not a second copy of settings. Startup recovers before serving requests. Incomplete
 updates block file commands; a conflicting external edit is never overwritten
 by automatic recovery. Keep the selected file and its directory writable by the
-service account; see [systemd permissions](systemd.md#system-service).
+running service. See [systemd permissions](systemd.md#system-service).
 
 Subscriptions publish each node's inbounds at that node's own public host, set
 in its settings, or else at the public IP the node reports; see
@@ -574,6 +580,9 @@ The host never rewrites the actual listener, port, TLS server name or imported
 node address, and loopback or wildcard addresses are never published.
 
 New inbound entries are created locally from the selected protocol and tag.
+The protocol picker excludes `tun`, `tproxy` and `redirect`. These inbounds are
+reserved for [host networking](host-network.md). Existing entries stay visible
+so you can remove them before checking or starting the core.
 Credentials belong to each inbound's native configuration and are entered in its
 editor. Saving panel settings never generates or rewrites inbound credentials,
 and does not require the saved sing-box text to be syntactically complete.
@@ -601,15 +610,14 @@ categories chosen of what a backup holds:
 | Category | Holds |
 | --- | --- |
 | `settings` | The saved settings file |
-| `nodes` | The panel identity nodes trust, the nodes, their enrollments and configurations |
-| `subscriptions` | Subscription sources, the node pool, and channels with their groups and exit rules |
-| `rule_sets` | Rule sets |
-| `keys` | Subscription keys with their users and grants |
+| `nodes` | The panel identity nodes trust, the nodes, their enrollments, configurations and network inbounds |
+| `subscriptions` | Subscription sources, the node pool and the subscription configuration with its entries |
+| `rule_sets` | The rules: rule sets with their exceptions, where the rest of the traffic goes, and the downloaded lists |
+| `keys` | Subscription keys |
 | `history` | Nodes' traffic and runtime records |
-| `logs` | The panel log |
 
-Back up now and `system backup` take every category but `logs` unless told
-otherwise, as scheduled backups do. A scheduled backup's `history` leaves out
+Back up now and `system backup` take every category unless told otherwise, as
+scheduled backups do. A scheduled backup's `history` leaves out
 the raw traffic samples and keeps the daily traffic, traffic periods and
 runtime records; manual and pre-restore backups keep the raw samples. Unsaved
 drafts, login sessions, the release catalog, core binaries and anything on node
@@ -617,7 +625,7 @@ hosts are never included, and nothing a backup leaves out stays readable in its
 database file. A backup can hold the administrator's password hash, the GitHub
 token and the subscription keys; keep it as private as the settings file.
 
-Backups live in `<data_dir>/backups`, each readable by the service account
+Backups live in `<data_dir>/backups`, each readable by the running service
 alone, named `sing-box-panel-<date>-<time>-<kind>.tar.gz`: `manual` for Back up
 now and `system backup`, `scheduled` for the schedule, and `pre_restore` for the
 state a restore replaced. Every archive starts with a readable manifest of its
@@ -647,10 +655,9 @@ that its settings, if any, are valid here. The categories it holds are then
 offered with their counts. The panel keeps the categories left out, so it
 repairs what in them referred to records that are gone, by the schema's own
 rules: pool nodes published from fleet nodes that are gone leave with their
-group places and grants; exit rules whose rule set is gone are removed; exits
-that named a removed pool node fall back, an exit rule's to reject and a
-channel's final exit to direct; and the records of nodes that are gone are
-removed. The dialog says what the restore will change this way before it
+entries; targets that named a removed pool node fall back, a rule set's to
+block and the rest of the traffic's to direct, and a backup that named one is
+dropped; and the records of nodes that are gone are removed. The dialog says what the restore will change this way before it
 starts. Restoring nodes from another panel means each node must enroll again.
 Restoring `history` replaces all of it with the backup's, raw traffic samples
 included: after a scheduled backup's history the panel has no raw samples,
@@ -661,14 +668,14 @@ backup still holds the samples that were replaced.
 
 The data directory always stays this host's; with the settings, the listener,
 base path and external origin stay too unless the restore takes the backup's.
-Restore and restart backs up the current state first, all of it but the log
-unless the log is restored too, and restarts the panel, which replaces the
+Restore and restart backs up the current state first, all of it, and restarts
+the panel, which replaces the
 chosen categories before it opens its databases. Restoring the settings ends
 every login session: sign in with the backup's administrator. Where the panel
 cannot restart itself, the restore applies when it next starts. A restore
 interrupted midway completes at the next start; one whose staged files are gone,
 whose settings are no longer valid, or whose records do not fit this panel's
-database is dropped with nothing changed, and the panel log says why.
+database is dropped with nothing changed, and the panel's service output says why.
 
 The Web interface uses `/api/v1/panel/backups` and `/api/v1/panel/restores`; the
 [CLI](cli.md#backups-and-restore) backs up and restores a stopped panel.
@@ -676,7 +683,7 @@ Backups from earlier releases are rejected.
 
 ### Data directory changes
 
-The existing defaults remain unchanged. Edit `data_dir` through
+The Web API rejects a change to `data_dir`. Edit it locally through
 `config set data_dir /path/to/data`, complete-file replacement with
 `config set --file`, or the settings file; no separate data-directory command exists.
 A private `setting.json.location` records the established directory so manual
@@ -697,9 +704,9 @@ root fail closed. Native sing-box JSON and historical evidence are unchanged.
 Paths inside native JSON name files on each node, so moving the panel's data
 does not affect them.
 
-For generated systemd units, an explicit `systemd restart` stops the service,
+For generated systemd units, an explicit `service restart` stops the service,
 performs the move outside its sandbox, updates directory/ownership declarations,
-and starts the service again. `systemd start` does the same preparation for a
+and starts the service again. `service start` does the same preparation for a
 stopped service; it never stops an already running one implicitly. Customized
 units or drop-ins are not overwritten: stop the service and explicitly reinstall
 its unit with the selected settings. Failed relocation leaves the service stopped
@@ -713,7 +720,7 @@ seen by `config set`, an arbitrary former custom directory cannot be inferred.
 ### Stable JSON presentation
 
 Visual configuration forms and edits, node JSON previews, explicit formatting,
-and sing-box channel output use the shared field priorities in
+and sing-box subscription output use the shared field priorities in
 `internal/configuration/configuration-order.json`. Nodes place identity first, then listen/server
 addresses and socket options, authentication, protocol options, and TLS/transport
 blocks. Common fields retain the same relative order across protocols. TLS blocks

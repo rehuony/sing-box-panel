@@ -12,6 +12,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/nodeconfig"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/schema"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/subscription"
 )
 
 func (handler *Handler) previewConfiguration(w http.ResponseWriter, request *http.Request) {
@@ -107,6 +108,10 @@ func configurationProblem(code string, err error) problemDetails {
 		return problemDetails{http.StatusUnprocessableEntity, "configuration_invalid", "Configuration invalid", err.Error()}
 	case errors.Is(err, nodeconfig.ErrConfigurationSchemaValidation):
 		return problemDetails{http.StatusUnprocessableEntity, "configuration_schema_validation_failed", "Configuration schema validation failed", err.Error()}
+	case errors.Is(err, subscription.ErrNetworkTagTaken):
+		return problemDetails{http.StatusUnprocessableEntity, "network_tag_taken", "Configuration uses a network tag", "Rename the inbounds, outbounds and rule sets whose tags start with sbp:, which the node network adds."}
+	case errors.Is(err, subscription.ErrNetworkConfigurationTooLarge):
+		return problemDetails{http.StatusUnprocessableEntity, "network_configuration_too_large", "Network rules too large", "The configuration with the rule sets this node routes is too large; send fewer or smaller rule sets through it."}
 	default:
 		return problemDetails{http.StatusInternalServerError, code, "Configuration operation failed", "The configuration operation could not be completed."}
 	}

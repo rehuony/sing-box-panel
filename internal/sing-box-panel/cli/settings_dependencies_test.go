@@ -47,8 +47,8 @@ func TestCommandsWithoutSettingsDependencies(t *testing.T) {
 		{"completion", "bash"}, {"completion", "zsh"}, {"completion", "fish"},
 		{"update"},
 	}
-	for _, action := range []string{"uninstall", "status", "start", "stop", "restart", "logs"} {
-		commands = append(commands, []string{"systemd", action, "--scope=user"})
+	for _, action := range []string{"uninstall", "status", "start", "stop", "restart"} {
+		commands = append(commands, []string{"service", action, "--scope=user"})
 	}
 	for _, command := range NewRootCommand(Dependencies{CleanupHistoryPath: testHistoryPath(t)}).Commands() {
 		if command.HasAvailableSubCommands() {
@@ -96,7 +96,7 @@ func TestCommandsRequiringSettingsRejectUnavailableSettings(t *testing.T) {
 				{"server", "status"}, {"server", "stop"},
 			}
 			if name != "missing" {
-				commands = append(commands, []string{"systemd", "install"}, []string{"system", "prune", "--yes"}, []string{"system", "df"}, []string{"system", "prune"}, []string{"server", "start"})
+				commands = append(commands, []string{"service", "install"}, []string{"system", "prune", "--yes"}, []string{"system", "df"}, []string{"system", "prune"}, []string{"server", "start"})
 			}
 			for _, args := range commands {
 				t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestInstanceCommandsIgnoreInvalidRuntimeSettings(t *testing.T) {
 		t.Fatalf("fixture did not reproduce the reported validation error: %v", err)
 	}
 	for _, args := range [][]string{
-		{"system", "df"}, {"system", "prune"}, {"systemd", "install"}, {"systemd", "status"},
+		{"system", "df"}, {"system", "prune"}, {"service", "install"}, {"service", "status"},
 		{"server", "status"}, {"server", "stop"},
 		{"config", "show"}, {"config", "get", "server.port"},
 	} {
@@ -155,17 +155,17 @@ func TestInstanceCommandsIgnoreInvalidRuntimeSettings(t *testing.T) {
 			if err := root.ExecuteContext(t.Context()); err != nil || stderr.Len() != 0 {
 				t.Fatalf("unrelated runtime setting blocked command: %v; stderr=%q", err, stderr.String())
 			}
-			if args[0] == "system" || args[0] == "server" || args[0] == "systemd" && args[1] == "status" {
+			if args[0] == "system" || args[0] == "server" || args[0] == "service" && args[1] == "status" {
 				if !strings.Contains(stdout.String(), configuration.DataDir) {
 					t.Fatalf("command did not resolve the selected data directory: %s", stdout.String())
 				}
 			}
-			if args[0] == "systemd" && args[1] == "install" && (service.installRequest.DataDir != configuration.DataDir || service.installRequest.Now) {
+			if args[0] == "service" && args[1] == "install" && (service.installRequest.DataDir != configuration.DataDir || service.installRequest.Now) {
 				t.Fatalf("wrong installation request: %+v", service.installRequest)
 			}
 		})
 	}
-	for _, args := range [][]string{{"config", "verify"}, {"systemd", "install", "--now"}} {
+	for _, args := range [][]string{{"config", "verify"}, {"service", "install", "--now"}} {
 		service := &fakeSystemdService{}
 		_, _, err := executeSystemCommand(t, service, append([]string{"--config", path}, args...)...)
 		if cliui.ExitCode(err) != 3 || !strings.Contains(err.Error(), "sample_retention_days") || service.installRequest.Scope != "" {

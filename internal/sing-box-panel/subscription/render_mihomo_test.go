@@ -10,7 +10,7 @@ import (
 func TestRenderMihomoConvertsProvenSubsetAndDiagnosesRemainder(t *testing.T) {
 	t.Parallel()
 	startup := []byte(`{"outbounds":[{"type":"shadowsocks","tag":"ss","server":"ss.example","server_port":443,"method":"2022-blake3-aes-128-gcm","password":"ss-secret"},{"type":"trojan","tag":"trojan","server":"tr.example","server_port":8443,"password":"tr-secret","network":"tcp","tls":{"enabled":true,"server_name":"sni.example","insecure":false,"alpn":["h2","http/1.1"]}},{"type":"vmess","tag":"transport","server":"vm.example","server_port":443,"uuid":"uuid-vm","transport":{"type":"ws","path":"/ws"}},{"type":"shadowtls","tag":"future","server":"future.example","server_port":443,"password":"future-secret"},{"type":"hysteria2","tag":"hy2","server":"hy.example","server_port":9443,"password":"hy-secret","up_mbps":30,"down_mbps":200,"obfs":{"type":"salamander","password":"obfs-secret"},"tls":{"enabled":true,"server_name":"hy-sni.example"}}]}`)
-	result, err := Render(startup, RenderChannel{Format: RenderFormatMihomo})
+	result, err := Render(startup, RenderRequest{Format: RenderFormatMihomo})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

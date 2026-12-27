@@ -99,10 +99,10 @@ func TestSnapshotLeavesNothingItDeletesReadable(t *testing.T) {
 				}
 			}
 			// A kept table's record the panel deleted before the backup.
-			if _, err := db.db.ExecContext(ctx, `INSERT INTO subscription_users (id, name, created_at, updated_at) VALUES ('gone', ?, 'now', 'now')`, marker("deleted")); err != nil {
+			if _, err := db.db.ExecContext(ctx, `INSERT INTO rule_sets (id, position, name, icon, lines) VALUES ('gone', 0, ?, 'layers', '[]')`, marker("deleted")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.db.ExecContext(ctx, `DELETE FROM subscription_users`); err != nil {
+			if _, err := db.db.ExecContext(ctx, `DELETE FROM rule_sets`); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.RecordTrafficSample(ctx, TrafficSampleInput{
@@ -122,7 +122,7 @@ func TestSnapshotLeavesNothingItDeletesReadable(t *testing.T) {
 			}
 			dir := t.TempDir()
 			categories := slices.DeleteFunc(slices.Clone(Categories), func(category Category) bool { return category == CategorySubscriptions })
-			if _, err := Snapshot(ctx, dataDir, dir, categories, false, tc.withoutSamples); err != nil {
+			if _, err := Snapshot(ctx, dataDir, dir, categories, tc.withoutSamples); err != nil {
 				t.Fatal(err)
 			}
 			raw, err := os.ReadFile(filepath.Join(dir, PanelFile))
@@ -144,7 +144,7 @@ func TestSnapshotLeavesNothingItDeletesReadable(t *testing.T) {
 			if err := snapshot.QueryRowContext(ctx, `SELECT
                 (SELECT count(*) FROM nodes) || '|' || (SELECT count(*) FROM traffic_samples) || '|' ||
                 (SELECT count(*) FROM traffic_days) || '|' || (SELECT count(*) FROM traffic_checkpoint) || '|' ||
-                (SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND name = 'subscription_nodes_release_exits')`).Scan(&got); err != nil {
+                (SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND name = 'runtime_transitions_reject_update')`).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
 			want := "1|1|1|1|1"

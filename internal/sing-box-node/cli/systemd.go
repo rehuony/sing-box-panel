@@ -13,12 +13,12 @@ import (
 // systemdService is the node's systemd lifecycle.
 type systemdService = systemd.Service[settings.Settings]
 
-func newSystemdCommand(state *options, service systemdService) *cobra.Command {
-	return cliui.Systemd(cliui.SystemdOptions[settings.Settings]{
+func newServiceCommand(state *options, service systemdService) *cobra.Command {
+	return cliui.ServiceGroup(cliui.ServiceOptions[settings.Settings]{
 		Name: "sing-box-node", Service: service, SettingsPath: &state.settingsPath, Format: &state.format,
 		Long: "Install or manage the sing-box-node systemd service.\n\n" +
-			"System scope runs the node as the dedicated sing-box-node account with its settings in /etc/sing-box-node and its data in " +
-			"/var/lib/sing-box-node; user scope runs it as the current user with the selected --config.",
+			"System scope runs the node as root with its settings in /etc/sing-box-node and its data in " +
+			"/var/lib/sing-box-node. User scope runs it as the current user with the selected --config.",
 		DataDir: func(path string, now bool) (string, error) {
 			dataDir, err := settings.LoadDataDir(path)
 			if now && err == nil {

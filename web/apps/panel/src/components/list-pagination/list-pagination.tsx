@@ -52,12 +52,12 @@ export function ListPagination({ className, page, pages, pageSize, onPageChange,
           <ChevronLeft aria-hidden='true' />
         </Button>
         {/*
-          A flat field, as the bar's other controls: the hover wash on hover, and while
-          focused the wash over the field surface, as the strip's search. A press on the
-          total puts the caret in the page.
+          A flat field, as the strip's search: its hairline shows on hover and deepens to the
+          strong border over the field surface while focused. A press on the total puts the
+          caret in the page.
         */}
         <div
-          className='flex h-[var(--control-height-sm)] cursor-text items-center rounded-[var(--radius-control)] tabular-nums transition-colors hover:bg-[var(--color-hover)] focus-within:bg-[color-mix(in_oklab,var(--foreground)_6%,var(--color-field))]'
+          className='flex h-[var(--control-height-sm)] cursor-text items-center rounded-[var(--radius-control)] border border-transparent tabular-nums transition-colors not-focus-within:hover:border-border focus-within:border-[var(--color-border-strong)] focus-within:bg-[var(--color-field)]'
           onPointerDown={(event) => {
             if (!(event.target instanceof HTMLInputElement)) {
               event.preventDefault();

@@ -1,5 +1,3 @@
-import type { FormEvent } from 'react';
-
 import { useTranslation } from 'react-i18next';
 import { useLayoutEffect, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
@@ -26,10 +24,12 @@ export function usePanelSettingsDraft(incoming: PanelSettingsView) {
   const [github, setGithub] = useState('');
   const [clearGithub, setClearGithub] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [invalidField, setInvalidField] = useState<string | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
   const [password, setPassword] = useState('');
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [email, setEmail] = useState(initial.admin_email);
+  const validate = () => invalidSettingsField(preferences, service, github, email, password);
+  const invalidField = showErrors ? validate() : null;
   const newPasswordError = passwordError(password);
   const passwordValid = newPasswordError === undefined;
   const colorValid = /^#[\dA-F]{6}$/i.test(preferences.appearance.color);
@@ -39,7 +39,6 @@ export function usePanelSettingsDraft(incoming: PanelSettingsView) {
     'listen-host': preferencesDraft.listen_host !== initialPreferences.listen_host || preferencesDraft.listen_port !== initialPreferences.listen_port,
     'origin': preferencesDraft.external_origin !== initialPreferences.external_origin,
     'base-path': service.base_path !== is.base_path,
-    'data-dir': service.data_dir !== is.data_dir,
     'admin-email': email !== initial.admin_email,
     'new-password': password !== '',
     'theme': activeAppearance.theme !== initialAppearance.theme,
@@ -79,7 +78,7 @@ export function usePanelSettingsDraft(incoming: PanelSettingsView) {
     setClearGithub(false);
     setPassword('');
     setPasswordOpen(false);
-    setInvalidField(null);
+    setShowErrors(false);
     preview(null);
   }
   useUnsavedChanges(dirty, revert, saving, { allowSamePathNavigation: true });
@@ -96,14 +95,13 @@ export function usePanelSettingsDraft(incoming: PanelSettingsView) {
   const appearance = (value: Partial<AppearanceSettings>) =>
     preview(value);
 
-  async function submit(event?: FormEvent) {
-    event?.preventDefault();
+  async function submit(reveal?: (field: string) => void) {
     if (saving) return;
-    const invalid = invalidSettingsField(preferences, service, github, email, password);
-    setInvalidField(invalid);
+    const invalid = validate();
+    setShowErrors(invalid !== null);
     if (invalid) {
-      document.getElementById(invalid)?.focus();
       toast.add({ title: t(invalid === 'new-password' ? 'panelSettings.passwordLength' : 'panelSettings.invalidField'), type: 'error' });
+      reveal?.(invalid);
       return;
     }
     setSaving(true);

@@ -166,16 +166,13 @@ func TestWithTxRollsBackCallbackFailure(t *testing.T) {
 	ctx := testContext(t)
 	store := openTestStore(t, ctx)
 	wantErr := errors.New("stop transaction")
-	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	err := store.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO subscription_channels(
-		        id, name, format, created_at, updated_at
-		     ) VALUES ('channel-1', 'default', 'sing-box', ?, ?)`,
-			now,
-			now,
+			`INSERT INTO rule_sets(id, position, name, icon, lines)
+		     VALUES ('rule-set-1', 0, ?, 'layers', '[]')`,
+			"default",
 		); err != nil {
 			return err
 		}
@@ -188,12 +185,12 @@ func TestWithTxRollsBackCallbackFailure(t *testing.T) {
 	var count int
 	if err := store.db.QueryRowContext(
 		ctx,
-		`SELECT count(*) FROM subscription_channels WHERE id = 'channel-1'`,
+		`SELECT count(*) FROM rule_sets WHERE id = 'rule-set-1'`,
 	).Scan(&count); err != nil {
-		t.Fatalf("count rolled-back channel: %v", err)
+		t.Fatalf("count rolled-back rule set: %v", err)
 	}
 	if count != 0 {
-		t.Fatalf("rolled-back channel count = %d, want 0", count)
+		t.Fatalf("rolled-back rule set count = %d, want 0", count)
 	}
 }
 

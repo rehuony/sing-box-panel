@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	"github.com/rehuony/sing-box-panel/internal/cliui"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/installation"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/settings"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/systemd"
@@ -21,8 +20,8 @@ const ConfigurationFileName = "config.json"
 // systemdService is the panel's systemd lifecycle.
 type systemdService = systemd.Service[settings.Settings]
 
-func newSystemdCommand(state *options, service systemdService) *cobra.Command {
-	return cliui.Systemd(cliui.SystemdOptions[settings.Settings]{
+func newServiceCommand(state *options, service systemdService) *cobra.Command {
+	return cliui.ServiceGroup(cliui.ServiceOptions[settings.Settings]{
 		Name: "sing-box-panel", Service: service, SettingsPath: &state.settingsPath, Format: &state.format,
 		DataDir: func(path string, now bool) (string, error) {
 			if now {
@@ -40,22 +39,6 @@ func newSystemdCommand(state *options, service systemdService) *cobra.Command {
 			return cliui.Write(cmd.OutOrStdout(), state.format, report, systemStatusText(report, style))
 		},
 	})
-}
-
-func accountCleanupSummary(account installation.AccountCleanupResult) string {
-	text := fmt.Sprintf("service user %s; service group %s", account.User, account.Group)
-	if account.Note != "" {
-		text += " (" + account.Note + ")"
-	}
-	return text
-}
-
-func uninstallAccountResult(result systemd.UninstallResult) *installation.AccountCleanupResult {
-	if result.Scope != systemd.ScopeSystem {
-		return nil
-	}
-	user, group := cliui.AccountStates(result)
-	return &installation.AccountCleanupResult{User: user, Group: group, Note: result.AccountNote}
 }
 
 // systemStatusReport joins systemd's view of the unit with two facts read
@@ -93,7 +76,6 @@ type settingsFileReport struct {
 	State        string `json:"state"`
 	DataDir      string `json:"data_dir,omitempty"`
 	DatabasePath string `json:"database_path,omitempty"`
-	LogsPath     string `json:"logs_database_path,omitempty"`
 }
 
 type configurationLocation struct {
@@ -145,7 +127,6 @@ func buildSystemStatusReport(status systemd.Status, cliSettingsPath string) syst
 	report.SettingsFile.State = settingsStateLoaded
 	report.SettingsFile.DataDir = dataDir
 	report.SettingsFile.DatabasePath = filepath.Join(dataDir, "panel.db")
-	report.SettingsFile.LogsPath = filepath.Join(dataDir, store.LogsFile)
 	report.Configuration.DatabasePath = report.SettingsFile.DatabasePath
 	return report
 }
@@ -169,12 +150,11 @@ func systemStatusText(report systemStatusReport, style cliui.Style) string {
 	default:
 		unitSettings = style.Path(report.UnitFile.SettingsPath) + " (" + report.UnitFile.Source + "; differs from --config)"
 	}
-	dataDir, databasePath, logsPath, database := "unknown", "unknown", "unknown", "the service database"
+	dataDir, databasePath, database := "unknown", "unknown", "the service database"
 	switch report.SettingsFile.State {
 	case settingsStateLoaded:
 		dataDir = style.Path(report.SettingsFile.DataDir) + " (" + report.SettingsFile.Source + ")"
 		databasePath = style.Path(report.SettingsFile.DatabasePath) + " (" + report.SettingsFile.Source + ")"
-		logsPath = style.Path(report.SettingsFile.LogsPath) + " (" + report.SettingsFile.Source + ")"
 		database = style.Path(report.Configuration.DatabasePath)
 	case settingsStateUnavailable:
 		dataDir = "unknown (" + report.SettingsFile.Source + " unreadable or invalid)"
@@ -185,7 +165,6 @@ func systemStatusText(report systemStatusReport, style cliui.Style) string {
 		cliui.Field{Label: "Live settings", Value: report.LiveSettingsState + " (running process not inspected)"},
 		cliui.Field{Label: "Data directory", Value: dataDir},
 		cliui.Field{Label: "Database", Value: databasePath},
-		cliui.Field{Label: "Log database", Value: logsPath},
 		cliui.Field{Label: "Configuration", Value: fmt.Sprintf("each node's %s stored in %s table %s of %s",
 			report.Configuration.Name, report.Configuration.Storage, report.Configuration.Table, database)},
 	)

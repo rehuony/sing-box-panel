@@ -12,11 +12,14 @@ import (
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/corelogs"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 	coreruntime "github.com/rehuony/sing-box-panel/internal/sing-box-node/runtime"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/store"
 )
 
 type runtimeServices struct {
+	network         *hostnetwork.Manager
+	networkError    string
 	mu              sync.Mutex
 	lifetime        context.Context
 	syncEnabledCore func(context.Context) error
@@ -49,6 +52,9 @@ func newRuntimeServices(
 	commands *Node,
 	dataDir string,
 ) (*runtimeServices, error) {
+	if err := coreruntime.PrepareResources(filepath.Join(dataDir, "runtime")); err != nil {
+		return nil, err
+	}
 	logs, err := corelogs.New(dataDir)
 	if err != nil {
 		return nil, err
@@ -76,7 +82,12 @@ func newRuntimeServices(
 	if err != nil {
 		return nil, err
 	}
+	network, err := hostnetwork.Open(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	return &runtimeServices{
+		network:  network,
 		database: database, commands: commands, manager: manager,
 		identity: NewRuntimeIdentityResolver(database),
 	}, nil
@@ -118,6 +129,11 @@ func (services *runtimeServices) ReconcileStartup(ctx context.Context) (reconcil
 		return err
 	}
 
+	if services.network != nil {
+		if err := services.network.Cleanup(ctx); err != nil {
+			return err
+		}
+	}
 	bootstrap, err := services.database.Bootstrap(ctx)
 	if err != nil {
 		return err
@@ -240,6 +256,9 @@ func (services *runtimeServices) Close() error {
 	} else {
 		closeErr = errors.Join(closeErr, services.clearCapturedObservationAfterFailedStop(observation))
 	}
+	if services.network != nil {
+		closeErr = errors.Join(closeErr, services.network.Cleanup(ctx), services.network.Close())
+	}
 	return errors.Join(closeErr, waitErr)
 }
 
@@ -283,11 +302,7 @@ func (services *runtimeServices) performRuntimeIntent(ctx context.Context, inten
 		if err := control.SafePoint(ctx); err != nil {
 			return runtimeResult{}, err
 		}
-		if live.Running {
-			err = services.manager.Restart(ctx, material.Bundle)
-		} else {
-			err = services.manager.Start(ctx, material.Bundle)
-		}
+		err = services.beginChild(ctx, material.Bundle, live)
 		if err != nil {
 			commit, evidenceErr := services.runtimeIntentFailureCommit(intent, material, capturedObservation)
 			return runtimeResult{Runtime: commit}, errors.Join(err, evidenceErr)

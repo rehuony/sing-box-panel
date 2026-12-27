@@ -16,16 +16,12 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/database"
 	"github.com/rehuony/sing-box-panel/internal/pathguard"
 	"github.com/rehuony/sing-box-panel/internal/procctl"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
 
 // databaseFiles are the panel's SQLite files in its data directory: the panel
-// database and the log database with their write-ahead logs and shared
-// memory, in the order cleanup removes them, the panel database last.
-var databaseFiles = []string{
-	store.LogsFile + "-shm", store.LogsFile + "-wal", store.LogsFile,
-	"panel.db-shm", "panel.db-wal", "panel.db",
-}
+// database with its write-ahead log and shared memory, in the order cleanup
+// removes them, the database last.
+var databaseFiles = []string{"panel.db-shm", "panel.db-wal", "panel.db"}
 
 func lockDataMoveTree(ctx context.Context, root string) ([]*os.File, error) {
 	var locks []*os.File

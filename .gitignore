@@ -6,7 +6,7 @@
 /bin/
 /dist/
 /coverage/
-/web/node_modules/
+node_modules/
 /web/apps/*/dist/
 /web/apps/*/src/api/generated/
 /setting.json

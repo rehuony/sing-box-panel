@@ -7,6 +7,8 @@ import type { CoreArtifact } from '@/api/api-client';
 import i18n from '@/i18n';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
+import { useRegionRetry } from '@/hooks/use-region-retry';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 /** The configuration schema the panel serves for the selected core. */
 export interface ConfigurationSchemaResolution {
@@ -23,7 +25,7 @@ function schemaUnavailable(error: unknown): boolean {
   return error instanceof ApiRequestError && error.status === 409 && error.code === 'configuration_schema_unavailable';
 }
 
-export function useConfigurationSchema(artifact: CoreArtifact | null): SchemaState & { retry: () => void } {
+export function useConfigurationSchema(artifact: CoreArtifact | null): SchemaState {
   const client = useApiClient();
   const version = artifact?.exact_version ?? '';
   const query = useQuery({
@@ -37,9 +39,11 @@ export function useConfigurationSchema(artifact: CoreArtifact | null): SchemaSta
       return { schema: schema as RJSFSchema };
     },
   });
-  const retry = () => void query.refetch();
-  if (!artifact || schemaUnavailable(query.error)) return { status: 'unavailable', artifactID: artifact?.id ?? null, resolution: null, error: null, retry };
-  if (query.data) return { status: 'ready', artifactID: artifact.id, resolution: query.data, error: null, retry };
-  if (query.error) return { status: 'error', artifactID: artifact.id, resolution: null, error: query.error, retry };
-  return { status: 'loading', artifactID: artifact.id, resolution: null, error: null, retry };
+  const error = useHeldQueryError(query, `${artifact?.id}:${version}`);
+  const unavailable = !artifact || schemaUnavailable(error);
+  useRegionRetry(() => void query.refetch(), !unavailable && !query.data && !!error);
+  if (unavailable) return { status: 'unavailable', artifactID: artifact?.id ?? null, resolution: null, error: null };
+  if (query.data) return { status: 'ready', artifactID: artifact.id, resolution: query.data, error: null };
+  if (error) return { status: 'error', artifactID: artifact.id, resolution: null, error };
+  return { status: 'loading', artifactID: artifact.id, resolution: null, error: null };
 }

@@ -2,12 +2,13 @@ import type { ReactNode } from 'react';
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@shared/components/ui/button';
-import { formatDateTime } from '@shared/lib/format-time';
+import { dateTimeFormat } from '@shared/lib/format-time';
 import { formatBytes } from '@shared/lib/telemetry-format';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Empty, EmptyMedia, EmptyTitle } from '@shared/components/ui/empty';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 import { Archive, DatabaseBackup, Download, History, Lock, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 import {
@@ -25,39 +26,39 @@ import type { PanelBackupInfo } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { IconAction } from '@/components/icon-action';
-import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
+import { RegionError } from '@/components/region-state';
 import { toastFailure } from '@/components/error-notice';
 import { LoadingState } from '@/components/loading-state';
-import { RegionError, RegionState } from '@/components/region-state';
-import { formatLogTimeCompact } from '@/utils/panel-log-presentation';
-import { SettingsCard, SettingsField } from '@/components/settings-field';
+import { SettingsCard } from '@/components/settings-field';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
+import { CardToolbar, StripAction } from '@/components/title-strip';
 
 import { contentsLabel, downloadBackup } from './panel-backup';
 import { CreateBackupDialog, RestoreBackupDialog } from './panel-backup-dialogs';
 
-const dataFace = 'font-[family-name:var(--font-data)] text-compact tabular-nums';
+const detailColumn = '@max-2xl/field-group:hidden';
+const actionsColumn = 'w-[calc(2*var(--control-height-sm)+1.5rem)] px-2 max-sm:px-2';
 
 /**
  * Backup and restore: the schedule's rows the editor passes in, then the
  * backups in the panel's folder, how many and their size, with Back up now,
  * and the backups themselves, newest first, each with its download and a menu
- * to restore or delete it. In two columns the list takes the rest of the
- * column and scrolls inside it; in one it shows five rows. Restore in the
- * title bar picks a backup or a file.
+ * to restore or delete it. Restore in the title bar picks a backup or a file.
  */
-export function PanelBackupSettings({ children }: { children: ReactNode }) {
+export function PanelBackupSettings({ children, picker }: { children: ReactNode; picker: ReactNode }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en';
   const client = useApiClient();
   const cache = useQueryClient();
   const backups = useQuery(queries.panelBackups(client));
+  const backupsError = useHeldQueryError(backups);
   const [creating, setCreating] = useState(false);
   const [restoring, setRestoring] = useState<{ backup: PanelBackupInfo | null } | null>(null);
   const [deleting, setDeleting] = useState<PanelBackupInfo | null>(null);
   const items = backups.data?.items ?? [];
   const total = items.reduce((sum, backup) => sum + backup.size, 0);
-  const time = (backup: PanelBackupInfo) => formatLogTimeCompact(backup.created_at, locale, { seconds: false });
+  const timestamp = dateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short' });
 
   async function remove(backup: PanelBackupInfo) {
     try {
@@ -71,43 +72,54 @@ export function PanelBackupSettings({ children }: { children: ReactNode }) {
     }
   }
 
-  // States fill the list's region, as tall as it is beside the other column.
-  const state = 'h-full min-h-40';
   let list: ReactNode;
-  if (backups.isPending) {
-    list = <LoadingState className={state} fullScreen={false} label={t('panelSettings.backupLoading')} />;
-  } else if (backups.error) {
-    list = <RegionError className={state} error={backups.error} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
+  if (backups.isPending && !backupsError) {
+    list = <LoadingState fullScreen={false} label={t('panelSettings.backupLoading')} />;
+  } else if (backupsError) {
+    list = <RegionError error={backupsError} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
   } else if (items.length === 0) {
-    list = <RegionState className={state} icon={Archive} title={t('panelSettings.backupNone')} />;
+    list = (
+      <Empty className='grid grid-rows-[1fr_auto_1fr] justify-items-center gap-3' role='status'>
+        <EmptyMedia aria-hidden='true' className='row-start-2 mb-0 size-10 border text-muted-foreground' variant='icon'>
+          <Archive />
+        </EmptyMedia>
+        <EmptyTitle className='row-start-3 self-start text-muted-foreground'>{t('panelSettings.backupNone')}</EmptyTitle>
+      </Empty>
+    );
   } else {
     list = (
-      // One column shows five rows; two give the list the rest of the column. Either way it scrolls inside.
-      <ScrollArea className='max-h-[calc(5*2.75rem+4px)] @5xl/settings:absolute @5xl/settings:inset-0 @5xl/settings:max-h-none'>
-        <ul aria-label={t('panelSettings.backupLocal')} className='divide-y'>
+      <Table aria-labelledby='panel-backups' className='@max-2xl/field-group:table-auto'>
+        <TableHeader className='@max-2xl/field-group:sr-only'>
+          <TableRow>
+            <TableHead className='w-50'>{t('panelSettings.backupTime')}</TableHead>
+            <TableHead className={`w-34 ${detailColumn}`}>{t('panelSettings.backupType')}</TableHead>
+            <TableHead className={detailColumn}>{t('panelSettings.backupContents')}</TableHead>
+            <TableHead className={`w-26 text-end ${detailColumn}`}>{t('panelSettings.backupSize')}</TableHead>
+            <TableHead className={actionsColumn}><span className='sr-only'>{t('common.actions')}</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {items.map((backup) => {
-            const contents = contentsLabel(t, backup.categories);
+            const time = timestamp.format(new Date(backup.created_at));
+            const kind = t(`panelSettings.backupKind.${backup.kind}`);
+            const contents = contentsLabel(t, backup.categories) || t('panelSettings.backupAll');
+            const contentColor = backup.categories.length ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-warning-text)]';
             return (
-              <li
-                className='grid h-11 grid-cols-[auto_minmax(0,1fr)_1rem_4.5rem_auto] items-center gap-2.5 ps-4 pe-2 hover:bg-[var(--color-hover)] max-sm:grid-cols-[auto_minmax(0,1fr)_1rem_auto] max-sm:ps-3'
-                key={backup.name}
-              >
-                <time
-                  className={dataFace}
-                  dateTime={backup.created_at}
-                  title={formatDateTime(backup.created_at, locale)}
-                >
-                  {time(backup)}
-                </time>
-                <span className='truncate text-compact text-[var(--color-text-faint)]' title={contents || undefined}>
-                  {t(`panelSettings.backupKind.${backup.kind}`)}
-                  {contents ? ` · ${contents}` : ''}
-                </span>
-                <span className='flex justify-center text-[var(--color-text-faint)]'>
-                  {backup.encrypted && <Lock aria-label={t('panelSettings.backupEncrypted')} className='size-3.5' role='img' />}
-                </span>
-                <span className={`text-end text-[var(--color-text-secondary)] max-sm:hidden ${dataFace}`}>{formatBytes(backup.size, locale)}</span>
-                <span className='flex items-center'>
+              <TableRow className='@max-2xl/field-group:h-16' key={backup.name}>
+                <TableCell className='@max-2xl/field-group:py-2'>
+                  <div className='flex items-center gap-2'>
+                    <time className='font-[family-name:var(--font-data)] text-compact tabular-nums' dateTime={backup.created_at} title={backup.name}>{time}</time>
+                    {backup.encrypted && <Lock aria-label={t('panelSettings.backupEncrypted')} className='size-3.5 shrink-0 text-muted-foreground' role='img' />}
+                  </div>
+                  <div className='mt-1 hidden text-compact wrap-anywhere whitespace-normal text-muted-foreground @max-2xl/field-group:block'>
+                    {`${kind} · `}
+                    <span className={contentColor}>{contents}</span>
+                  </div>
+                </TableCell>
+                <TableCell className={detailColumn}>{kind}</TableCell>
+                <TableCell className={`${detailColumn} ${contentColor}`} title={contents}>{contents}</TableCell>
+                <TableCell className={detailColumn} kind='number'>{formatBytes(backup.size, locale)}</TableCell>
+                <TableCell className={actionsColumn} kind='actions'>
                   <IconAction label={t('panelSettings.backupDownload')} onClick={() => downloadBackup(client, backup.name)}>
                     <Download aria-hidden='true' />
                   </IconAction>
@@ -116,7 +128,7 @@ export function PanelBackupSettings({ children }: { children: ReactNode }) {
                       render={(
                         <IconAction
                           className='data-popup-open:bg-[var(--color-hover)] data-popup-open:text-foreground'
-                          label={t('panelSettings.backupMore', { time: time(backup) })}
+                          label={t('panelSettings.backupMore', { time })}
                         />
                       )}
                     >
@@ -138,12 +150,12 @@ export function PanelBackupSettings({ children }: { children: ReactNode }) {
                       </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                </span>
-              </li>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </ul>
-      </ScrollArea>
+        </TableBody>
+      </Table>
     );
   }
 
@@ -156,24 +168,30 @@ export function PanelBackupSettings({ children }: { children: ReactNode }) {
           onClick={() => setRestoring({ backup: null })}
         />
       )}
-      fill
+      picker={picker}
       title={t('panelSettings.backup')}
     >
       {children}
-      <SettingsField id='panel-backups' label={t('panelSettings.backupLocal')}>
-        <div className='flex min-h-10 items-center gap-3'>
-          <output className='flex min-w-0 flex-1 items-baseline gap-2 text-sm' id='panel-backups'>
-            <span className={dataFace}>{backups.data ? t('panelSettings.backupCount', { count: items.length }) : '—'}</span>
-            {items.length > 0 && <span className={`truncate text-[var(--color-text-faint)] ${dataFace}`}>{`· ${formatBytes(total, locale)}`}</span>}
-          </output>
-          <Button onClick={() => setCreating(true)} size='sm' type='button' variant='outline'>
-            <DatabaseBackup aria-hidden='true' data-icon='inline-start' />
-            {t('panelSettings.backupNow')}
-          </Button>
-        </div>
-      </SettingsField>
-      {/* At least three rows beside the other column; the list never makes the column taller. */}
-      <div className='@5xl/settings:relative @5xl/settings:min-h-[calc(3*2.75rem)] @5xl/settings:flex-1 @5xl/settings:basis-0'>{list}</div>
+      <CardToolbar className='flex-nowrap gap-3 bg-muted/50 pe-2 @max-sm/field-group:gap-2 @max-sm/field-group:ps-3'>
+        <h3 className='shrink-0 text-sm font-medium' id='panel-backups'>{t('panelSettings.backupLocal')}</h3>
+        <output aria-labelledby='panel-backups' className='min-w-0 flex-1 truncate font-[family-name:var(--font-data)] text-compact text-muted-foreground tabular-nums'>
+          <span className='@max-sm/field-group:sr-only'>{backups.data ? t('panelSettings.backupCount', { count: items.length }) : '—'}</span>
+          <span aria-hidden='true' className='hidden @max-sm/field-group:inline'>{backups.data ? items.length : '—'}</span>
+          {items.length > 0 && <span>{` · ${formatBytes(total, locale)}`}</span>}
+        </output>
+        <StripAction
+          icon={<DatabaseBackup aria-hidden='true' data-icon='inline-start' />}
+          label={t('panelSettings.backupNow')}
+          onClick={() => setCreating(true)}
+        />
+      </CardToolbar>
+      <ScrollArea
+        className='min-h-40 flex-1 [contain:size]'
+        contentClassName='flex flex-col'
+        viewportProps={{ 'aria-labelledby': 'panel-backups', 'role': 'region' }}
+      >
+        {list}
+      </ScrollArea>
       <CreateBackupDialog onOpenChange={setCreating} open={creating} />
       <RestoreBackupDialog
         initial={restoring?.backup ?? null}

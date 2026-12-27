@@ -20,11 +20,10 @@ import (
 )
 
 type CleanupResult struct {
-	Removed        []string              `json:"removed"`
-	Retained       []string              `json:"retained"`
-	Remaining      []string              `json:"remaining"`
-	Warnings       []string              `json:"warnings"`
-	ServiceAccount *AccountCleanupResult `json:"service_account,omitempty"`
+	Removed   []string `json:"removed"`
+	Retained  []string `json:"retained"`
+	Remaining []string `json:"remaining"`
+	Warnings  []string `json:"warnings"`
 }
 
 // AccountCleanupResult records confirmed lifecycle outcomes without granting

@@ -63,12 +63,6 @@ func TestNodeRoutesConformToOpenAPI(t *testing.T) {
 	serveConformingRequest(t, router, handler, http.MethodGet, node, "", http.StatusNotFound, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodDelete, node+"/enrollment", "", http.StatusNoContent, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodDelete, node+"/enrollment", "", http.StatusNoContent, true, nil)
-	// Only the cancellation that discarded a code is recorded.
-	logs := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/logs/panel?search_codes=node.enrollment.cancel.completed", "", "")
-	var page store.PanelLogPage
-	if logs.Code != http.StatusOK || json.Unmarshal(logs.Body.Bytes(), &page) != nil || page.Total != 1 {
-		t.Fatalf("cancellation logs: %d %s", logs.Code, logs.Body.String())
-	}
 	enroll := func(token string) error {
 		_, _, err := database.EnrollNode(t.Context(), nodeapi.TokenHash(token), store.NodeEnrollment{PublicKey: make([]byte, 32), EnrolledAt: time.Now().UTC()})
 		return err
@@ -407,4 +401,20 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestHostNetworkDoesNotQueueOfflineWrites(t *testing.T) {
+	router, handler, _, id, _ := fleetRoutesFixture(t)
+	path := "/api/v1/nodes/" + id + "/host-network"
+	serveConformingRequest(t, router, handler, http.MethodGet, path, "", http.StatusServiceUnavailable, true, nil)
+	for _, route := range []string{"preview", "apply", "confirm", "cancel"} {
+		body := `{"plan_id":"1234567890abcdef1234567890abcdef"}`
+		if route == "preview" {
+			body = `{"kernel":{"mtu_probing":0,"tcp_wmem_max":33554432,"additional":{"net.core.somaxconn":"8192"}}}`
+		}
+		result := serveConformingRequest(t, router, handler, http.MethodPost, path+"/"+route, body, http.StatusServiceUnavailable, true, nil)
+		if !strings.Contains(result.Body.String(), "node_offline") {
+			t.Fatal(result.Body.String())
+		}
+	}
 }

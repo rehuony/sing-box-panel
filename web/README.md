@@ -39,8 +39,9 @@ corepack enable pnpm
 pnpm install --frozen-lockfile --ignore-scripts --verify-store-integrity
 ```
 
-The panel application expects a panel listening on `127.0.0.1:3000`. From the
-repository root, build it, [initialize its settings](../docs/getting-started.md#initialize-settings-and-storage)
+The panel application expects a panel listening on `127.0.0.1:3000`, or at
+`SBP_API_URL` when that is set. From the repository root, build it,
+[initialize its settings](../docs/getting-started.md#initialize-settings-and-storage)
 and start it:
 
 ```sh
@@ -64,18 +65,23 @@ one with `sing-box-panel node add` and run `sing-box-node` as described in
 [Nodes](../docs/cli.md#nodes).
 
 The node console application expects a node whose console listens on
-`127.0.0.1:8000`; its first start prints the console password. Start the
-application with `pnpm --filter @sing-box-panel/node run dev`. The node runtime
-requires Linux, so on another system run the node in a Linux container that
-shares the host's network.
+`127.0.0.1:8000`, or at `SBP_API_URL`; its first start prints the console
+password. Start the application with
+`pnpm --filter @sing-box-panel/node run dev`. The node runtime requires Linux,
+so on another system run the node in a Linux container that shares the host's
+network.
 
-`.claude/launch.json` starts all four: `.claude/dev/panel.sh` runs the panel,
-`.claude/dev/node.sh` runs a node enrolled with it in a Debian container on the
-host network, and each application's development server runs on `5173` (panel)
-or `5174` (node console). Their binaries, settings and data stay in the ignored
-`.claude/dev/state/` (`bin/`, `panel/` and `node/`); the first start saves the
-panel's administrator credentials there and prints the node console's password
-once. Removing `panel/` or `node/` starts that service over.
+`.claude/launch.json` starts all four on ports away from the defaults, so they
+run beside other projects: `.claude/dev/panel.sh` runs the browser review
+harness below as a panel with demo data on `4001`, `.claude/dev/node.sh` runs a
+node enrolled with it in a Debian container on the host network, its console on
+`8001`, and each application's development server runs on `4002` (panel) or
+`8002` (node console) and reaches its service through `SBP_API_URL`. Their
+binaries, settings and data stay in the ignored `.claude/dev/state/` (`bin/`,
+`panel/` and `node/`); the first start saves the panel's administrator
+credentials there, seeds the demo data and prints the node console's password
+once. Later starts keep every change and bring the online demo nodes back.
+Removing `panel/` or `node/` starts that service over.
 
 Use `make check-frontend` from the repository root for a production build, types,
 lint, all tests and the notices check. From this directory,
@@ -145,9 +151,10 @@ validator only matches values to schema branches. The panel answers
 editor tab disabled; any other failure shows a notice with a retry, and the
 Advanced JSON editor stays available either way. The configuration version
 selector lists compatible installed core versions, prefers the enabled version,
-and otherwise selects the highest installed exact version. Without an installed
-core, Advanced JSON editing and saving remain available while structured editing
-and validation direct the operator to version management. The form library is
+and otherwise selects the highest installed exact version. If no core is installed
+or the list cannot be read, the same selector stays disabled, Advanced JSON
+opens for editing and saving, and validation is disabled. A failed read retries
+while the page is visible. Recovery leaves the JSON draft open. The form library is
 imported from its `lib/` modules, because its package entry also loads a test
 registry that needs the Ajv validator.
 
@@ -169,8 +176,8 @@ README.
 
 At runtime the browser client uses same-origin `/api/v1` endpoints for the
 session, the fleet and node enrollment, panel settings, backups and restores,
-subscription publication, the panel log and runtime states, the panel's update
-and restart, and the core catalog. Everything about one node goes
+subscriptions and the rules, the panel's update and restart, and the core
+catalog. Everything about one node goes
 through `/api/v1/nodes/{nodeId}/…`: the node workspace gives its pages a client
 scoped to that node, so its cores, configuration, runtime, logs, telemetry and
 settings never reach another node. Cookie-backed writes retain the session CSRF
@@ -208,8 +215,7 @@ their key, so nodes never share cached data. Inactive queries expire after 5 min
 credentials and file content are read on demand; settings are retained only by
 an active provider. No query data is persisted in browser storage; it holds only
 the theme and language preferences (localStorage), and the marker that allows one
-reload per panel version after an update and an open channel's unsaved draft
-through a reload (sessionStorage). Shared query keys
+reload per panel version after an update (sessionStorage). Shared query keys
 coalesce pending reads and preserve unchanged object references. Background
 refresh retains content, pagination, selection and scroll position. GET requests
 have a 15-second total budget and retry a network/temporary service failure once;
@@ -226,7 +232,7 @@ as the status line and the panes do, so they never disagree on its state; a
 failed read keeps the last report, the workspace and drafts, and the workspace's
 views and drafts stay mounted while the node goes offline or comes back.
 Sources poll every 15 seconds only while their page and browser tab are visible;
-sources and channels share the node catalog. A source refreshes on request and
+sources, the rules and the configuration share the node catalog. A source refreshes on request and
 reports the result in a toast; the backend limits remote refresh concurrency to
 three across callers. Drafts retain their revision
 until explicitly saved/restored so background reads cannot bypass conflict checks.
@@ -277,12 +283,7 @@ Live chart samples preserve gaps and never contribute to accounted traffic total
 The runtime timeline keeps 48 half-hour segments over an axis that counts back
 from `-24h` to now, anchored to the overview snapshot. Narrow cards retain the
 start, midpoint and end marks. Segment tooltips expose the complete interval and
-observed state on hover; the segments take no Tab stops. Recent activity keeps
-the node's two newest panel log entries in compact rows, with the same localized
-event names and level words as the panel log. Each row opens the node's events
-in its logs window; its tooltip exposes the full name and occurrence time.
-Activity times include dates for earlier days and years for earlier years, and
-update at local midnight independently of delayed runtime snapshots.
+observed state on hover; the segments take no Tab stops.
 
 ## Shell, theme and loading
 
@@ -325,7 +326,7 @@ The shell is one scrolling content region with a status line below it. The
 status line leads back to the fleet (`fleet` in panel windows; in a node's
 windows the previous node, the nodes home and the next node), lists the scope's
 windows as numbered tabs (`1 nodes` to
-`4 settings`, or a node's `1 overview` to `5 settings`), shows the fleet
+`5 settings`, or a node's `1 overview` to `5 settings`), shows the fleet
 readout and the panel's update, and carries the theme cycle, language menu,
 the panel's restart and sign-out; below 640px it is a tab bar along the window's foot with a more
 menu. Window names are command words in every language; their tooltips and
@@ -366,8 +367,10 @@ while the stream is down, and discards an unused code when it closes or the
 page goes away. The browser review harness
 (`SBP_BROWSER_REVIEW=1 go test ./internal/sing-box-panel/server -run '^TestBrowserReview$' -v -timeout 60m`,
 on `127.0.0.1:3337`) seeds a fleet with `SBP_BROWSER_FLEET=<n>`, half of the
-nodes online with live readings; with `SBP_BROWSER_FLEET=0` nodes can enroll
-with `sing-box-node enroll` on the same port.
+nodes online with live readings; nodes can also enroll with
+`sing-box-node enroll` on the same port. `SBP_BROWSER_SETTINGS=<setting.json>`
+serves that panel's address, administrator and data directory instead of a
+temporary one, seeding the directory only on its first run.
 
 ## Login
 
@@ -387,8 +390,8 @@ Path pickers and log-file filters reuse the shared Input, InputGroup and Select
 components, so their sizes and states follow the field and single-choice patterns
 in [`DESIGN.md`](../DESIGN.md). Options never change the value until one is chosen.
 
-Version, key and path picker lists, the panel log, and a node's events and
-runtime states use the shared `components/list-pagination` footer. It combines
+Version and path picker lists use the shared `components/list-pagination`
+footer. It combines
 the page-size selector, previous/next buttons, current-page input, and
 read-only total.
 Enter or blur commits a page; Escape cancels an edit.
@@ -404,54 +407,57 @@ matches before applying other filters, counting, and pagination.
 Overview activity links take the hover wash under keyboard focus; keyboard
 navigation and focus restoration are preserved everywhere.
 
-Orderable lists, such as configuration collections, rule sets, exit rules and
-the node pool, drag through `components/sortable` with the mouse, touch or the
+Orderable lists, such as configuration collections, rule sets, keys, sources
+and the node pool, drag through `components/sortable` with the mouse, touch or the
 keyboard; a list longer than 300 items draws only the items near its view.
 
-Workspace tables for versions, keys, channels, the panel log and a node's events
-and runtime states use the data table pattern and table measurements in
+Workspace tables for versions and keys use the data table pattern and table measurements in
 [`DESIGN.md`](../DESIGN.md).
 
 ## Pages and navigation
 
-The four navigation entries and a node's five tabs host every view; details
+The navigation entries, nodes, rules, network, subscriptions and settings, and a node's
+five tabs host every view; details
 use local tabs and dialogs instead of separate pages. Fleet nodes' inbounds and
 sources feed one [node pool](../docs/subscriptions-and-observability.md#subscription-node-pool),
-with no manual nodes or visibility switches. Channel preview
-and delivery have one server renderer; remote rule references are fetched only
-by subscribing clients. Native editors preserve unknown fields and scalar/list
+with no manual nodes or visibility switches. Subscription preview and delivery
+have one server renderer; the panel downloads remote rule lists and clients
+fetch them from the panel. Native editors preserve unknown fields and scalar/list
 representations. Appearance is a saveable preview transaction shared by controls,
 charts and overlays, with semantic status colors kept independent.
 
 Management tabs use URL fragments inside a node: `#cores-installed` /
 `#cores-catalog`, `#configuration-visual` / `#configuration-advanced` (visual
-sections append `/route`, `/inbounds`, etc.) and `#logs-events`, `#logs-states`
-and `#logs-core`. Direct links, reloads and browser history restore the selected
-tab. Tab switches preserve query parameters and route state. Subscription tabs use
-`#subscription-rules`, `#subscription-nodes`, `#subscription-channels` and
-`#subscription-tokens`; `#subscription-rules/<client>` names the client and
-`#subscription-channels/<id>` the open channel.
+sections append `/route`, `/inbounds`, etc.). Direct links, reloads and browser history restore the selected
+tab. If visual editing is unavailable, configuration replaces the current
+fragment with `#configuration-advanced` and keeps the JSON draft open during
+retries. Tab switches preserve query parameters and route state. The nodes window's
+tabs use `#nodes-own` and `#nodes-imported`, and the subscriptions window's
+`#subscription-keys` and `#subscription-profile`.
 
-## Panel logs
+Panel settings use `/settings/appearance`, `/settings/service`, `/settings/account`,
+`/settings/retention`, `/settings/backup` and `/settings/updates`. Opening `/settings`
+selects the first section. Old `#panel-…` bookmarks resolve to their section's
+path without adding a history entry. The rail and compact picker both navigate
+within one workspace. Back and Forward preserve the shared draft, while a reload
+restores the section and reads the saved settings.
 
-The logs window (`pages/panel-logs-page`) shows the panel's own log. A node's
-logs window (`pages/node-logs-page`) has tabs for its events, its runtime states
-and its core log. The panel log and a node's events share `components/panel-log`,
-whose table and details the runtime states reuse; each view has its own search,
-filter and page, and reads again every five seconds while the page is visible.
-A line shows its time, its level or state, and the event with what its context
-records, or the state's reason, on one line. Known event names
-follow the interface language; unknown events retain their original messages.
-A line opens a read-only modal that shows the selected record's stable snapshot,
-recorded context, and collapsible JSON, with a copy action. Clear reads
-`/logs/usage` for its scope when its confirmation opens and reports what
-`DELETE /logs` freed. The panel's restart (`components/status-line/run-restart.ts`) is shared
-by the status line's action and `reboot`: one runs at a time, and the page
-polls `/system/status` until `started_at` changes, for at most a minute. Basic information and context sit
-side by side on desktop and stack on narrow screens; the header and actions stay
-visible while the details scroll. Closing it preserves list state and
-restores keyboard focus. Native process output and telemetry use authenticated
-streams with bounded buffering and reconnect.
+Node settings use `#node-general`, `#node-inbound` (when available),
+`#node-host-network` and `#node-profile`. The [host network](../docs/host-network.md)
+view edits network settings one per line and previews the changes separately
+from a timed TUN trial. Polling preserves the draft. A successful apply replaces
+it with the node's verified readings. Offline reports are read-only. Rules and
+topology changes name affected TUN hosts before saving.
+
+## Core log
+
+A node's logs window (`pages/node-logs-page`) shows only its core log; the
+panel keeps no log of its own and writes its events to its service output. The
+panel's restart (`components/status-line/run-restart.ts`) is shared by the
+status line's action and `reboot`: one runs at a time, and the page polls
+`/system/status` until `started_at` changes, for at most a minute. Native
+process output and telemetry use authenticated streams with bounded buffering
+and reconnect.
 
 ## Configuration editor
 
@@ -520,8 +526,7 @@ when the form has enough space; narrower forms stack labels above their controls
 Dialog footer actions align right, with an outline Cancel first, auxiliary
 actions next and the primary action last. Destructive actions retain their danger
 style. Cancel only dismisses the dialog or its pending edits; Apply updates a
-parent draft, while Save retains its existing persistence behavior. Channel
-settings order Channel name, Client and Config template.
+parent draft, while Save retains its existing persistence behavior.
 Node tag and protocol fields are stacked vertically.
 Simple entry fields omit row dividers, and user entries place the username before
 the password. Sections containing a single empty collection center their empty

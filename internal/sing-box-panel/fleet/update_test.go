@@ -108,6 +108,46 @@ func TestFetchReleaseNeedsItsOwnProof(t *testing.T) {
 	}
 }
 
+func TestNodeOffersOnlyNewerReleasesAcrossMajorVersions(t *testing.T) {
+	served := startFleetWith(t, fleetSetup{version: "v2.0.0", release: map[string][]byte{}})
+	for _, tc := range []struct {
+		build string
+		want  bool
+	}{
+		{"v1.9.0", true},
+		{"v2.0.0", false},
+		{"v10.0.0", false},
+		{"dev", false},
+	} {
+		node := enrolledRawNode(t, served, tc.build, 1, tc.build)
+		if _, err := node.connect(t, node.key); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, served.service, node.id, fleet.StateOnline)
+		listed, err := served.service.Node(t.Context(), node.id)
+		if err != nil || listed.UpdateAvailable != tc.want {
+			t.Errorf("%s to v2.0.0: update available = %t, error = %v, want %t", tc.build, listed.UpdateAvailable, err, tc.want)
+		}
+	}
+}
+
+func TestFilesystemRequiresAResourceScopedNode(t *testing.T) {
+	served := startFleetWith(t, fleetSetup{version: "v1.1.0", release: map[string][]byte{}})
+	old := enrolledRawNode(t, served, "before-resources", 5, "v1.0.0")
+	if _, err := old.connect(t, old.key); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, served.service, old.id, fleet.StateOnline)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, err := served.service.Browse(ctx, old.id, fleet.PathQuery{}); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
+		t.Fatalf("browsing a pre-1.6 node: %v", err)
+	}
+	if _, err := served.service.Resolve(ctx, old.id, "ca.pem", "file"); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
+		t.Fatalf("selecting a file on a pre-1.6 node: %v", err)
+	}
+}
+
 func TestUpdateNeedsTheProtocolMinorThatHasIt(t *testing.T) {
 	served := startFleetWith(t, fleetSetup{version: "v1.1.0", release: map[string][]byte{}})
 	old := enrolledRawNode(t, served, "old", 0, "v1.0.0")
@@ -121,6 +161,12 @@ func TestUpdateNeedsTheProtocolMinorThatHasIt(t *testing.T) {
 	}
 	if _, err := served.service.CoreSchema(t.Context(), old.id, "core"); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
 		t.Fatalf("core schema of a minor 0 node = %v, want ErrNodeUpgradeRequired", err)
+	}
+	if _, err := served.service.TraceRoute(t.Context(), old.id, "192.0.2.1"); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
+		t.Fatalf("route trace of a minor 0 node = %v, want ErrNodeUpgradeRequired", err)
+	}
+	if _, err := served.service.HostNetwork(t.Context(), old.id, &nodeapi.Command_GetHostNetwork{GetHostNetwork: &nodeapi.GetHostNetwork{}}); !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
+		t.Fatalf("host network of old node: %v", err)
 	}
 	// Commands of minor version 0 still reach it.
 	stopped := make(chan error, 1)
@@ -302,7 +348,7 @@ func TestBatchUpdateWaitsForANodeThatRestartedBeforeAnswering(t *testing.T) {
 }
 
 // TestNodeUpdatesItselfFromThePanelsRelease runs a real node, which fetches
-// the panel's cached release, verifies it with its own key and installs it.
+// the panel's cached release and installs it across a major version change.
 func TestNodeUpdatesItselfFromThePanelsRelease(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("the node runs its core runtime only on Linux")
@@ -325,7 +371,7 @@ func TestNodeUpdatesItselfFromThePanelsRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodeDir := t.TempDir()
-	build := buildinfo.Info{Version: "v1.0.0"}
+	build := buildinfo.Info{Version: "v0.6.3"}
 	if _, err := agent.Enroll(t.Context(), nodeDir, enrollment.Code, build); err != nil {
 		t.Fatal(err)
 	}
@@ -365,6 +411,6 @@ func TestNodeUpdatesItselfFromThePanelsRelease(t *testing.T) {
 	}
 	node, err := served.service.Node(t.Context(), enrollment.NodeID)
 	if err != nil || node.LastUpdate == nil || !node.LastUpdate.Succeeded || node.LastUpdate.Version != "v1.1.0" || !node.UpdateAvailable {
-		t.Fatalf("node after its update = %+v, %v; want the attempt reported and v1.0.0 still running", node, err)
+		t.Fatalf("node after its update = %+v, %v; want the attempt reported and %s still running", node, err, build.Version)
 	}
 }

@@ -5,6 +5,7 @@ import { queries } from '@/api/queries';
 import { followStream } from '@/api/stream-connection';
 import { useApiClient } from '@/api/api-client-context';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 import { appendCoreText, emptyCoreText } from './core-log-lines';
 
@@ -19,8 +20,8 @@ export function useCoreLogs(active = true) {
   useEffect(() => {
     if (enabled) void refetchFiles({ cancelRefetch: false });
   }, [enabled, refetchFiles]);
-  const loading = filesQuery.isPending;
-  const listError = filesQuery.error;
+  const listError = useHeldQueryError(filesQuery, client.nodeID);
+  const loading = filesQuery.isPending && !listError;
   const [selection, setSelection] = useState('');
   const [paused, setPaused] = useState(false);
   const [pausedFile, setPausedFile] = useState('');
@@ -117,7 +118,6 @@ export function useCoreLogs(active = true) {
     },
     /** Reads the file list and the current file again after a failure. */
     retry: () => {
-      setError(null);
       void refetchFiles();
       setReadVersion(version => version + 1);
     },

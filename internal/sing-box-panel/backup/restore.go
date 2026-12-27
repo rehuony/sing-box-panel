@@ -285,9 +285,6 @@ func (service *Service) RequestRestore(ctx context.Context, id string, takeServi
 	}
 	// A restore can change every category of the database, so the backup holds them all.
 	current := slices.Clone(DefaultCategories)
-	if slices.Contains(categories, CategoryLogs) {
-		current = append(current, CategoryLogs)
-	}
 	before, err := service.create(ctx, CreateOptions{Kind: KindPreRestore, Categories: current})
 	if err != nil {
 		return Info{}, fmt.Errorf("back up the current state before restoring: %w", err)
@@ -328,11 +325,10 @@ type Applied struct {
 // ApplyPending applies the restore a running panel requested, while no
 // process has the data directory's databases open: the caller holds the
 // panel's lease and opens them afterwards. It replaces the chosen categories
-// of the panel database and repairs references to what is gone, replaces the
-// log database when chosen, and writes the restored settings with this
-// installation's data directory, ending every session with them. A restore
-// interrupted midway is completed by the next call. It returns nil when no
-// restore was requested.
+// of the panel database and repairs references to what is gone, and writes
+// the restored settings with this installation's data directory, ending every
+// session with them. A restore interrupted midway is completed by the next
+// call. It returns nil when no restore was requested.
 func ApplyPending(ctx context.Context, settingsPath, dataDir string) (*Applied, error) {
 	directory := filepath.Join(dataDir, DirectoryName)
 	marker := filepath.Join(directory, pendingName)
@@ -395,26 +391,6 @@ func ApplyPending(ctx context.Context, settingsPath, dataDir string) (*Applied, 
 			if err := matchOwner(filepath.Join(dataDir, name), dataDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
-		}
-	}
-	if slices.Contains(categories, CategoryLogs) {
-		source, target := filepath.Join(stage, store.LogsFile), filepath.Join(dataDir, store.LogsFile)
-		// Gone when an interrupted apply already moved it.
-		if _, err := os.Lstat(source); err == nil {
-			// The replaced database's journal must never meet the new database.
-			for _, sidecar := range []string{target + "-wal", target + "-shm"} {
-				if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return nil, err
-				}
-			}
-			if err := os.Rename(source, target); err != nil {
-				return nil, err
-			}
-			if err := matchOwner(target, dataDir); err != nil {
-				return nil, err
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
 		}
 	}
 	if err := syncDirectory(dataDir); err != nil {

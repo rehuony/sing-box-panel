@@ -4,16 +4,13 @@ package corecache
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
@@ -207,24 +204,13 @@ func (application *Service) remove(path string) error {
 
 // RecordUploadCleanupWarning records a staged upload that could not be removed.
 func (application *Service) RecordUploadCleanupWarning(
-	ctx context.Context,
+	_ context.Context,
 	code string,
 	message string,
 	metadata map[string]any,
 ) {
-	encoded, err := json.Marshal(metadata)
-	if err != nil {
-		encoded = json.RawMessage(`{}`)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	} else {
-		ctx = context.WithoutCancel(ctx)
-	}
-	logContext, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	_, _ = application.telemetry.RecordLog(logContext, telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelWarn, Code: code,
-		Message: message, Metadata: encoded,
+	application.telemetry.RecordEvent(telemetry.LogRecordRequest{
+		Level: telemetry.LogLevelWarn, Code: code,
+		Message: message, Metadata: telemetry.LogMetadata(metadata),
 	})
 }

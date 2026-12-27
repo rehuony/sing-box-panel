@@ -5,10 +5,11 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,7 +93,7 @@ func TestPoolSynchronizationKeepsIdentityAndAppendsNewNodes(t *testing.T) {
 		t.Fatalf("pool = %v, want %v", names, want)
 	}
 	hk, jp := nodes["HK"], nodes["JP"]
-	if hk.ID != poolNodeID(originSource, first.ID, "HK") || len(hk.ID) != 3+poolNodeIDLength || hk.Server != "hk.example" {
+	if !strings.HasPrefix(hk.ID, "sn_") || len(hk.ID) != 3+poolNodeIDLength || hk.Server != "hk.example" {
 		t.Fatalf("source node = %+v", hk)
 	}
 
@@ -154,7 +155,7 @@ func TestPoolFollowsRenamedNodesAndNormalizesNames(t *testing.T) {
 	source := createFileSource(t, app, "provider", "socks5://a.example:1080#Left,%201x\n"+
 		"socks5://b.example:1080#Twin\nsocks5://c.example:1080#Twin\nsocks5://d.example:1080#Kept\n")
 	names, before := poolSummary(t, app)
-	// A comma, which no channel can publish, gives way to a space.
+	// A comma, which no client can publish, gives way to a space.
 	if want := []string{"Left 1x", "Twin", "Twin 2", "Kept"}; !slices.Equal(names, want) {
 		t.Fatalf("pool = %v, want %v", names, want)
 	}
@@ -175,87 +176,122 @@ func TestPoolFollowsRenamedNodesAndNormalizesNames(t *testing.T) {
 	}
 }
 
-func TestPoolRemovalLeavesChannelsAndGrants(t *testing.T) {
+// TestPoolRemovalLetsTheRoutingGo refuses a routing that names a node
+// outside the pool, and reads one that names a removed node without it: its
+// lines and default reject, and its group loses it.
+func TestPoolRemovalLetsTheRoutingGo(t *testing.T) {
 	ctx := t.Context()
 	_, app := newPoolTestApplication(t)
 	source := createFileSource(t, app, "source", "socks5://a.example:1080#A\nsocks5://b.example:1080#B\n")
 	_, nodes := poolSummary(t, app)
 	a, b := nodes["A"].ID, nodes["B"].ID
-	config, _ := json.Marshal(map[string]any{
-		"groups": []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select",
-			"members": []any{map[string]any{"kind": "node", "id": a}, map[string]any{"kind": "node", "id": b}},
-		}},
-		"routes":       []any{map[string]any{"id": "rule", "enabled": true, "rule": map[string]any{"kind": "domain", "value": "example.org"}, "exit": map[string]any{"kind": "node", "id": a}}},
-		"default_exit": map[string]any{"kind": "node", "id": a},
-	})
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{Name: "channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true})
+	current, err := app.Rules(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := app.CreateSubscriptionUser(ctx, CreateSubscriptionUserRequest{Name: "user", Enabled: true})
+	rules, err := app.SaveRules(ctx, SaveRulesRequest{Sets: []RuleSet{
+		{Name: "To A", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.org"}}},
+		{Name: "To both", Icon: "layers", Lines: []RuleLine{{LineDomain, "example.net"}}},
+	}, ExpectedUpdatedAt: current.UpdatedAt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.ReplaceSubscriptionUserGrants(ctx, user.ID, []string{"sn_unknown"}, user.UpdatedAt); !errors.As(err, new(*store.SubscriptionReferenceError)) {
-		t.Fatalf("a grant named a node outside the pool: %v", err)
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := app.ReplaceSubscriptionUserGrants(ctx, user.ID, []string{a, b}, user.UpdatedAt); err != nil {
+	var policy *PolicyError
+	unknown := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{}, Rest: "sn_unknown"}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{unknown},
+		ExpectedUpdatedAt: routing.UpdatedAt}); !errors.As(err, &policy) || policy.Code != "unknown_target" {
+		t.Fatalf("a routing named a node outside the pool: %v", err)
+	}
+	group := RoutingGroup{ID: "group_both", Name: "Both", Kind: GroupImported, Mode: GroupSelect, Members: []string{a, b}}
+	client := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{
+		{a, []string{rules.Sets[0].ID}}, {group.ID, []string{rules.Sets[1].ID}},
+	}, Rest: a}
+	// A member is reached only through its group.
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{group}, Tables: []RoutingTable{client},
+		ExpectedUpdatedAt: routing.UpdatedAt}); !errors.As(err, &policy) || policy.Code != "node_grouped" {
+		t.Fatalf("a member was named outside its group: %v", err)
+	}
+	group.Members = []string{b}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{group}, Tables: []RoutingTable{client},
+		ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
 
 	replaceContent(t, app, source.ID, "socks5://b.example:1080#B\n")
-	stored, err := app.SubscriptionChannel(ctx, channel.ID)
+	routing, err = app.Routing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	group := stored.Config.Groups[0]
-	if len(group.Members) != 1 || group.Members[0].ID != b || stored.Config.Routes[0].Exit != (RouteExit{Kind: "reject"}) ||
-		stored.Config.DefaultExit != (RouteExit{Kind: "direct"}) {
-		t.Fatalf("channel after removal = %+v", stored.Config)
-	}
-	grants, err := app.SubscriptionUserGrants(ctx, user.ID)
-	if err != nil || !slices.Equal(grants.Grants, []string{b}) {
-		t.Fatalf("grants after removal = %v, %v", grants.Grants, err)
+	want := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{
+		{TargetReject, []string{rules.Sets[0].ID}}, {group.ID, []string{rules.Sets[1].ID}},
+	}, Rest: TargetReject}
+	if len(routing.Tables) != 1 || !reflect.DeepEqual(routing.Tables[0], want) || len(routing.Groups) != 1 {
+		t.Fatalf("routing after removal = %+v", routing)
 	}
 
-	// A node that returns is new: it joins the end of the order and no channel.
-	if _, err := app.SetSubscriptionNodeOrder(ctx, []string{b}); err != nil {
-		t.Fatal(err)
-	}
-	replaceContent(t, app, source.ID, "socks5://a.example:1080#A\nsocks5://b.example:1080#B\n")
-	names, nodes := poolSummary(t, app)
-	if !slices.Equal(names, []string{"B", "A"}) || nodes["A"].ID != a {
-		t.Fatalf("pool = %v", names)
-	}
-	stored, err = app.SubscriptionChannel(ctx, channel.ID)
-	if err != nil || len(stored.Config.Groups[0].Members) != 1 {
-		t.Fatalf("a returning node rejoined a channel: %+v, %v", stored.Config, err)
-	}
-
-	// Deleting the source releases exits that name its nodes the same way.
-	config, _ = json.Marshal(map[string]any{
-		"groups":       []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select", "members": []any{}}},
-		"routes":       []any{map[string]any{"id": "rule", "enabled": true, "rule": map[string]any{"kind": "domain", "value": "example.org"}, "exit": map[string]any{"kind": "node", "id": b}}},
-		"default_exit": map[string]any{"kind": "node", "id": a},
-	})
-	if _, err := app.UpdateSubscriptionChannel(ctx, channel.ID, UpdateSubscriptionChannelRequest{
-		Name: "channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true, ExpectedUpdatedAt: stored.UpdatedAt,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	current, err := app.SubscriptionSource(ctx, source.ID)
+	// Deleting the source lets the group go, and its line rejects with the other.
+	source, err = app.SubscriptionSource(ctx, source.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.DeleteSubscriptionSource(ctx, source.ID, current.UpdatedAt); err != nil {
+	if err := app.DeleteSubscriptionSource(ctx, source.ID, source.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	stored, err = app.SubscriptionChannel(ctx, channel.ID)
-	if err != nil || stored.Config.Routes[0].Exit != (RouteExit{Kind: "reject"}) || stored.Config.DefaultExit != (RouteExit{Kind: "direct"}) {
-		t.Fatalf("channel after source deletion = %+v, %v", stored.Config, err)
+	want.Lines = []RoutingLine{{TargetReject, []string{rules.Sets[0].ID, rules.Sets[1].ID}}}
+	if routing, err = app.Routing(ctx); err != nil || len(routing.Groups) != 0 || !reflect.DeepEqual(routing.Tables[0], want) {
+		t.Fatalf("routing after source deletion = %+v, %v", routing, err)
 	}
-	if grants, err := app.SubscriptionUserGrants(ctx, user.ID); err != nil || len(grants.Grants) != 0 {
-		t.Fatalf("grants after source deletion = %v, %v", grants.Grants, err)
+	refs := routing.Unresolved
+	if refs == nil || len(refs.MissingNodes) != 2 || !slices.Contains(refs.MissingNodes, a) || !slices.Contains(refs.MissingNodes, b) ||
+		!reflect.DeepEqual(refs.Tables[0], client) || !reflect.DeepEqual(refs.Groups[0], group) {
+		t.Fatalf("lost the original routing before cleanup: %+v", refs)
+	}
+	cleaned, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: routing.UpdatedAt,
+		Groups: routing.Groups, Tables: routing.Tables, Cleanup: refs.MissingNodes})
+	if err != nil || cleaned.Unresolved != nil || !reflect.DeepEqual(cleaned.Tables[0], want) {
+		t.Fatalf("cleanup changed effective routing: %+v, %v", cleaned, err)
+	}
+	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for client, reject := range map[string]string{"sing-box": `"action": "reject"`, "mihomo": "MATCH,REJECT", "loon": "FINAL,REJECT"} {
+		result, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: client, Origin: "https://panel.example"})
+		if err != nil || !strings.Contains(string(result.Body), reject) {
+			t.Errorf("%s did not reject after deletion of the last exit: %v", client, err)
+		}
+	}
+}
+
+// A deleted imported node's ID can still be named by stored routes. A new
+// node from the same source must not revive those routes by reusing a name.
+func TestPoolReplacementCannotInheritRoutesByName(t *testing.T) {
+	ctx := t.Context()
+	_, app := newPoolTestApplication(t)
+	const other = "socks5://stay.example:1080#JP\n"
+	source := createFileSource(t, app, "provider", other+"socks5://old.example:1080#HK\n")
+	_, before := poolSummary(t, app)
+	version, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: version.UpdatedAt,
+		Tables: []RoutingTable{{Unit: UnitClient, Rest: before["HK"].ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	replaceContent(t, app, source.ID, other)
+	replaceContent(t, app, source.ID, other+"socks5://new.example:3333#HK\n")
+	_, after := poolSummary(t, app)
+	routing, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after["HK"].ID == "" || before["HK"].ID == after["HK"].ID || routing.Tables[0].Rest != TargetReject {
+		t.Fatalf("replacement inherited an old route: %q -> %q, routing = %+v", before["HK"].ID, after["HK"].ID, routing)
 	}
 }
 
@@ -390,15 +426,6 @@ func TestPoolKeepsNodesOfAFleetNodeThatCannotPublish(t *testing.T) {
 	app.PoolInputsChanged(ctx)
 	_, nodes := poolSummary(t, app)
 	edge := nodes["edge · vless-in"]
-	config, _ := json.Marshal(map[string]any{
-		"groups": []any{map[string]any{"id": "main", "name": "Main", "enabled": true, "type": "select",
-			"members": []any{map[string]any{"kind": "node", "id": edge.ID}}}},
-		"routes": []any{}, "default_exit": map[string]any{"kind": "direct"},
-	})
-	channel, err := app.CreateSubscriptionChannel(ctx, CreateSubscriptionChannelRequest{Name: "channel", Format: store.SubscriptionFormatMihomo, Config: config, Enabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
 	moveHost := func(host string) {
 		t.Helper()
 		node, err := db.Node(ctx, id)
@@ -412,25 +439,16 @@ func TestPoolKeepsNodesOfAFleetNodeThatCannotPublish(t *testing.T) {
 		}
 		app.PoolInputsChanged(ctx)
 	}
-	members := func() []GroupMember {
-		t.Helper()
-		stored, err := app.SubscriptionChannel(ctx, channel.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return stored.Config.Groups[0].Members
-	}
 
-	// With neither a public host nor a reported IP the node cannot publish: its pool node stays, in its channel.
+	// With neither a public host nor a reported IP the node cannot publish: its pool node stays.
 	moveHost("")
 	_, kept := poolSummary(t, app)
-	if kept["edge · vless-in"].ID != edge.ID || kept["edge · vless-in"].Server != "edge.example" || len(members()) != 1 {
-		t.Fatalf("pool = %+v, members = %+v", kept, members())
+	if kept["edge · vless-in"].ID != edge.ID || kept["edge · vless-in"].Server != "edge.example" {
+		t.Fatalf("pool = %+v", kept)
 	}
 	moveHost("moved.example")
 	_, moved := poolSummary(t, app)
-	if moved["edge · vless-in"].ID != edge.ID || moved["edge · vless-in"].Server != "moved.example" ||
-		!slices.Equal(members(), []GroupMember{{Kind: "node", ID: edge.ID}}) {
-		t.Fatalf("pool = %+v, members = %+v", moved, members())
+	if moved["edge · vless-in"].ID != edge.ID || moved["edge · vless-in"].Server != "moved.example" {
+		t.Fatalf("pool = %+v", moved)
 	}
 }

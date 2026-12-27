@@ -38,10 +38,7 @@ func (manager *Manager[T]) Install(ctx context.Context, request InstallRequest) 
 	if err != nil {
 		return InstallResult[T]{}, err
 	}
-	files, err := manager.installFiles(scope, unit, dataDir)
-	if err != nil {
-		return InstallResult[T]{}, err
-	}
+	files := []managedFile{{path: manager.unitPath(scope), data: unit}}
 	if err := preflightInstall(files, request.Force, manager.managedMark()); err != nil {
 		return InstallResult[T]{}, err
 	}
@@ -53,11 +50,11 @@ func (manager *Manager[T]) Install(ctx context.Context, request InstallRequest) 
 	if err := writableDirectory(dataDir); err != nil {
 		return InstallResult[T]{}, err
 	}
-	if err := manager.preflightCommands(ctx, scope, true); err != nil {
+	if err := manager.preflightCommands(ctx, scope); err != nil {
 		return InstallResult[T]{}, err
 	}
 	if scope == ScopeSystem {
-		if _, err := manager.inspectSystemAccount(ctx); err != nil {
+		if err := manager.migrateSystemState(ctx, request); err != nil {
 			return InstallResult[T]{}, err
 		}
 	}
@@ -69,21 +66,18 @@ func (manager *Manager[T]) Install(ctx context.Context, request InstallRequest) 
 	if err != nil {
 		return InstallResult[T]{}, err
 	}
-	installed := make([]string, 0, len(files))
-	for _, file := range files {
-		changed, writeErr := installFile(file.path, file.data)
-		if writeErr != nil {
-			return InstallResult[T]{}, writeErr
-		}
-		if changed {
-			installed = append(installed, file.path)
-		}
-	}
-
 	if scope == ScopeSystem {
-		if err := manager.prepareSystemOwnership(ctx, statePath, dataDir); err != nil {
+		if err := manager.protectSystemFiles(statePath, dataDir); err != nil {
 			return InstallResult[T]{}, err
 		}
+	}
+	var installed []string
+	changed, err := installFile(files[0].path, unit)
+	if err != nil {
+		return InstallResult[T]{}, err
+	}
+	if changed {
+		installed = append(installed, files[0].path)
 	}
 	retired, err := manager.removeRetired(ctx, scope)
 	installed = append(installed, retired...)
@@ -158,21 +152,6 @@ func (manager *Manager[T]) Uninstall(ctx context.Context, request UninstallReque
 	if status.UnitPath != "" && status.UnitPath != manager.unitPath(scope) {
 		return result, fmt.Errorf("%w: loaded service belongs to another installation", ErrConflict)
 	}
-	var account systemAccount
-	if scope == ScopeSystem {
-		account, err = manager.preflightAccountRemoval(ctx, request.KeepUser, &result)
-		if err != nil {
-			return result, err
-		}
-		if account != (systemAccount{}) {
-			if err := manager.validateAccountRemovalStatus(status); err != nil {
-				return result, err
-			}
-			if _, err := manager.retainedAccountPaths(); err != nil {
-				return result, err
-			}
-		}
-	}
 	if len(existing) == 0 && len(links) == 0 && status.LoadState == "not-found" && unitStopped(status) {
 		result.Stopped = true
 		return result, nil
@@ -196,21 +175,15 @@ func (manager *Manager[T]) Uninstall(ctx context.Context, request UninstallReque
 		if !unitStopped(status) {
 			return result, errors.New("service has not stopped; retained managed files")
 		}
-		if account != (systemAccount{}) {
-			if err := manager.validateAccountRemovalStatus(status); err != nil {
-				return result, err
-			}
-		}
 	}
 	result.Stopped = true
+	if scope == ScopeSystem && files.StatePath != "" && manager.definition.BeforeRemoval != nil {
+		if err := manager.definition.BeforeRemoval(ctx, files.StatePath); err != nil {
+			return result, err
+		}
+	}
 	if fileExists(manager.unitPath(scope)) || len(links) > 0 {
 		args := []string{"disable", "--no-reload", manager.unitName}
-		if account != (systemAccount{}) {
-			// Account removal rechecks NeedDaemonReload. Let systemctl refresh
-			// its own enablement changes before that check; stale configuration
-			// present before disable is still rejected above.
-			args = []string{"disable", manager.unitName}
-		}
 		disableErr := manager.runSystemctl(ctx, scope, args...)
 		// Disable can remove links before its implicit reload fails.
 		for _, path := range links {
@@ -223,29 +196,6 @@ func (manager *Manager[T]) Uninstall(ctx context.Context, request UninstallReque
 		}
 		result.Disabled = true
 	}
-	if scope == ScopeSystem {
-		// The reload must not hide a concurrent replacement or in-place edit.
-		// Revalidate both identity and content before changing account ownership.
-		for _, path := range existing {
-			info, err := os.Lstat(path)
-			if err != nil {
-				return result, err
-			}
-			if !os.SameFile(identities[path], info) {
-				return result, fmt.Errorf("service file changed during uninstall: %s", path)
-			}
-			content, err := os.ReadFile(path)
-			if err != nil {
-				return result, err
-			}
-			if !bytes.Equal(contents[path], content) {
-				return result, fmt.Errorf("service file changed during uninstall: %s", path)
-			}
-		}
-		if err := manager.removeSystemAccount(ctx, account, &result); err != nil {
-			return result, err
-		}
-	}
 	for _, path := range existing {
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -255,6 +205,13 @@ func (manager *Manager[T]) Uninstall(ctx context.Context, request UninstallReque
 			return result, err
 		}
 		if !os.SameFile(identities[path], info) {
+			return result, fmt.Errorf("service file changed during uninstall: %s", path)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return result, err
+		}
+		if !bytes.Equal(content, contents[path]) {
 			return result, fmt.Errorf("service file changed during uninstall: %s", path)
 		}
 		if err := os.Remove(path); err != nil {
@@ -324,17 +281,13 @@ func unitStopped(status Status) bool {
 	return status.MainPID == 0 && (status.ActiveState == "inactive" || status.ActiveState == "failed")
 }
 
-func (manager *Manager[T]) prepareSystemOwnership(ctx context.Context, statePath, dataDir string) error {
-	if _, err := manager.inspectSystemAccount(ctx); err != nil {
+func (manager *Manager[T]) protectSystemFiles(statePath, dataDir string) error {
+	if err := CheckRootStart(manager.definition.Name, filepath.Dir(statePath), statePath, dataDir); err != nil {
 		return err
 	}
-	if err := manager.run(ctx, "systemd-sysusers", manager.layout.SystemSysusersPath); err != nil {
+	if err := os.Chmod(dataDir, 0o700); err != nil {
 		return err
 	}
-	if err := manager.run(ctx, "systemd-tmpfiles", "--create", manager.layout.SystemTmpfilesPath); err != nil {
-		return err
-	}
-	account := manager.definition.Name + ":" + manager.definition.Name
 	for _, owned := range manager.definition.State.Owned(statePath) {
 		info, err := os.Lstat(owned.Path)
 		if errors.Is(err, os.ErrNotExist) && owned.Optional {
@@ -346,12 +299,9 @@ func (manager *Manager[T]) prepareSystemOwnership(ctx context.Context, statePath
 		if info.Mode()&os.ModeSymlink != 0 || (owned.Directory && !info.IsDir()) || (!owned.Directory && !info.Mode().IsRegular()) {
 			return fmt.Errorf("invalid %s path %q", manager.definition.StateLabel, owned.Path)
 		}
-		if err := manager.run(ctx, "chown", account, owned.Path); err != nil {
-			return err
-		}
 		if err := os.Chmod(owned.Path, owned.Mode); err != nil {
 			return fmt.Errorf("set %s permissions: %w", manager.definition.StateLabel, err)
 		}
 	}
-	return manager.run(ctx, "chown", "--recursive", "--no-dereference", account, dataDir)
+	return nil
 }

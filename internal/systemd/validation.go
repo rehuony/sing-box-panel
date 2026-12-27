@@ -142,31 +142,11 @@ func validateServiceDirectory(executablePath, dataDir string) error {
 	return nil
 }
 
-func (manager *Manager[T]) installFiles(scope Scope, unit []byte, dataDir string) ([]managedFile, error) {
-	files := []managedFile{{path: manager.unitPath(scope), data: unit}}
-	if scope == ScopeSystem {
-		path, err := quotePathDirective(dataDir)
-		if err != nil {
-			return nil, err
-		}
-		tmpfiles := strings.Replace(string(manager.definition.Tmpfiles), "/var/lib/"+manager.definition.Name, path, 1)
-		files = append(files,
-			managedFile{path: manager.layout.SystemSysusersPath, data: manager.definition.Sysusers},
-			managedFile{path: manager.layout.SystemTmpfilesPath, data: []byte(tmpfiles)},
-		)
-	}
-	return files, nil
-}
-
 // ManagedPaths lists the files the installer writes for scope.
 func (manager *Manager[T]) ManagedPaths(scope Scope) []string { return manager.managedPaths(scope) }
 
 func (manager *Manager[T]) managedPaths(scope Scope) []string {
-	paths := []string{manager.unitPath(scope)}
-	if scope == ScopeSystem {
-		paths = append(paths, manager.layout.SystemSysusersPath, manager.layout.SystemTmpfilesPath)
-	}
-	return paths
+	return []string{manager.unitPath(scope)}
 }
 
 func (manager *Manager[T]) unitPath(scope Scope) string {

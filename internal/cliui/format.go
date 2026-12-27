@@ -3,7 +3,7 @@
 // Package cliui is what both binaries' command lines share: the output
 // formats, classified errors, colors, aligned fields, file trees,
 // diagnostics, update progress, foreground server output and help layout,
-// and the version, completion, server stop|status and systemd commands.
+// and the version, completion, server stop|status and service commands.
 package cliui
 
 import (

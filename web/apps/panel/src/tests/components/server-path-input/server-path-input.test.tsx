@@ -93,6 +93,19 @@ describe('server path input', () => {
     expect(api.resolveFilesystemPath).toHaveBeenCalledWith({ path: '/var/lib/sing-box-panel/runtime/rules', mode: 'directory' }, expect.any(AbortSignal));
   });
 
+  it('starts the breadcrumb at the resource directory returned by the node', async () => {
+    const { api, user } = setup('directory');
+    const root = '/some/local/data/runtime/resources';
+    api.listFilesystemEntries.mockResolvedValueOnce({
+      path: root, parent: root, root, requested_path: root, fallback: false, items: [], total: 0, offset: 0, limit: 10,
+    });
+    const dialog = await openPicker(user);
+    const breadcrumb = dialog.getByRole('navigation', { name: 'Directory breadcrumb' });
+    expect(breadcrumb).toHaveTextContent('Resources');
+    expect(within(breadcrumb).queryByRole('button')).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Parent directory' })).toBeDisabled();
+  });
+
   it('confirms the root directory when no child is selected', async () => {
     const { api, user } = setup('directory', '/');
     const dialog = await openPicker(user);
@@ -136,7 +149,7 @@ describe('server path input', () => {
     const dialog = await openPicker(user);
     expect(dialog.queryByText('File name')).not.toBeInTheDocument();
     expect(dialog.queryByText('Choose a directory and enter a file name without /. This selects a path without creating a file.')).not.toBeInTheDocument();
-    expect(dialog.getAllByRole('textbox')).toEqual([dialog.getByLabelText('Filter names in this directory')]);
+    expect(dialog.queryAllByRole('textbox')).toEqual([]);
     expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', '/var/lib/sing-box-panel/runtime/logs');
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await user.click(dialog.getByRole('button', { name: 'Close' }));
@@ -162,7 +175,7 @@ describe('server path input', () => {
   it('requests the next page in the resolved directory and updates the visible entries', async () => {
     const { api, user } = setup('file', '/etc/sing-box/certificate.pem');
     const page: FilesystemPage = {
-      path: '/etc/sing-box', parent: '/etc', requested_path: '/etc/sing-box/certificate.pem', fallback: false,
+      root: '/', path: '/etc/sing-box', parent: '/etc', requested_path: '/etc/sing-box/certificate.pem', fallback: false,
       items: [{ name: 'first.pem', path: '/etc/sing-box/first.pem', kind: 'file', available: true, symlink: false }],
       total: 11, limit: 10, offset: 0,
     };
@@ -200,6 +213,14 @@ describe('server path input', () => {
     );
     await user.click(dialog.getByRole('button', { name: 'Close' }));
     expect(api.listFilesystemEntries.mock.calls.at(-1)![1]?.aborted).toBe(true);
+  });
+
+  it('explains that older nodes require an update before browsing resources', async () => {
+    const { api, user } = setup();
+    api.listFilesystemEntries.mockRejectedValueOnce(new ApiRequestError('upgrade', { code: 'node_upgrade_required', status: 409 }));
+    const dialog = await openPicker(user);
+    expect(dialog.getByRole('alert')).toHaveTextContent('Update the node from Node profile');
+    expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
   });
 
   it('allows retry after a permission error without changing the draft', async () => {
@@ -251,7 +272,7 @@ describe('server path input', () => {
     await user.click(dialog.getByRole('button', { name: 'Go' }));
     await dialog.findByRole('button', { name: 'private.key' });
     expect(api.listFilesystemEntries.mock.calls[0][1]?.aborted).toBe(true);
-    await act(async () => resolveOld({ path: '/stale', parent: '/', requested_path: '/stale', fallback: false, items: [], total: 0, offset: 0, limit: 10 }));
+    await act(async () => resolveOld({ root: '/', path: '/stale', parent: '/', requested_path: '/stale', fallback: false, items: [], total: 0, offset: 0, limit: 10 }));
     expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', '/etc/sing-box');
     let resolveSelection!: (value: Awaited<ReturnType<typeof api.resolveFilesystemPath>>) => void;
     api.resolveFilesystemPath.mockImplementation(() => new Promise(resolve => {

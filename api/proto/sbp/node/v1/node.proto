@@ -6,7 +6,9 @@
 // under the panel's base path beside its Web application. Hello carries the
 // node's minor protocol version so the panel can reject commands an older node
 // lacks. Minor version 1 adds the release endpoint, UpdateNode and
-// StateReport.last_update; minor version 2 adds GetCoreSchema.
+// StateReport.last_update; minor version 2 adds GetCoreSchema; minor version 4
+// adds ProbeReport; minor version 5 adds TraceRoute and TrafficCounters.links.
+// Minor version 6 adds node-local host networking and guarded changes.
 syntax = "proto3";
 
 package sbp.node.v1;
@@ -78,6 +80,9 @@ message Hello {
   // traffic counters are scoped to it, so a node whose database was
   // recreated starts both again.
   string instance_id = 5;
+  // Authenticate a fresh connection without replacing a live session or
+  // attaching command streams. Used during TUN changes, since minor 6.
+  bool check_only = 6;
 }
 
 message Challenge {
@@ -137,6 +142,13 @@ message Command {
     UpdateNode update_node = 32;
     // Since minor version 2.
     GetCoreSchema get_core_schema = 33;
+    // Since minor version 5.
+    TraceRoute trace_route = 34;
+    // Since minor version 6.
+    GetHostNetwork get_host_network = 35;
+    PreviewHostNetwork preview_host_network = 36;
+    ApplyHostNetwork apply_host_network = 37;
+    ResolveHostNetwork resolve_host_network = 38;
   }
 }
 
@@ -325,6 +337,14 @@ message GetCoreSchema {
   string artifact_id = 1;
 }
 
+// TraceRoute asks for the way to a host, hop by hop: UDP datagrams with
+// growing time to live, each hop answering with an ICMP error, as traceroute
+// sends them. The node resolves a name once and refuses to trace on a system
+// that does not report ICMP errors to an unprivileged socket.
+message TraceRoute {
+  string host = 1;
+}
+
 // Result answers one command.
 message Result {
   string request_id = 1;
@@ -340,6 +360,8 @@ message Result {
     CoreLogOutcome core_log = 15;
     UpdateOutcome update = 18;
     CoreSchemaOutcome core_schema = 19;
+    RouteOutcome route = 20;
+    HostNetworkStatus host_network = 21;
   }
 }
 
@@ -422,6 +444,7 @@ message BrowseOutcome {
   uint32 total = 6;
   uint32 offset = 7;
   uint32 limit = 8;
+  string root = 9;
 }
 
 message FilesystemEntry {
@@ -466,6 +489,25 @@ message CoreSchemaOutcome {
   bytes schema = 1;
 }
 
+message RouteOutcome {
+  // The address traced to.
+  string address = 1;
+  // One hop for each time to live up to the destination, or up to the last
+  // hop that answered when the destination did not.
+  repeated RouteHop hops = 2;
+  bool reached = 3;
+}
+
+message RouteHop {
+  uint32 ttl = 1;
+  // The address that answered; empty when none did.
+  string address = 2;
+  uint32 sent = 3;
+  uint32 received = 4;
+  // The median time an answer took; absent when none came.
+  google.protobuf.Duration round_trip = 5;
+}
+
 message CoreLogOutcome {
   repeated CoreLogFile files = 1;
   CoreLogChunk chunk = 2;
@@ -497,6 +539,7 @@ message Event {
     StateReport state_report = 10;
     RuntimeTransition runtime_transition = 11;
     MetricsSample metrics_sample = 12;
+    ProbeReport probe_report = 15;
   }
 }
 
@@ -517,6 +560,7 @@ message StateReport {
   // system unit's install step the node reports the outcome once it runs
   // again. Since minor version 1.
   UpdateAttempt last_update = 8;
+  HostNetworkStatus host_network = 9;
 }
 
 message UpdateAttempt {
@@ -595,6 +639,25 @@ message MetricsSample {
   TrafficCounters traffic = 9;
 }
 
+// ProbeReport is how the node reaches its network exits: each outbound of
+// its applied configuration whose tag is the network prefix and an exit's ID,
+// and that it dials over TCP itself, is connected to a few times. The node
+// sends one report a round, at most every 30 seconds.
+message ProbeReport {
+  google.protobuf.Timestamp measured_at = 1;
+  repeated ProbeResult results = 2;
+}
+
+message ProbeResult {
+  // The exit: a fleet node's ID or an imported node's ID.
+  string exit_id = 1;
+  uint32 sent = 2;
+  uint32 received = 3;
+  // The median time the connections that succeeded took to open; absent when
+  // none did.
+  google.protobuf.Duration round_trip = 4;
+}
+
 // TrafficCounters describe the running core. The byte counts are cumulative
 // for the node instance across core restarts, kept in a durable node
 // checkpoint, so the panel computes exact deltas, periods and quota from any
@@ -607,6 +670,19 @@ message TrafficCounters {
   int64 pid = 5;
   string process_start_token = 6;
   uint64 memory_bytes = 7;
+  // The traffic of each network exit the core dialed, for the outbounds
+  // tagged with the network prefix and the exit's ID. The counts start at
+  // the node's first reading of the process and grow by what each open
+  // connection moved between readings, so they are a live measure rather
+  // than a ledger. Since minor version 5.
+  repeated LinkCounters links = 8;
+}
+
+message LinkCounters {
+  // The exit: a fleet node's ID or an imported node's ID.
+  string exit_id = 1;
+  uint64 upload_bytes = 2;
+  uint64 download_bytes = 3;
 }
 
 message FetchArtifactRequest {
@@ -651,4 +727,81 @@ message ReleaseHeader {
   string sha256 = 3;
   bytes checksums = 4;
   bytes signature = 5;
+}
+
+// Host controls never accept file names, arbitrary sysctls or shell commands.
+// A preview is local to the current node and pairing. Only its ID can be
+// applied, and a TUN trial expires on the node even when the panel is away.
+message GetHostNetwork {}
+
+message PreviewHostNetwork {
+  oneof desired {
+    bool tun = 1;
+    KernelPolicy kernel = 2;
+  }
+}
+
+message ApplyHostNetwork {
+  string plan_id = 1;
+}
+
+message ResolveHostNetwork {
+  string plan_id = 1;
+  bool confirm = 2;
+}
+
+// A complete policy. Omitted fields leave the OS in control. TCP buffers
+// change only their maximum, never the kernel's minimum and default sizes.
+message KernelPolicy {
+  optional string congestion_control = 1;
+  optional string default_qdisc = 2;
+  optional uint32 tcp_rmem_max = 3;
+  optional uint32 tcp_wmem_max = 4;
+  optional uint32 rmem_max = 5;
+  optional uint32 wmem_max = 6;
+  optional uint32 mtu_probing = 7;
+  // Extra numeric settings advertised by this node, keyed by sysctl name.
+  map<string, string> additional = 8;
+}
+
+message KernelParameter {
+  string key = 1;
+  string current = 2;
+  string baseline = 3;
+  string managed = 4;
+  string recommended = 5;
+  repeated string choices = 6;
+  string unavailable = 7;
+  bool conflict = 8;
+  // Inclusive decimal limits for an additional setting.
+  optional uint32 minimum = 9;
+  optional uint32 maximum = 10;
+}
+
+message KernelChange {
+  string key = 1;
+  string before = 2;
+  string after = 3;
+  bool release = 4;
+}
+
+message HostNetworkPlan {
+  string id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  optional bool tun = 3;
+  repeated KernelChange changes = 4;
+}
+
+message HostNetworkStatus {
+  bool tun_enabled = 1;
+  bool tun_active = 2;
+  string tun_unavailable = 3;
+  repeated KernelParameter parameters = 4;
+  bool legacy_sysctl = 5;
+  string warning = 6;
+  // Only returned to the caller of PreviewHostNetwork.
+  HostNetworkPlan preview = 7;
+  HostNetworkPlan pending = 8;
+  string last_plan_id = 9;
+  string last_result = 10;
 }

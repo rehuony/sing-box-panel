@@ -14,8 +14,10 @@ actions; they do not repeat every domain case through a complete editing journey
 | Version selection, schema availability and errors, stale responses and retained session choice | `configuration-session.store.test.ts`, `use-configuration-schema.test.tsx` |
 | Navigation cancellation and discard | `use-unsaved-changes.test.tsx`; configuration Hook reset checks |
 | Log rotation, cursor recovery, clear races and cancellation | `use-core-logs.test.tsx`; Go core-log and HTTP tests |
-| Group members, format restrictions and save payload | `channel-policy.test.ts`, `use-channel-draft.test.tsx`, `channel-node-picker.test.tsx`; channel submit smoke |
-| Exit-rule order, rule set expansion, same-named remotes and group matches | Go `channel_policy_test.go` owns rendering and validation; `httpapi/subscription_routes_test.go` owns rule set CRUD, icons and order, client refusals and the cascade that advances channel versions |
+| Rule list draft, whole-list save at the read version, stale saves and search | `rules-page.test.tsx`; `rule-lines.test.ts` owns text parsing; Go `rule_lists_test.go` owns list forms and normalization, `store/rules_test.go` the stored list, `httpapi/subscription_profile_test.go` strictness, If-Match and `/rules/match` |
+| Network routing: lines, walks, loops, group edits and the sheet's layout | `routing-graph.test.ts`; `network-model.test.ts` owns links and trace scenes; Go `network_test.go` owns each unit's overlay, `store/rules_test.go` the stored routing, `httpapi/subscription_profile_test.go` its strictness and If-Match |
+| Host network previews, trials, rollback and routing | `host-network.test.tsx`, the fleet HTTP tests, and Go tests in `internal/sing-box-node/hostnetwork` |
+| Each client's routing from the client's table and the configuration's choices | Go `render_profile_test.go`; `httpapi/subscription_profile_test.go` checks preview equals delivery; `subscriptions-page.test.tsx` owns the configuration save and preview |
 | Pool order, filtered drag saves and stale orders | `node-order.test.ts`, `subscription-node-panel.test.tsx`; Go `pool_test.go` owns synchronization and its cleanup |
 | Source creation with a preview, server refusals, one save for settings and content, and deletion | `subscription-source-panel.test.tsx`; Go `source_parse_test.go` and `service_sources_test.go` own parsing, filters and refresh failures |
 | Settings payload, token validation and backup requests | `use-panel-settings-draft.test.tsx`, `settings-validation.test.ts`, `panel-settings.test.ts`; Go `backup_test.go` owns archive checks; provider checks and submit/restore smoke |
@@ -25,8 +27,6 @@ actions; they do not repeat every domain case through a complete editing journey
 
 | Removed interaction or assertion | Remaining owner / reason |
 | --- | --- |
-| Channel member selection followed by another complete save | `use-channel-draft.test.tsx` owns membership and the If-Match payload; picker tests own confirmation |
-| Unsupported channel strategies and repeated URL acceleration toggles | `channel-policy.test.ts` owns format restrictions and URL normalization |
 | Settings invalid-category matrices, hash navigation and repeated save journeys | Draft Hook owns validation/category/payload; `use-hash-tab.test.tsx` owns navigation; page retains focus and submission wiring |
 | Log toolbar visibility, repeated streaming cursor/filter journeys | `use-core-logs.test.tsx` owns stream state/cursors; page retains selection, live toggle and confirmed deletion |
 | Animated icon states, language-menu glyphs and exact chart tooltip coordinates | Decorative implementation details; removed without replacement |
@@ -90,3 +90,25 @@ discovered files against `src/tests/**/*.test.{ts,tsx}`. Every file must belong
 to exactly one project. Before landing a broad suite refactor, run the complete
 suite independently with CI concurrency, `--sequence.shuffle --sequence.seed=28`,
 and `--maxWorkers=1`. A later passing run does not dismiss an earlier failure.
+
+## Isolated TUN test
+
+`TestIsolatedTunLifecycle` is opt-in. Build the Linux test executable with
+`go test -c -o host.test ./internal/sing-box-node/hostnetwork`. Run it only
+inside a disposable Docker container with `--network=none`, `/dev/net/tun`,
+`NET_ADMIN`, `NET_RAW`, `ip`, `nft`, `curl` and trusted Linux executables at
+`/test/sing-box-1.13.19` and `/test/sing-box-1.14.0`. Mount the test files
+read-only. As root in that container, set up the only interface besides
+loopback and run the test from a writable working directory.
+
+```sh
+ip link add uplink type dummy
+ip addr add 192.0.2.3/24 dev uplink
+ip link set uplink up
+ip route add default via 192.0.2.1 dev uplink
+SBP_ISOLATED_TUN_TEST=1 SING_BOX_SYSTEMD_SCOPE=system /test/host.test -test.run '^TestIsolatedTunLifecycle$' -test.v
+```
+
+The test checks local and proxied requests against a simulated second node,
+normal shutdown, forced termination and preservation of conflicting policy
+rules. All connections stay inside the container.

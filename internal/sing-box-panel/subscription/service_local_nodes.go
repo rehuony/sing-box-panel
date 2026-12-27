@@ -153,8 +153,8 @@ func newConversionKey(publication store.NodePublication, host string) conversion
 }
 
 // nodeConversion is what one node's applied configuration yields: the
-// configuration as the node runs it, whether it matches the digest the node
-// reported and, with a host, its inbounds.
+// configuration as the node runs it without the network's part, whether it
+// matches the digest the node reported and, with a host, its inbounds.
 type nodeConversion struct {
 	document []byte
 	applied  bool
@@ -172,6 +172,12 @@ var conversions = struct {
 
 func (application *Service) convertPublication(publication store.NodePublication, host string) nodeConversion {
 	document, applied := appliedDocument(publication)
+	if applied {
+		// Clients never connect to the network's inbound.
+		if stripped, _, err := StripNetwork(document); err == nil {
+			document = stripped
+		}
+	}
 	converted := nodeConversion{document: document, applied: applied}
 	if applied && host != "" {
 		converted.inbounds, converted.err = application.convertInboundNodes(publication.ExactCoreVersion, document, host)

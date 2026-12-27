@@ -36,10 +36,18 @@ func newServerStartCommand(state *options, run func(context.Context, string) err
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
-			// Refuse before creating or opening anything a service account owns.
-			guarded := []string{state.settingsPath}
+			// Verify local ownership before opening state as root.
+			if err := systemd.CheckRootStart("sing-box-panel", state.settingsPath, state.settingsPath+".lock"); err != nil {
+				return &cliui.Error{Kind: cliui.ErrorPermission, Code: "root_start_refused", Message: err.Error(), Cause: err}
+			}
+			var guarded []string
 			if dataDir, err := settings.LoadDataDir(state.settingsPath); err == nil {
 				guarded = append(guarded, dataDir)
+				for _, db := range []string{"panel.db", "logs.db"} {
+					for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+						guarded = append(guarded, filepath.Join(dataDir, db+suffix))
+					}
+				}
 			}
 			if err := systemd.CheckRootStart("sing-box-panel", guarded...); err != nil {
 				return &cliui.Error{Kind: cliui.ErrorPermission, Code: "root_start_refused", Message: err.Error(), Cause: err}

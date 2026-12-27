@@ -41,7 +41,8 @@ func TestClientReadsVersionAndConnectionsWithBearerSecret(t *testing.T) {
 		case "/version":
 			_, _ = writer.Write([]byte(`{"version":"sing-box 1.13.19"}`))
 		case "/connections":
-			_, _ = writer.Write([]byte(`{"memory":42,"uploadTotal":12,"downloadTotal":34,"connections":[{},{}]}`))
+			_, _ = writer.Write([]byte(`{"memory":42,"uploadTotal":12,"downloadTotal":34,"connections":[{},` +
+				`{"id":"a","upload":5,"download":9,"chains":["sbp:de","auto"]}]}`))
 		default:
 			http.NotFound(writer, request)
 		}
@@ -63,7 +64,8 @@ func TestClientReadsVersionAndConnectionsWithBearerSecret(t *testing.T) {
 		t.Fatalf("Version() = %q, %v", version, err)
 	}
 	sample, err := client.Connections(context.Background())
-	if err != nil || sample.Memory != 42 || sample.Connections != 2 || sample.UploadTotal != 12 || sample.DownloadTotal != 34 {
+	if err != nil || sample.Memory != 42 || sample.Connections != 2 || sample.UploadTotal != 12 || sample.DownloadTotal != 34 ||
+		len(sample.Flows) != 1 || sample.Flows[0] != (ClashFlow{ID: "a", Outbound: "sbp:de", Upload: 5, Download: 9}) {
 		t.Fatalf("Connections() = %+v, %v", sample, err)
 	}
 }

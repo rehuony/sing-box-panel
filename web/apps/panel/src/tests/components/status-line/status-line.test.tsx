@@ -95,9 +95,9 @@ describe('status line', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
     await user.keyboard('{Tab}');
-    expect(screen.getByRole('option', { name: /^logs/ })).toHaveTextContent('Logs');
-    await user.click(screen.getByRole('option', { name: /^logs/ }));
-    expect(line).toHaveValue('open logs ');
+    expect(screen.getByRole('option', { name: /^settings/ })).toHaveTextContent('Settings');
+    await user.click(screen.getByRole('option', { name: /^settings/ }));
+    expect(line).toHaveValue('open settings ');
   });
 
   it('edits the line with a shell\'s keys: Ctrl+A and Ctrl+E to its ends, Ctrl+W and Ctrl+U to delete backwards', async () => {

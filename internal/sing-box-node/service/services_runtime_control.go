@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/jsonstrict"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/store"
 )
 
@@ -41,6 +42,9 @@ func (s *runtimeServices) ExecuteRuntime(ctx context.Context, input RuntimeReque
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return result, err
+	}
+	if s.network != nil && s.network.Pending() {
+		return result, hostnetwork.ErrPending
 	}
 	var intent store.RuntimeIntent
 	started := time.Now()
@@ -81,8 +85,20 @@ func (s *runtimeServices) ExecuteRuntime(ctx context.Context, input RuntimeReque
 	if err != nil {
 		return result, err
 	}
+	wasLive := s.manager.ObserveLiveIdentity().Running
 	if err = s.executeIntent(ctx, &intent); err != nil {
+		// A failed routing or version change must not strand the host.
+		if wasLive && s.tunEnabled() && input.Action != "stop" && input.Action != "disable" && !s.manager.ObserveLiveIdentity().Running {
+			previous, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+			defer cancel()
+			err = errors.Join(err, s.restartApplied(previous))
+		}
 		return result, err
+	}
+	if s.network != nil && !s.manager.ObserveLiveIdentity().Running {
+		if err = s.network.Cleanup(ctx); err != nil {
+			return result, err
+		}
 	}
 	result.Status, err = s.commands.RuntimeStatus(ctx)
 	return result, err
@@ -129,7 +145,7 @@ func (s *runtimeServices) checkStartup(ctx context.Context, id string) (StartupA
 	if err != nil {
 		return StartupArtifactSummary{}, err
 	}
-	checkErr := s.manager.Check(ctx, material.Bundle)
+	checkErr := s.checkBundle(ctx, material.Bundle, s.tunEnabled())
 	completionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	completed, err := s.commands.CompleteStartupCheck(completionCtx, id, checkErr == nil)

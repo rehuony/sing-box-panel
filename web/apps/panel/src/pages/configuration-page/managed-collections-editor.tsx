@@ -166,10 +166,9 @@ function entryDetails(value: JsonObject, collection: ManagedCollection): string[
   return [`${formatted || '—'}:${port || '—'}`];
 }
 
-function protocolTypes(schema: RJSFSchema, root: RJSFSchema): string[] {
-  const item = collectionItemSchema(schema, root);
-  return item === null ? [] : schemaDiscriminatorValues(item, root, 'type');
-}
+// Transparent inbounds are reserved by the node. Leave existing entries
+// visible for editing or removal without offering them when adding a proxy.
+const transparentInbounds = new Set(['tun', 'tproxy', 'redirect']);
 
 function defaultProtocolType(types: string[]): string {
   return types.includes('mixed') ? 'mixed' : (types[0] ?? '');
@@ -284,7 +283,10 @@ export function ManagedCollectionsEditor({
   const [deletingIndex, setDeletingIndex] = useState<number | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [pendingEntry, setPendingEntry] = useState<CanonicalDraft | null>(null);
-  const types = activeSchema === undefined ? [] : protocolTypes(activeSchema, resolution.schema);
+  const types = itemSchema === null
+    ? []
+    : schemaDiscriminatorValues(itemSchema, resolution.schema, 'type')
+        .filter(type => activeCollection !== 'inbounds' || !transparentInbounds.has(type));
   const [newID, setNewID] = useState('');
   const [newType, setNewType] = useState(() => defaultProtocolType(types));
   const protocolAnchorRef = useRef<HTMLDivElement>(null);

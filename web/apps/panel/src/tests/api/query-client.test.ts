@@ -27,6 +27,17 @@ describe('session query cache', () => {
     }
   });
 
+  it('invalidates cached client files as soon as Network routing is saved', async () => {
+    const cache = createQueryClient();
+    const client = withQueryInvalidation(createMockApiClient(), cache);
+    cache.setQueryData(['preview', 'sing-box'], {});
+    cache.setQueryData(['preview', 'loon'], {});
+    await client.saveRouting({ groups: [], tables: [] }, 'version');
+    expect(cache.getQueryState(['preview', 'sing-box'])?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(['preview', 'loon'])?.isInvalidated).toBe(true);
+    cache.clear();
+  });
+
   it('cancels old reads before a write and invalidates even an ambiguous failure', async () => {
     const cache = createQueryClient();
     const raw = createMockApiClient();

@@ -58,6 +58,11 @@ if (typeof Element.prototype.getAnimations !== 'function') {
   Object.defineProperty(globalThis, 'BASE_UI_ANIMATIONS_DISABLED', { configurable: true, value: true });
 }
 
+// jsdom has no pointer capture; its events reach what they are sent to.
+if (typeof Element.prototype.setPointerCapture !== 'function') {
+  Element.prototype.setPointerCapture = () => undefined;
+}
+
 // jsdom draws nothing; the glyph field skips a canvas without a context.
 Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => null });
 

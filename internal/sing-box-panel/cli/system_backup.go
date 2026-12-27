@@ -262,8 +262,8 @@ func restorePreviewText(staged backup.Staged, style cliui.Style) string {
 	fmt.Fprintf(&text, "%s\n", style.Title("Backup"))
 	fmt.Fprintf(&text, "  made      %s by %s (%s)\n", manifest.CreatedAt.Local().Format("2006-01-02 15:04:05"), manifest.PanelVersion, manifest.Kind)
 	fmt.Fprintf(&text, "  holds     %s\n", strings.Join(categoryNames(manifest.Categories), ", "))
-	fmt.Fprintf(&text, "  records   %d nodes, %d sources, %d channels, %d rule sets, %d keys, %d days of history, %d log entries\n",
-		counts.Nodes, counts.Sources, counts.Channels, counts.RuleSets, counts.Keys, counts.HistoryDays, counts.LogEntries)
+	fmt.Fprintf(&text, "  records   %d nodes, %d sources, %d rule sets, %d keys, %d days of history\n",
+		counts.Nodes, counts.Sources, counts.RuleSets, counts.Keys, counts.HistoryDays)
 	if staged.Server != nil {
 		fmt.Fprintf(&text, "  listener  %s:%d%s\n", staged.Server.Host, staged.Server.Port, staged.Server.BasePath)
 	}
@@ -278,10 +278,8 @@ func effectsText(effects store.MergeEffects) string {
 		text  string
 	}{
 		{effects.PoolNodes, "pool nodes removed"},
-		{effects.ExitRules, "exit rules removed"},
-		{effects.RejectedExits, "exit rules now reject"},
-		{effects.DirectExits, "final exits now direct"},
-		{effects.Grants, "grants removed"},
+		{effects.RejectedLines, "routing lines now reject"},
+		{effects.DirectRests, "default routes now rejected"},
 		{effects.HistoryNodes, "nodes' records removed"},
 	} {
 		if change.count > 0 {

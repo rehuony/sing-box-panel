@@ -126,7 +126,7 @@ func (control *Control) serveStop(writer http.ResponseWriter, request *http.Requ
 	status := control.status
 	if status.ManagedBy == "systemd" {
 		control.mu.Unlock()
-		writeResponse(writer, response{Status: status, Error: "the service is managed by systemd; use systemd stop"})
+		writeResponse(writer, response{Status: status, Error: "systemd manages this process. Use the 'service stop' command"})
 		return
 	}
 	if control.status.State != "stopped" {

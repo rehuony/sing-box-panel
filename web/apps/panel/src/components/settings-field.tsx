@@ -1,86 +1,82 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import { useId } from 'react';
-import { cn } from '@shared/lib/utils';
+import { Lock } from 'lucide-react';
+import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Field, FieldGroup, FieldLabel } from '@shared/components/ui/field';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 
 import { InfoTooltip } from '@/components/info-tooltip';
+
+/** Keep local values selectable and let a long path scroll when focused. */
+export function ReadOnlySetting({ id, value, action }: { id: string; value: string; action?: ReactNode }) {
+  return (
+    <InputGroup>
+      <InputGroupInput className='font-mono text-ellipsis focus:text-clip' id={id} readOnly title={value} value={value} />
+      <InputGroupAddon align='inline-end' className='text-[var(--color-text-faint)]'>
+        {action ?? <Lock aria-hidden='true' />}
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
 
 /**
  * A card of field rows on the canvas: a title bar holding its title, an
  * optional mark and actions at the end, then rows divided by hairlines on a
  * narrower label column.
  */
-export function SettingsCard({ title, mark, actions, footer, danger, fill, children }: {
+export function SettingsCard({ title, mark, actions, footer, picker, children }: {
   title: string;
   mark?: ReactNode;
   actions?: ReactNode;
   /** The action bar of rows that save together. */
   footer?: ReactNode;
-  /** Rows of destructive actions, bordered in danger. */
-  danger?: boolean;
-  /** Takes the rest of its column's height, for a last row that grows to fill it. */
-  fill?: boolean;
+  /** Beside a section rail, the picker replaces the heading on narrow screens. */
+  picker: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
   return (
-    <section
-      aria-labelledby={id}
-      className={cn(
-        'min-w-0 rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]',
-        danger && 'border-[var(--color-danger-border)]',
-        fill && 'flex flex-1 flex-col',
-      )}
-    >
-      <CardTitleBar id={id} title={title}>
+    <section aria-labelledby={id} className='flex min-h-0 min-w-0 flex-col'>
+      <CardTitleBar id={id} picker={picker} title={title}>
         {mark}
         {actions}
       </CardTitleBar>
-      <FieldGroup className={cn(
-        'gap-0 divide-y [--settings-label:9.5rem] *:data-[slot=field]:min-h-14 *:data-[slot=field]:px-4 *:data-[slot=field]:py-2',
-        fill && 'min-h-0 flex-1',
-      )}
-      >
-        {children}
-      </FieldGroup>
-      {footer ? <div className='flex min-h-14 items-center gap-3 border-t px-4 py-2'>{footer}</div> : null}
+      <ScrollArea className='flex-1' contentClassName='flex flex-col'>
+        <FieldGroup className='grow gap-0 divide-y [--settings-label:9.5rem] *:data-[slot=field]:min-h-14 *:data-[slot=field]:px-4 *:data-[slot=field]:py-2'>
+          {children}
+        </FieldGroup>
+      </ScrollArea>
+      {footer}
     </section>
   );
 }
 
-function CardTitleBar({ id, title, children }: { id: string; title: string; children?: ReactNode }) {
+function CardTitleBar({ id, title, picker, children }: {
+  id: string;
+  title: string;
+  picker: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <div className='flex h-11 items-center gap-2 border-b ps-4 pe-2'>
-      <h2 className='min-w-0 flex-1 truncate text-sm font-medium' id={id}>{title}</h2>
+    <div className='flex min-h-11 flex-none items-center gap-2 border-b ps-4 pe-2'>
+      <h2 className='min-w-0 flex-1 truncate text-sm font-medium @max-3xl/settings:sr-only' id={id}>{title}</h2>
+      {picker}
       {children}
     </div>
   );
 }
 
-/**
- * A settings card whose rows have not arrived: its title bar over a region
- * as tall as its rows and, with `footer`, its action bar, holding the loading
- * or error state, so the card keeps its size when the rows replace it. Each
- * row is 3.5rem with a hairline between rows, the action bar 3.5rem over one.
- */
-export function SettingsCardState({ title, rows, footer = false, children }: {
+export function SettingsCardState({ title, picker, children }: {
   title: string;
-  rows: number;
-  footer?: boolean;
+  picker: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
-  const bars = footer ? rows + 1 : rows;
   return (
-    <section aria-labelledby={id} className='min-w-0 rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
-      <CardTitleBar id={id} title={title} />
-      <div
-        className='flex h-[calc(var(--bars)*3.5rem+var(--bars)*1px-1px)] flex-col'
-        style={{ '--bars': bars } as CSSProperties}
-      >
-        {children}
-      </div>
+    <section aria-labelledby={id} className='flex min-h-0 min-w-0 flex-col'>
+      <CardTitleBar id={id} picker={picker} title={title} />
+      {children}
     </section>
   );
 }

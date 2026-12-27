@@ -1,0 +1,83 @@
+@import '@xyflow/react/base.css';
+
+/* React Flow owns transforms and pointer capture. The sheet uses the panel's
+   floor, colour tokens and card faces in both colour schemes. */
+.topology-flow {
+  min-width: 1px;
+  min-height: 1px;
+  --xy-background-color: transparent;
+  --xy-selection-background-color: color-mix(in oklab, var(--color-primary) 8%, transparent);
+  --xy-selection-border: 1px solid var(--color-primary);
+  --xy-handle-background-color: transparent;
+}
+
+/* Edge SVGs have a zero-sized positioning layer and draw outside it. */
+.topology-flow .react-flow__edges svg,
+.topology-flow .react-flow__connectionline {
+  max-width: none;
+}
+
+/* React Flow raises the selected curve above other edges. Keep its stroke
+   and hit area below the rule buttons, including during a reorder. */
+.topology-flow .react-flow__edges {
+  isolation: isolate;
+}
+
+.topology-flow .react-flow__edgelabel-renderer {
+  z-index: 1;
+}
+
+/* In hand mode the pane receives drags even over cards, handles and labels. */
+.topology-hand .react-flow__pane::before {
+  z-index: 10;
+}
+
+.topology-flow .react-flow__pane.selection:not(.dragging)::before {
+  cursor: default;
+}
+
+.topology-flow .topology-port {
+  z-index: 6;
+  min-width: 0;
+  min-height: 0;
+  width: 0;
+  height: 0;
+}
+
+.topology-flow .topology-target {
+  inset: 0;
+  z-index: 7;
+  transform: none;
+  border-radius: var(--radius-card);
+}
+
+.topology-flow .topology-target.connectingto.valid {
+  outline: 2px solid var(--color-primary);
+  background: color-mix(in oklab, var(--color-primary) 8%, transparent);
+}
+
+.topology-flow .react-flow__node.dragging,
+.topology-flow .react-flow__node.dragging * {
+  cursor: grabbing;
+}
+
+.topology-flow .react-flow__nodesselection-rect {
+  pointer-events: none;
+  background: transparent;
+  border: 1px dashed color-mix(in oklab, var(--color-primary) 60%, transparent);
+  border-radius: var(--radius-card);
+  outline-offset: 4px;
+}
+
+.topology-flow .react-flow__edgeupdater {
+  cursor: crosshair;
+}
+
+.topology-flow [data-label] > span {
+  max-width: calc(100% / var(--rule-scale, 1));
+  scale: var(--rule-scale, 1);
+}
+
+[data-compact] .topology-flow [data-label]:not(:focus-visible, [aria-pressed='true'], [data-highlight]) {
+  visibility: hidden;
+}

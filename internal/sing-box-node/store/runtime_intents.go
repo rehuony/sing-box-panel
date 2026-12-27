@@ -30,6 +30,7 @@ const (
 )
 
 type RuntimeIntentInput struct {
+	AppliedOnly   bool   // Local host-network restart never loads an unapplied revision.
 	SelectOnly    bool   // Checked version selection without starting a stopped process.
 	DisableCoreID string // Stop and clear this selection, fenced against a different enabled core.
 	Kind          RuntimeIntentKind
@@ -82,7 +83,11 @@ func (s *Store) beginRuntimeIntent(ctx context.Context, input RuntimeIntentInput
 			if bundleID != valueOrEmpty(appliedBundleID) {
 				return errors.New("start and restart must use the last applied bundle")
 			}
-			if err := validateApplicableBundle(ctx, tx, bundleID, valueOrEmpty(headID)); err != nil {
+			if input.AppliedOnly && input.Kind == RuntimeIntentRestart {
+				if err := validateRunnableBundle(ctx, tx, bundleID); err != nil {
+					return err
+				}
+			} else if err := validateApplicableBundle(ctx, tx, bundleID, valueOrEmpty(headID)); err != nil {
 				return err
 			}
 		case RuntimeIntentRollback:

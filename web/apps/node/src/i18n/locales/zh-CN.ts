@@ -85,7 +85,7 @@ export const zhCN: NodeTranslation = {
     log: {
       alreadyEnrolled: '已接入 {{address}}。使用 re-enroll 替换当前接入。',
       cancelled: '已取消。',
-      codeHint: '粘贴面板给出的一次性代码后按回车；直接回车或按 Esc 取消。',
+      codeHint: '面板可运行核心，并管理系统服务的主机网络。请粘贴可信面板的一次性代码后按回车，按 Esc 取消。',
       connected: '已连接到 {{address}}。',
       connecting: '正在连接 {{address}}…',
       coreRunning: '核心运行中：{{version}}，PID {{pid}}。',

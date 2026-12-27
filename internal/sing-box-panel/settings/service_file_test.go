@@ -288,6 +288,10 @@ func TestPanelServiceSettingsRoundTripAndValidation(t *testing.T) {
 	}
 	view.Preferences.ExternalOrigin = "https://panel.example.com"
 	input := PanelSettingsWrite{Revision: view.Revision, Preferences: view.Preferences, Service: &service}
+	if _, err := app.SavePanelSettings(ctx, input); !errors.Is(err, ErrPanelSettingsInvalid) {
+		t.Fatalf("remote directory move accepted: %v", err)
+	}
+	service.DataDir = originalDir
 	saved, err := app.SavePanelSettings(ctx, input)
 	if err != nil {
 		t.Fatal(err)

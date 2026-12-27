@@ -16,6 +16,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/cliui"
 	"github.com/rehuony/sing-box-panel/internal/pathguard"
 	"github.com/rehuony/sing-box-panel/internal/procctl"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/settings"
 	"github.com/rehuony/sing-box-panel/internal/systemd"
 	"github.com/spf13/cobra"
@@ -63,7 +64,7 @@ func newSystemCommand(state *options, service systemdService) *cobra.Command {
 		},
 	}
 
-	var yes, keepUser bool
+	var yes bool
 	prune := &cobra.Command{
 		Use:   "prune",
 		Short: "Preview, or with --yes remove, the selected node's service, settings and data",
@@ -80,7 +81,7 @@ func newSystemCommand(state *options, service systemdService) *cobra.Command {
 			if !yes {
 				return cliui.Write(cmd.OutOrStdout(), state.format, report, report.text(true, style))
 			}
-			removed, err := pruneInstance(cmd.Context(), report, service, keepUser)
+			removed, err := pruneInstance(cmd.Context(), report, service)
 			if outputErr := cliui.Write(cmd.OutOrStdout(), state.format, map[string]any{"removed": removed}, pruneText(removed, err, style)); outputErr != nil {
 				return errors.Join(err, outputErr)
 			}
@@ -88,8 +89,25 @@ func newSystemCommand(state *options, service systemdService) *cobra.Command {
 		},
 	}
 	prune.Flags().BoolVar(&yes, "yes", false, "stop the node and permanently delete its service, settings and data")
-	prune.Flags().BoolVar(&keepUser, "keep-user", false, "keep the system service account when uninstalling the service")
-	root.AddCommand(df, prune)
+	reset := &cobra.Command{
+		Use: "reset-network", Short: "Disable host TUN and release managed kernel settings on a stopped node",
+		Long: "Stop the node first. Disable host traffic capture, undo any pending trial and restore kernel values that this node still controls. Local changes and legacy sysctl.d files are preserved.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := systemd.CheckRootStart("sing-box-node", state.settingsPath); err != nil {
+				return cliui.Fail(cliui.ErrorPermission, "root_start_refused", err)
+			}
+			dir, err := settings.LoadDataDir(state.settingsPath)
+			if err != nil {
+				return cliui.Fail(cliui.ErrorValidation, "settings_invalid", err)
+			}
+			if err := hostnetwork.Reset(cmd.Context(), dir); err != nil {
+				return cliui.Fail(cliui.ErrorConflict, "network_reset_failed", err)
+			}
+			return cliui.Write(cmd.OutOrStdout(), state.format, map[string]bool{"reset": true}, "Host networking disabled. Locally changed values were preserved.")
+		},
+	}
+	root.AddCommand(df, prune, reset)
 	return root
 }
 
@@ -261,7 +279,7 @@ func pruneText(removed []string, err error, style cliui.Style) string {
 // pruneInstance stops the node, uninstalls its service and deletes its
 // settings and data directory, refusing roots, homes and shared system
 // directories. It returns what it removed, even after a failure.
-func pruneInstance(ctx context.Context, report instanceReport, service systemdService, keepUser bool) ([]string, error) {
+func pruneInstance(ctx context.Context, report instanceReport, service systemdService) ([]string, error) {
 	var removed []string
 	if report.DataDir != "" {
 		if err := pathguard.RejectShared(report.DataDir); err != nil {
@@ -275,7 +293,7 @@ func pruneInstance(ctx context.Context, report instanceReport, service systemdSe
 		}
 	}
 	if report.Service != nil {
-		result, err := service.Uninstall(ctx, systemd.UninstallRequest{Scope: report.Service.Scope, KeepUser: keepUser})
+		result, err := service.Uninstall(ctx, systemd.UninstallRequest{Scope: report.Service.Scope})
 		removed = append(removed, result.RemovedPaths...)
 		if err != nil {
 			return removed, fmt.Errorf("uninstall the service: %w", err)
@@ -291,6 +309,9 @@ func pruneInstance(ctx context.Context, report instanceReport, service systemdSe
 			}
 		}
 		if _, err := os.Lstat(report.DataDir); err == nil {
+			if err := hostnetwork.Reset(ctx, report.DataDir); err != nil {
+				return removed, err
+			}
 			if err := os.RemoveAll(report.DataDir); err != nil {
 				return removed, fmt.Errorf("delete the data directory: %w", err)
 			}

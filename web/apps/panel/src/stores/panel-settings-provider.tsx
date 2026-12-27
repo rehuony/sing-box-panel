@@ -9,7 +9,9 @@ import type { PanelSettingsView, PanelSettingsWrite } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { useTheme } from '@/theme/theme-context';
+import { workspacePath } from '@/utils/shell-windows';
 import { useApiClient } from '@/api/api-client-context';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 import { PanelSettingsContext } from './panel-settings.store';
 
@@ -20,7 +22,7 @@ export function PanelSettingsProvider({ children }: { children: ReactNode }) {
   const cache = useQueryClient();
   const query = useQuery(queries.settings(api));
   const view = query.data ?? null;
-  const error = query.error?.message ?? null;
+  const error = useHeldQueryError(query)?.message ?? null;
   const reload = useCallback(() => {
     void cache.invalidateQueries({ queryKey: ['settings'] });
   }, [cache]);
@@ -30,7 +32,7 @@ export function PanelSettingsProvider({ children }: { children: ReactNode }) {
     void setAppLanguage(view.preferences.language);
   }, [view, setAppearance]);
 
-  const isSettings = pathname === '/settings';
+  const isSettings = workspacePath(pathname) === '/settings';
   useLayoutEffect(() => {
     if (!isSettings) preview(null);
     return () => preview(null);

@@ -129,5 +129,5 @@ func renderInboundNodes(nodes []Node, format RenderFormat) (RenderResult, error)
 	if err != nil {
 		return RenderResult{}, err
 	}
-	return Render(document, RenderChannel{Format: format})
+	return Render(document, RenderRequest{Format: format})
 }

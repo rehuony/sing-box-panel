@@ -14,8 +14,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// SystemdOptions configures one service's systemd commands.
-type SystemdOptions[T any] struct {
+// ServiceOptions configures the service commands for one binary.
+type ServiceOptions[T any] struct {
 	// Name is the binary, which hints name in the commands they suggest.
 	Name string
 	// Long describes the group in its help.
@@ -35,21 +35,19 @@ type SystemdOptions[T any] struct {
 	Status func(cmd *cobra.Command, status systemd.Status) error
 }
 
-// Systemd is the systemd command group both binaries share: install,
-// uninstall, status, start, stop, restart and logs of the service's own
-// unit, with one output style and one error classification.
-func Systemd[T any](options SystemdOptions[T]) *cobra.Command {
-	root := Group("systemd", "Install or manage the "+options.Name+" systemd service")
+// ServiceGroup manages the binary's own systemd unit.
+func ServiceGroup[T any](options ServiceOptions[T]) *cobra.Command {
+	root := Group("service", "Install or manage the "+options.Name+" systemd service")
 	root.Long = options.Long
 	root.AddCommand(
 		installCommand(options), uninstallCommand(options), statusCommand(options),
 		controlCommand(options, systemd.ActionStart), controlCommand(options, systemd.ActionStop),
-		controlCommand(options, systemd.ActionRestart), logsCommand(options),
+		controlCommand(options, systemd.ActionRestart),
 	)
 	return root
 }
 
-func installCommand[T any](options SystemdOptions[T]) *cobra.Command {
+func installCommand[T any](options ServiceOptions[T]) *cobra.Command {
 	var rawScope string
 	var force, now bool
 	command := &cobra.Command{
@@ -107,12 +105,12 @@ func installCommand[T any](options SystemdOptions[T]) *cobra.Command {
 	return command
 }
 
-func uninstallCommand[T any](options SystemdOptions[T]) *cobra.Command {
+func uninstallCommand[T any](options ServiceOptions[T]) *cobra.Command {
 	var rawScope string
-	var force, keepUser bool
+	var force bool
 	command := &cobra.Command{
 		Use:   "uninstall",
-		Short: "Uninstall the service and, in system scope, its dedicated account",
+		Short: "Uninstall the service and retain settings and data",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if options.Service == nil {
@@ -122,7 +120,7 @@ func uninstallCommand[T any](options SystemdOptions[T]) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := options.Service.Uninstall(cmd.Context(), systemd.UninstallRequest{Scope: scope, Force: force, KeepUser: keepUser})
+			result, err := options.Service.Uninstall(cmd.Context(), systemd.UninstallRequest{Scope: scope, Force: force})
 			style := NewStyle(cmd.OutOrStdout(), *options.Format)
 			if err != nil {
 				if result.Scope != "" {
@@ -137,7 +135,6 @@ func uninstallCommand[T any](options SystemdOptions[T]) *cobra.Command {
 	}
 	AddScopeFlag(command, &rawScope)
 	command.Flags().BoolVar(&force, "force", false, "remove conflicting regular destinations at the exact managed paths")
-	command.Flags().BoolVar(&keepUser, "keep-user", false, "retain the system service account and its file ownership")
 	return command
 }
 
@@ -151,40 +148,14 @@ func uninstallText(result systemd.UninstallResult, failed bool, style Style) str
 		{Label: "Service files", Value: fmt.Sprintf("%d removed", len(result.RemovedPaths))},
 		{Label: "Settings and data", Value: style.Label("retained")},
 	}
-	note := ""
-	if result.Scope == systemd.ScopeSystem {
-		user, group := AccountStates(result)
-		fields = append(fields, Field{Label: "Service user", Value: style.Label(user)}, Field{Label: "Service group", Value: style.Label(group)})
-		if result.AccountNote != "" {
-			note = style.Hint("Note:", result.AccountNote)
-		}
-	}
 	entries := make([]TreeEntry, 0, len(result.RemovedPaths))
 	for _, path := range result.RemovedPaths {
 		entries = append(entries, TreeEntry{Path: path, Label: "removed"})
 	}
-	return Section(heading, Fields(fields...), style.Tree(entries), note)
+	return Section(heading, Fields(fields...), style.Tree(entries))
 }
 
-// AccountStates reports what uninstalling did with the service user and its
-// group: removed, retained, absent or unknown.
-func AccountStates(result systemd.UninstallResult) (user, group string) {
-	state := func(retained, removed bool) string {
-		switch {
-		case retained:
-			return "retained"
-		case removed:
-			return "removed"
-		case result.AccountInspected:
-			return "absent"
-		default:
-			return "unknown"
-		}
-	}
-	return state(result.AccountRetained, result.AccountRemoved), state(result.GroupRetained, result.GroupRemoved)
-}
-
-func statusCommand[T any](options SystemdOptions[T]) *cobra.Command {
+func statusCommand[T any](options ServiceOptions[T]) *cobra.Command {
 	var rawScope string
 	command := &cobra.Command{
 		Use:   "status",
@@ -259,7 +230,7 @@ func unitState(active, sub, enablement string) string {
 	return text
 }
 
-func controlCommand[T any](options SystemdOptions[T], action systemd.Action) *cobra.Command {
+func controlCommand[T any](options ServiceOptions[T], action systemd.Action) *cobra.Command {
 	var rawScope string
 	verb := strings.ToUpper(string(action)[:1]) + string(action)[1:]
 	command := &cobra.Command{
@@ -291,44 +262,12 @@ func controlCommand[T any](options SystemdOptions[T], action systemd.Action) *co
 	return command
 }
 
-func logsCommand[T any](options SystemdOptions[T]) *cobra.Command {
-	var rawScope, since string
-	var lines int
-	command := &cobra.Command{
-		Use:   "logs",
-		Short: "Read bounded journal entries for the systemd unit",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if options.Service == nil {
-				return systemdUnavailable()
-			}
-			scope, err := ParseScope(rawScope)
-			if err != nil {
-				return err
-			}
-			result, err := options.Service.Logs(cmd.Context(), systemd.LogsRequest{Scope: scope, Lines: lines, Since: since})
-			if err != nil {
-				return SystemdError("system_logs_failed", err)
-			}
-			text := result.Text
-			if text == "" {
-				text = "No journal entries"
-			}
-			return Write(cmd.OutOrStdout(), *options.Format, result, text)
-		},
-	}
-	AddScopeFlag(command, &rawScope)
-	command.Flags().IntVar(&lines, "lines", 100, "maximum journal entries to return (1-100000)")
-	command.Flags().StringVar(&since, "since", "", "journalctl time expression passed as one literal argument")
-	return command
-}
-
-// ServiceCommand is the systemd command an operator runs for scope.
+// ServiceCommand is the service command an operator runs for scope.
 func ServiceCommand(name string, scope systemd.Scope, verb string) string {
 	if scope == systemd.ScopeSystem {
-		return "sudo " + name + " systemd " + verb
+		return "sudo " + name + " service " + verb
 	}
-	return name + " systemd " + verb
+	return name + " service " + verb
 }
 
 // AddScopeFlag registers --scope, the systemd scope a command acts in.

@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -17,6 +18,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rehuony/sing-box-panel/internal/database"
 )
 
 var (
@@ -80,14 +83,14 @@ type SubscriptionPoolSource struct {
 
 // SubscriptionPoolNodeInput is a node the pool's inputs yield.
 type SubscriptionPoolNodeInput struct {
-	// ID is the ID a new node takes; a node that continues an existing one
-	// keeps that one's ID.
-	ID         string
+	// InboundID is the candidate ID of a local inbound. New imported
+	// nodes receive their own persistent ID when first inserted.
+	InboundID  string
 	NodeID     string
 	SourceID   string
 	OriginKey  string
 	OriginName string
-	// DisplayName is the name a new node takes, normalized as a channel can
+	// DisplayName is the name a new node takes, normalized as every client can
 	// publish it, before ` 2`, ` 3` and so on are appended while another node
 	// has it; it also says which part of the name is the origin name.
 	DisplayName string
@@ -360,27 +363,28 @@ func subscriptionPoolFingerprint(ctx context.Context, tx *sql.Tx) (string, error
 // inputs are still those the synchronization was computed from. Each node
 // the inputs yield continues the existing node of its origin that
 // matchPoolNodes pairs it with, keeping that node's ID, position, display
-// name, channel memberships and grants while taking its key and content; the
+// name, entries and rule targets while taking its key and content; the
 // other nodes are new and append in origin order with free display names.
-// Nodes no input continues are deleted, which removes them from every
-// channel and grant, except those of kept sources and fleet nodes. A display
-// name that still follows its node's origin name follows a renamed origin,
-// and one a channel cannot publish, as with a comma, is normalized. The pool
+// Nodes no input continues are deleted, which releases the entries and rule
+// targets that name them, except those of kept sources and fleet nodes. A
+// display name that still follows its node's origin name follows a renamed
+// origin, and one a client cannot publish, as with a comma, is normalized. The pool
 // holds at most MaximumSubscriptionNodes.
 func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input SubscriptionPoolSynchronization) error {
 	at, err := requiredUTC(input.At, "subscription pool synchronization time")
 	if err != nil {
 		return err
 	}
-	desired := make(map[string]bool, len(input.Nodes))
+	desired := make(map[[3]string]bool, len(input.Nodes))
 	for _, node := range input.Nodes {
 		if err := validatePoolNodeInput(node); err != nil {
 			return err
 		}
-		if desired[node.ID] {
-			return fmt.Errorf("subscription pool synchronization repeats node %s", node.ID)
+		key := [3]string{node.NodeID, node.SourceID, node.OriginKey}
+		if desired[key] {
+			return errors.New("subscription pool synchronization repeats an origin key")
 		}
-		desired[node.ID] = true
+		desired[key] = true
 	}
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		fingerprint, err := subscriptionPoolFingerprint(ctx, tx)
@@ -460,7 +464,7 @@ func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input Subscript
 				return fmt.Errorf("update subscription node: %w", err)
 			}
 		}
-		// Kept nodes keep everything but a display name no channel can publish.
+		// Kept nodes keep everything but a display name no client can publish.
 		for _, row := range rows {
 			if claimed[row.id] || !(input.KeptSources[row.sourceID] || input.KeptNodes[row.nodeID]) || poolDisplayName(row.displayName) == row.displayName {
 				continue
@@ -484,10 +488,18 @@ func (s *Store) SynchronizeSubscriptionPool(ctx context.Context, input Subscript
 			if matched[index] != "" {
 				continue
 			}
-			// A node that continues another may hold the ID this key derives.
-			id := node.ID
-			for number := 2; ids[id]; number++ {
-				id = node.ID + "-" + strconv.Itoa(number)
+			id := node.InboundID
+			if node.SourceID != "" {
+				// A removed import may still be referenced by a routing document.
+				// A new import must never inherit that ID through its source key.
+				id, err = database.NewID(rand.Read, "sn")
+				if err != nil {
+					return err
+				}
+			} else {
+				for number := 2; ids[id]; number++ {
+					id = node.InboundID + "-" + strconv.Itoa(number)
+				}
 			}
 			ids[id] = true
 			name := freeDisplayName(poolDisplayName(node.DisplayName), taken)
@@ -622,8 +634,8 @@ func followsDisplayBase(name, base string) bool {
 	return strings.IndexFunc(number, func(character rune) bool { return character < '0' || character > '9' }) < 0
 }
 
-// poolDisplayName is base as a display name a channel can publish and a
-// rename would accept: commas, which channels cannot publish, give way to a
+// poolDisplayName is base as a display name every client can publish and a
+// rename would accept: commas, which clients cannot publish, give way to a
 // space, and control characters and surrounding spaces go.
 func poolDisplayName(base string) string {
 	parts := strings.Split(strings.Map(func(character rune) rune {
@@ -645,14 +657,14 @@ func poolDisplayName(base string) string {
 }
 
 func validatePoolNodeInput(node SubscriptionPoolNodeInput) error {
-	if node.ID == "" || len(node.ID) > 128 || (node.NodeID == "") == (node.SourceID == "") ||
+	if (node.NodeID == "") != (node.InboundID == "") || len(node.InboundID) > 128 || (node.NodeID == "") == (node.SourceID == "") ||
 		node.OriginKey == "" || len(node.OriginKey) > maximumOriginKeyBytes ||
 		node.OriginName == "" || len(node.OriginName) > maximumOriginNameBytes ||
 		node.DisplayName == "" || node.Protocol == "" {
-		return fmt.Errorf("invalid subscription pool node %q", node.ID)
+		return errors.New("invalid subscription pool node")
 	}
 	if !json.Valid(node.Outbound) || len(node.Outbound) == 0 || node.Outbound[0] != '{' {
-		return fmt.Errorf("subscription pool node %q outbound is not a JSON object", node.ID)
+		return errors.New("subscription pool node outbound is not a JSON object")
 	}
 	return nil
 }

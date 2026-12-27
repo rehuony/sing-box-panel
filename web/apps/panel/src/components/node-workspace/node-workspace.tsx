@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { CloudOff, SearchX } from 'lucide-react';
-import { Button } from '@shared/components/ui/button';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { buttonVariants } from '@shared/components/ui/button-variants';
@@ -14,9 +13,10 @@ import type { FleetNode, FleetStatus } from '@/api/api-client';
 import { queries } from '@/api/queries';
 import { nodePath } from '@/utils/node-path';
 import { useApiClient } from '@/api/api-client-context';
+import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { withQueryInvalidation } from '@/api/query-client';
-import { describeRequestError } from '@/components/error-notice';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { CurrentNodeContext } from '@/stores/current-node.store';
 import { ApiClientContext } from '@/api/api-client-context/api-client-context';
 import { ConfigurationSessionProvider } from '@/stores/configuration-session-provider';
@@ -64,13 +64,17 @@ function NodeLayout({ node }: { node: FleetNode }) {
         the region reaches into the shell's margin, as the shell's own does,
         so its scrollbar runs beside the view.
       */}
-      <ScrollArea
-        className='flex-1 max-sm:-mx-1 sm:-me-[var(--shell-edge)]'
-        contentClassName='flex flex-col max-sm:px-1 sm:pe-[var(--shell-edge)]'
-        viewportRef={scrollRef}
-      >
-        {node.state === 'online' || settings ? <Outlet /> : <NodeUnavailable node={node} />}
-      </ScrollArea>
+      {settings
+        ? <Outlet />
+        : (
+            <ScrollArea
+              className='flex-1 max-sm:-mx-1 sm:-me-[var(--shell-edge)]'
+              contentClassName='flex flex-col max-sm:px-1 sm:pe-[var(--shell-edge)]'
+              viewportRef={scrollRef}
+            >
+              {node.state === 'online' ? <Outlet /> : <NodeUnavailable node={node} />}
+            </ScrollArea>
+          )}
     </div>
   );
 }
@@ -128,11 +132,18 @@ export function NodeWorkspace() {
   );
   const nodes = useQuery({ ...queries.fleetStatus(client), select });
   const node = nodes.data;
+  const error = useHeldQueryError(nodes);
 
   if (node) return <NodeScope key={node.id} node={node} />;
+  if (error) {
+    return (
+      <RegionError
+        className='flex-1 rounded-[var(--radius-card)] border border-solid bg-[var(--color-surface-translucent)]'
+        error={error} reload={() => void nodes.refetch()} title={t('nodes.loadFailed')}
+      />
+    );
+  }
   if (nodes.isPending) return <LoadingState label={t('shell.loading.page')} fullScreen={false} />;
-  // A fleet that was read but lacks the node no longer has it; without any reading, the read failed.
-  const failed = node === undefined;
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
       <Empty className='rounded-[var(--radius-card)] border border-solid bg-[var(--color-surface-translucent)]' role='status'>
@@ -140,13 +151,9 @@ export function NodeWorkspace() {
           <EmptyMedia className='mb-3 size-12 rounded-[var(--radius-card)] border bg-[var(--color-surface-raised)] text-muted-foreground [&_svg]:size-6'>
             <SearchX aria-hidden='true' strokeWidth={1.5} />
           </EmptyMedia>
-          <EmptyTitle>{t(failed ? 'nodes.loadFailed' : 'node.missing.title')}</EmptyTitle>
-          {failed ? <EmptyDescription>{describeRequestError(nodes.error)}</EmptyDescription> : null}
+          <EmptyTitle>{t('node.missing.title')}</EmptyTitle>
         </EmptyHeader>
         <EmptyContent className='flex-row justify-center'>
-          {failed
-            ? <Button onClick={() => void nodes.refetch()} variant='outline'>{t('shell.error.retry')}</Button>
-            : null}
           <Link className={buttonVariants()} to='/nodes'>{t('node.missing.action')}</Link>
         </EmptyContent>
       </Empty>

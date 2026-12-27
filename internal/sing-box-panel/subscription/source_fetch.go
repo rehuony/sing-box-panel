@@ -72,6 +72,12 @@ type resolver interface {
 // validation. Private addresses are allowed only when explicitly covered by
 // allowedCIDRs.
 func FetchSource(ctx context.Context, rawURL string, allowedCIDRs []string) ([]byte, error) {
+	return fetchURL(ctx, rawURL, allowedCIDRs, MaximumSourceBodyBytes)
+}
+
+// fetchURL retrieves rawURL as FetchSource does, refusing a body over
+// maximum bytes.
+func fetchURL(ctx context.Context, rawURL string, allowedCIDRs []string, maximum int) ([]byte, error) {
 	allowed, err := parseAllowedCIDRs(allowedCIDRs)
 	if err != nil {
 		return nil, err
@@ -126,12 +132,12 @@ func FetchSource(ctx context.Context, rawURL string, allowedCIDRs []string) ([]b
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return nil, &sourceStatusError{status: response.StatusCode}
 	}
-	limited := io.LimitReader(response.Body, MaximumSourceBodyBytes+1)
+	limited := io.LimitReader(response.Body, int64(maximum)+1)
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		return nil, ErrSourceRequestFailed
 	}
-	if len(body) > MaximumSourceBodyBytes {
+	if len(body) > maximum {
 		return nil, ErrSourceBodyTooLarge
 	}
 	return body, nil

@@ -16,11 +16,11 @@ export const configuration = {
   },
   file: {
     loaded: '已保存 · 已加载', restartRequired: '已保存 · 重启后加载', nextStart: '已保存 · 下次启动前校验',
-    visual: '可视化编辑', save: '保存配置', saved: '配置已保存',
-    savedInvalid: '已保存 · JSON 待修正', check: '校验配置', checking: '校验中…',
+    visual: '可视化编辑', save: '保存配置', saved: '已保存',
+    savedInvalid: '已保存 · JSON 待修正', check: '校验配置', checkShort: '校验', checking: '校验中…',
     checked: '配置校验通过', checkFailed: '配置校验失败',
     noCore: '请先安装并选择核心版本。',
-    saveAndCheck: '保存并校验', revert: '还原', unsaved_one: '{{count}} 项未保存', unsaved_other: '{{count}} 项未保存',
+    saveAndCheck: '保存并校验',
   },
   unsaved: '有未保存的更改',
   problem: {
@@ -66,7 +66,7 @@ export const configuration = {
   error: {
     notSaved: '配置未能保存',
     unavailable: '配置不可用',
-    versionsUnavailable: '无法获取已安装版本',
+    versionsUnavailable: '暂不可用',
   },
   loading: '正在载入配置…',
   managed: {
@@ -102,7 +102,6 @@ export const configuration = {
     repair: '修复标识',
     untyped: '未指定类型',
   },
-  saving: '正在保存…',
   fields: {
     action: '执行动作', client_subnet: '客户端子网', domain: '域名', domain_suffix: '域名后缀', ip_cidr: 'IP 网段', ip_is_private: '私有目标地址', inbound: '入站', protocol: '协议', port: '端口', invert: '反向匹配', outbound: '出站',
     headers: '请求头', method: '请求方法', neighbor_domain: '邻居域名', prefer_go: '优先使用 Go 解析器', optimistic: '乐观缓存', connect_timeout: '连接超时', fallback_delay: '回退延迟', fallback_network_type: '回退网络类型', inet4_bind_address: 'IPv4 绑定地址', inet6_bind_address: 'IPv6 绑定地址', bind_address_no_port: '绑定时不分配端口', network_strategy: '网络策略', network_type: '网络类型', protect_path: '套接字保护路径',
@@ -233,7 +232,7 @@ export const configuration = {
     error: {
       contract: '面板返回的配置 Schema 与该核心不符。',
     },
-    failClosed: '结构化编辑器不可用',
+    failClosed: '暂时无法使用可视化编辑。{{reason}}',
     noManagedFields: '此精确版本没有可用的结构化托管集合。',
   },
   sections: '配置分区',

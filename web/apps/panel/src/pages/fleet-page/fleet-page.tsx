@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
@@ -6,8 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { ListChecks, SearchX, Server } from 'lucide-react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { useCallback, useDeferredValue, useEffect, useMemo } from 'react';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 
 import type { NodeStatus } from '@/utils/fleet-summary';
 import type { FleetStateFilter } from '@/stores/fleet-view.store';
@@ -16,16 +16,18 @@ import { queries } from '@/api/queries';
 import { fleetTags } from '@/utils/panel-commands';
 import { fleetFigures } from '@/utils/fleet-summary';
 import { useApiClient } from '@/api/api-client-context';
+import { SearchField } from '@/components/search-field';
 import { SelectField } from '@/components/select-field';
 import { useFleetView } from '@/stores/fleet-view.store';
 import { LoadingState } from '@/components/loading-state';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { AddNodeAction } from '@/components/enrollment-dialog';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { useCommandSession } from '@/stores/command-session.store';
 import { RegionError, RegionState } from '@/components/region-state';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
-import { StripAction, StripDivider, StripSearch, TitleStrip } from '@/components/title-strip';
+import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 
 import { NodePane } from './node-pane';
 import { FleetFigures } from './fleet-figures';
@@ -102,7 +104,10 @@ function leaveSelectionOnBlankClick(event: MouseEvent<HTMLElement>) {
  * loads, fails to load or has no nodes; only what the card holds changes, and
  * with no nodes it leads with adding one whatever the filters say.
  */
-export function FleetPage() {
+export function FleetPage({ sectionTabs }: {
+  /** The window's section tabs, which lead the strip. */
+  sectionTabs: ReactNode;
+}) {
   const { i18n, t } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en';
   const client = useApiClient();
@@ -110,6 +115,7 @@ export function FleetPage() {
   const reducedMotion = usePrefersReducedMotion();
   const phone = usePhoneLayout();
   const status = useQuery({ ...queries.fleetStatus(client), enabled: visible });
+  const statusError = useHeldQueryError(status);
   const update = useQuery(queries.systemUpdate(client));
   const fleetView = useFleetView(useShallow(store => ({
     search: store.search,
@@ -154,10 +160,10 @@ export function FleetPage() {
   const figuresScroll = phone && matching.length > 0;
 
   let content;
-  if (status.isPending) {
+  if (status.isPending && !statusError) {
     content = <LoadingState label={t('fleet.loading')} fullScreen={false} />;
   } else if (status.data === undefined) {
-    content = <RegionError className={regionState} error={status.error} reload={refresh} title={t('nodes.loadFailed')} />;
+    content = <RegionError className={regionState} error={statusError} reload={refresh} title={t('nodes.loadFailed')} />;
   } else if (!fleet) {
     content = <RegionState className={regionState} icon={Server} title={t('fleet.empty.title')} />;
   } else if (matching.length === 0) {
@@ -201,28 +207,40 @@ export function FleetPage() {
     // Pointer users leave selection mode by clicking blank space; keyboards use Escape or the strip's toggle.
     <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]' onClick={leaveSelectionOnBlankClick}>
       <h1 className='sr-only'>{t('nav.nodes')}</h1>
-      <TitleStrip>
+      <TitleStrip className='@container/nodes'>
         {/* Filters at the start, then search filling the room between the dividers, then the actions. */}
-        <Tabs className='max-w-full min-w-0' onValueChange={value => setFilter({ state: value as FleetStateFilter })} value={state}>
-          <TabsList aria-label={t('fleet.filter.label')} className='max-w-full overflow-x-auto [scrollbar-width:none]' variant='pill'>
-            {FILTERS.map(value => (
-              <TabsTrigger className='flex-none' key={value} value={value}>
-                {value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`)}
-                <span className='font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums'>{loaded ? totals[value] : '—'}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        {/* Below 48rem the tabs keep the first line and the rest the second; no divider starts a line. */}
-        <div className='flex min-w-0 flex-1 items-center gap-2 max-md:basis-full'>
-          <StripDivider className='max-md:hidden' />
+        {sectionTabs}
+        {/* Below 48rem of strip space the tabs keep the first line and the rest the second, a phone giving the search
+            its own; no divider starts a line. */}
+        <div className='@container/strip-actions flex min-w-0 flex-1 items-center gap-2 @max-[48rem]/nodes:basis-full max-sm:flex-wrap max-sm:gap-1'>
+          <StripDivider className='@max-[48rem]/nodes:hidden' />
+          <Select<FleetStateFilter>
+            items={FILTERS.map(value => ({ value, label: value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`) }))}
+            onValueChange={value => value && setFilter({ state: value })}
+            value={state}
+          >
+            <SelectTrigger aria-label={t('fleet.filter.label')} className='max-w-28 flex-none max-sm:gap-1 max-sm:px-1.5' data-active={state !== 'all'} variant='flat'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {FILTERS.map(value => (
+                  <SelectItem key={value} value={value}>
+                    <span className='min-w-0 flex-1'>{value === 'all' ? t('fleet.filter.all') : t(`nodes.state.${value}`)}</span>
+                    <span className='flex-none font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums'>{loaded ? totals[value] : '—'}</span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <StripDivider />
           {tagChoices.length > 0
             ? (
                 <>
                   <SelectField
                     active={tag !== null}
                     aria-label={t('fleet.filter.tag')}
-                    className='max-w-48 min-w-0 flex-none'
+                    className='min-w-0 max-w-48 flex-initial max-sm:max-w-[36%] max-sm:gap-1 max-sm:px-1.5'
                     items={[{ label: t('fleet.filter.allTags'), value: ALL_TAGS }, ...tagChoices.map(value => ({ label: value, value }))]}
                     onValueChange={value => setFilter({ tag: value === ALL_TAGS ? null : value })}
                     value={tag ?? ALL_TAGS}
@@ -232,15 +250,17 @@ export function FleetPage() {
                 </>
               )
             : null}
-          <StripSearch label={t('fleet.search')} onValueChange={value => setFilter({ search: value })} value={search} />
-          <StripDivider />
-          <StripAction
-            aria-pressed={selecting}
-            icon={<ListChecks aria-hidden='true' data-icon='inline-start' />}
-            label={t('fleet.selectMode')}
-            onClick={() => setSelecting(!selecting)}
-          />
-          <AddNodeAction strip />
+          <SearchField className='max-sm:order-last max-sm:basis-full' label={t('fleet.search')} onValueChange={value => setFilter({ search: value })} value={search} />
+          <StripDivider className='max-sm:hidden' />
+          <div className='ms-auto flex shrink-0 items-center gap-1'>
+            <StripAction
+              aria-pressed={selecting}
+              icon={<ListChecks aria-hidden='true' data-icon='inline-start' />}
+              label={t('fleet.selectMode')}
+              onClick={() => setSelecting(!selecting)}
+            />
+            <AddNodeAction strip />
+          </div>
         </div>
       </TitleStrip>
       {figuresScroll ? null : figuresCard}

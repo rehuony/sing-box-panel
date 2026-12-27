@@ -21,8 +21,8 @@ const (
 type renderKey [sha256.Size]byte
 
 // renderCache keeps renderings by a digest of everything they were rendered
-// from, so a channel renders once however many clients fetch it while it
-// stays the same, and a change, which changes the digest, is never answered
+// from, so a subscription renders once however many clients fetch it while
+// it stays the same, and a change, which changes the digest, is never answered
 // from the cache. It drops the oldest renderings past its bounds. The zero
 // value is ready to use.
 type renderCache struct {
@@ -70,13 +70,12 @@ func (cache *renderCache) put(key renderKey, value cachedRender) {
 	cache.bytes += size
 }
 
-// renderDigest digests what RenderChannelNodes reads for a channel, and the
-// fleet node each pool node comes from, which the rendering's traffic
-// counts.
-func renderDigest(pool []store.SubscriptionPoolNode, format store.SubscriptionFormat, config ChannelConfig, ruleSets map[string]ChannelRuleSet) (renderKey, error) {
+// renderDigest digests what RenderProfile reads, and the fleet node each
+// pool node comes from, which the rendering's traffic counts.
+func renderDigest(pool []store.SubscriptionPoolNode, format RenderFormat, input ProfileInput) (renderKey, error) {
 	digest := sha256.New()
 	encoder := json.NewEncoder(digest)
-	if err := encoder.Encode([]any{format, config, ruleSets}); err != nil {
+	if err := encoder.Encode([]any{format, input}); err != nil {
 		return renderKey{}, err
 	}
 	for _, node := range pool {

@@ -52,10 +52,7 @@ func (manager *Manager) startLocked(ctx context.Context, bundle AppliedBundle) e
 	}
 	manager.recordActualArtifact(generation, bundle.ArtifactID, bundle.ArtifactDigest)
 
-	// Every subprocess uses RuntimeDir as its working directory. A ready startup
-	// artifact may outlive that directory, so recreate and validate it before
-	// the first version command instead of relying on later config materialization.
-	if err := ensurePrivateDirectory(manager.options.RuntimeDir); err != nil {
+	if err := manager.prepareResources(bundle.StartupConfig); err != nil {
 		return manager.startFailure("prepare_runtime", "directory", ErrMaterialization, err)
 	}
 	versionOutput, err := manager.options.Executor.Run(
@@ -129,7 +126,7 @@ func (manager *Manager) startLocked(ctx context.Context, bundle AppliedBundle) e
 
 	var output io.Closer
 	if manager.options.ObserveOutput != nil {
-		output, err = manager.options.ObserveOutput(bundle.StartupConfig, manager.options.RuntimeDir)
+		output, err = manager.options.ObserveOutput(bundle.StartupConfig, manager.workingDir())
 		if err != nil {
 			return manager.startFailure("observe_output", "unavailable", ErrMaterialization, err)
 		}

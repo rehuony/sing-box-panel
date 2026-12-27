@@ -71,7 +71,6 @@ func pruneInstance(ctx context.Context, report instanceFilesReport, service syst
 		}
 		history.RemovedCount = len(result.Removed)
 		history.RemainingCount = len(result.Remaining)
-		history.ServiceAccount = result.ServiceAccount
 		history.Outcome = "completed"
 		if cleanupErr != nil {
 			history.Outcome = "interrupted"
@@ -86,10 +85,7 @@ func pruneInstance(ctx context.Context, report instanceFilesReport, service syst
 	uninstalled, stopErr := stopInstanceForCleanup(ctx, report, service)
 	if uninstalled != nil {
 		result.Removed = append(result.Removed, uninstalled.RemovedPaths...)
-		result.ServiceAccount = uninstallAccountResult(*uninstalled)
-		if account := result.ServiceAccount; account != nil && (account.User == "retained" || account.Group == "retained" || account.User == "unknown" || account.Group == "unknown") {
-			result.Warnings = append(result.Warnings, accountCleanupSummary(*account))
-		}
+
 	}
 	cleanupErr = stopErr
 	if cleanupErr != nil {

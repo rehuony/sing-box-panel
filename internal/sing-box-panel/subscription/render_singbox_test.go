@@ -10,7 +10,7 @@ import (
 func TestRenderSingBoxSortsAndClosesDependencies(t *testing.T) {
 	t.Parallel()
 	startup := []byte(`{"outbounds":[{"type":"direct","tag":"direct"},{"type":"shadowsocks","tag":"zulu","server":"z.example","server_port":443,"method":"aes-128-gcm","password":"z-secret"},{"type":"vless","tag":"alpha","server":"a.example","server_port":8443,"uuid":"uuid-a"},{"type":"shadowsocks","tag":"chain","server":"c.example","server_port":9443,"method":"aes-256-gcm","password":"c-secret","detour":"alpha"},{"type":"shadowsocks","tag":"orphan","server":"o.example","server_port":7443,"method":"aes-128-gcm","password":"o-secret","detour":"missing"},{"type":"shadowsocks","tag":"same","server":"one.example","server_port":1,"method":"none","password":"one"},{"type":"shadowsocks","tag":"same","server":"two.example","server_port":2,"method":"none","password":"two"},42]}`)
-	result, err := Render(startup, RenderChannel{Format: RenderFormatSingBox})
+	result, err := Render(startup, RenderRequest{Format: RenderFormatSingBox})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

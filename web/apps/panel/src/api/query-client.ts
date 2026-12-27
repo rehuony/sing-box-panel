@@ -28,14 +28,16 @@ export function retryableRead(error: unknown): boolean {
 }
 
 type QueryRoot
-  = | 'catalog' | 'channels' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'installed' | 'nodes' | 'nodeSettings'
-    | 'panelBackups' | 'ruleSets' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
+  = | 'catalog' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'hostNetwork' | 'installed' | 'nodes' | 'nodeSettings'
+    | 'network' | 'panelBackups' | 'preview' | 'profile' | 'routing' | 'rules' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
 
-const runtimeChange: readonly QueryRoot[] = ['runtime', 'nodes', 'installed'];
+// What a node runs decides which nodes run an older configuration than the panel sends.
+const runtimeChange: readonly QueryRoot[] = ['runtime', 'hostNetwork', 'nodes', 'installed', 'network', 'routing', 'preview'];
 const coreArtifactChange: readonly QueryRoot[] = ['installed', 'schema'];
-const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'channels'];
-const nodeChange: readonly QueryRoot[] = ['nodes', 'channels'];
-const fleetChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus', 'nodes'];
+// A pool node that goes takes its rule targets and its entry with it.
+const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'rules', 'profile', 'preview', 'network', 'routing'];
+const nodeChange: readonly QueryRoot[] = ['nodes', 'preview'];
+const fleetChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus', 'nodes', 'rules', 'profile', 'preview', 'network', 'routing'];
 const releaseChange: readonly QueryRoot[] = ['fleetNodes', 'fleetStatus'];
 
 // Keyed by ApiClient method, so renaming or removing a write is a type error
@@ -55,14 +57,12 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   updateSubscriptionSource: sourceChange,
   deleteSubscriptionSource: sourceChange,
   refreshSubscriptionSource: sourceChange,
-  createSubscriptionRuleSet: ['ruleSets'],
-  updateSubscriptionRuleSet: ['ruleSets', 'channels'],
-  deleteSubscriptionRuleSet: ['ruleSets', 'channels'],
+  saveRouting: ['preview', 'network'],
+  saveRules: ['rules', 'preview', 'network', 'routing'],
+  saveSubscriptionProfile: ['profile', 'preview'],
+  updateNetworkInbound: ['network'],
   updateSubscriptionNode: nodeChange,
   setSubscriptionNodeOrder: nodeChange,
-  createSubscriptionChannel: ['channels', 'ruleSets'],
-  updateSubscriptionChannel: ['channels', 'ruleSets'],
-  deleteSubscriptionChannel: ['channels', 'ruleSets'],
   createSubscriptionToken: ['tokens'],
   deleteSubscriptionToken: ['tokens'],
   rotateSubscriptionToken: ['tokens'],
@@ -72,7 +72,10 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   savePanelSettings: ['nodes', 'settings'],
   renameNode: fleetChange,
   deleteNode: fleetChange,
-  saveNodeSettings: ['nodeSettings', 'fleetStatus', 'nodes'],
+  changeHostNetwork: ['hostNetwork', 'fleetStatus', 'runtime'],
+  saveNodeSettings: ['nodeSettings', 'fleetStatus', 'nodes', 'network', 'routing', 'preview'],
+  // A node's own configuration carries the network's part in the revision it runs.
+  saveConfigurationFile: ['network'],
   createPanelBackup: ['panelBackups'],
   deletePanelBackup: ['panelBackups'],
   applyPanelRestore: ['panelBackups'],
@@ -84,7 +87,7 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
 // A fleet batch runs the single-node commands, so it changes what they change.
 const fleetCommandChange: readonly QueryRoot[] = [...runtimeChange, ...coreArtifactChange, ...releaseChange];
 // Of those, what one node owns, keyed by the node after the root.
-const nodeScoped: readonly QueryRoot[] = ['installed', 'runtime'];
+const nodeScoped: readonly QueryRoot[] = ['hostNetwork', 'installed', 'runtime'];
 
 /**
  * A fleet batch streams its results, so this boundary cannot see it end. Its

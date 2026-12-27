@@ -28,8 +28,18 @@ func (service *Service) RuntimeStatus(ctx context.Context, nodeID string) (Runti
 	return service.runtimeCommand(ctx, nodeID, &nodeapi.Command_GetRuntimeStatus{GetRuntimeStatus: &nodeapi.GetRuntimeStatus{}})
 }
 
+func (service *Service) lockRuntime(nodeID string) func() {
+	current := service.sessions.get(nodeID)
+	if current == nil {
+		return func() {}
+	}
+	current.runtimeMu.Lock()
+	return current.runtimeMu.Unlock
+}
+
 // StartRuntime starts the node's core with its saved configuration.
 func (service *Service) StartRuntime(ctx context.Context, nodeID string) (result RuntimeStatus, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "runtime.start", "Core start", nodeID, &err)
 	configuration, err := service.enabledConfiguration(ctx, nodeID)
 	if err != nil {
@@ -40,6 +50,7 @@ func (service *Service) StartRuntime(ctx context.Context, nodeID string) (result
 
 // StopRuntime stops the node's core.
 func (service *Service) StopRuntime(ctx context.Context, nodeID string) (result RuntimeStatus, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "runtime.stop", "Core stop", nodeID, &err)
 	return service.runtimeCommand(ctx, nodeID, &nodeapi.Command_StopRuntime{StopRuntime: &nodeapi.StopRuntime{}})
 }
@@ -47,6 +58,7 @@ func (service *Service) StopRuntime(ctx context.Context, nodeID string) (result 
 // RestartRuntime checks the saved configuration and replaces the node's core
 // process.
 func (service *Service) RestartRuntime(ctx context.Context, nodeID string) (result RuntimeStatus, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "runtime.restart", "Core restart", nodeID, &err)
 	configuration, err := service.enabledConfiguration(ctx, nodeID)
 	if err != nil {
@@ -57,6 +69,7 @@ func (service *Service) RestartRuntime(ctx context.Context, nodeID string) (resu
 
 // RollbackRuntime returns the node to bundleID, or to its rollback bundle.
 func (service *Service) RollbackRuntime(ctx context.Context, nodeID, bundleID string) (result RuntimeStatus, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "runtime.rollback", "Core rollback", nodeID, &err)
 	return service.runtimeCommand(ctx, nodeID, &nodeapi.Command_RollbackRuntime{RollbackRuntime: &nodeapi.RollbackRuntime{BundleId: bundleID}})
 }
@@ -64,6 +77,7 @@ func (service *Service) RollbackRuntime(ctx context.Context, nodeID, bundleID st
 // EnableCore selects a core on the node, checking the saved configuration
 // with it.
 func (service *Service) EnableCore(ctx context.Context, nodeID, artifactID string) (result RuntimeStatus, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "core.enable", "Core selection", nodeID, &err)
 	configuration, err := service.configuration(ctx, nodeID, service.forCore(ctx, nodeID, artifactID))
 	if err != nil {
@@ -74,6 +88,7 @@ func (service *Service) EnableCore(ctx context.Context, nodeID, artifactID strin
 
 // DisableCore stops the node's core and clears its selection.
 func (service *Service) DisableCore(ctx context.Context, nodeID, artifactID string) (result RuntimeStatus, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "core.disable", "Core deselection", nodeID, &err)
 	return service.runtimeCommand(ctx, nodeID, &nodeapi.Command_DisableCore{DisableCore: &nodeapi.DisableCore{ArtifactId: artifactID}})
 }
@@ -81,6 +96,7 @@ func (service *Service) DisableCore(ctx context.Context, nodeID, artifactID stri
 // CompileConfiguration checks the node's saved configuration with a core and
 // records the checked startup artifact on the node.
 func (service *Service) CompileConfiguration(ctx context.Context, nodeID, artifactID string) (result ConfigurationCompile, err error) {
+	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "configuration.check", "Configuration check", nodeID, &err)
 	support, err := service.configs.ConfigurationSupport(ctx, artifactID)
 	if err != nil {
@@ -216,8 +232,11 @@ func (service *Service) Browse(ctx context.Context, nodeID string, query PathQue
 		return PathPage{}, err
 	}
 	browse := outcome.GetBrowse()
+	if browse.GetRoot() == "" {
+		return PathPage{}, errUnexpectedResult
+	}
 	page := PathPage{
-		Path: browse.GetPath(), Parent: browse.GetParent(), RequestedPath: browse.GetRequestedPath(), Fallback: browse.GetFallback(),
+		Root: browse.GetRoot(), Path: browse.GetPath(), Parent: browse.GetParent(), RequestedPath: browse.GetRequestedPath(), Fallback: browse.GetFallback(),
 		Total: int(browse.GetTotal()), Offset: int(browse.GetOffset()), Limit: int(browse.GetLimit()),
 		Items: make([]PathEntry, 0, len(browse.GetItems())),
 	}
@@ -302,17 +321,20 @@ func (service *Service) enabledConfiguration(ctx context.Context, nodeID string)
 	if err != nil {
 		return nil, err
 	}
-	enabled := status.EnabledCore
 	return service.configuration(ctx, nodeID, func(revision store.CanonicalRevision) error {
-		if enabled == nil {
-			return nil
-		}
-		err := service.configs.ValidateForCore(ctx, nodeID, revision, enabled.CoreArtifactID)
-		if errors.Is(err, store.ErrCachedArtifactNotFound) {
-			return nil
-		}
-		return err
+		return service.validateEnabled(ctx, nodeID, status.EnabledCore, revision)
 	})
+}
+
+func (service *Service) validateEnabled(ctx context.Context, nodeID string, enabled *EnabledCore, revision store.CanonicalRevision) error {
+	if enabled == nil {
+		return nil
+	}
+	err := service.configs.ValidateForCore(ctx, nodeID, revision, enabled.CoreArtifactID)
+	if errors.Is(err, store.ErrCachedArtifactNotFound) {
+		return nil
+	}
+	return err
 }
 
 // forCore validates a revision against the schema of a cached core.
@@ -322,20 +344,25 @@ func (service *Service) forCore(ctx context.Context, nodeID, artifactID string) 
 	}
 }
 
-// configuration returns the node's saved revision as a command carries it,
-// once validate accepts it.
+// configuration returns the revision the panel sends the node, its saved
+// revision with the network's part, as a command carries it, once validate
+// accepts it.
 func (service *Service) configuration(ctx context.Context, nodeID string, validate func(store.CanonicalRevision) error) (*nodeapi.ConfigurationRevision, error) {
-	revision, fileRevision, err := service.configs.CurrentRevision(ctx, nodeID)
+	revision, fileRevision, err := service.configs.EffectiveRevision(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
 	if err := validate(revision); err != nil {
 		return nil, err
 	}
+	return commandRevision(revision, fileRevision), nil
+}
+
+func commandRevision(revision store.CanonicalRevision, fileRevision int64) *nodeapi.ConfigurationRevision {
 	digest := sha256.Sum256(revision.Document)
 	return &nodeapi.ConfigurationRevision{
 		RevisionId: revision.ID, Revision: fileRevision, Sha256: hex.EncodeToString(digest[:]), Content: revision.Document,
-	}, nil
+	}
 }
 
 // recordCommand records the outcome of a state-changing command for a node,

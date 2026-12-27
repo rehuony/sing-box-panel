@@ -11,6 +11,8 @@ cleanup_mode=check
 cleanup_components=(panel node)
 cleanup_keep_data=false
 cleanup_assume_yes=false
+cleanup_network_settings=""
+cleanup_network_orphan=""
 
 # Each finding is one row across these arrays: its class (install, leftover
 # or advice), its type, its target, a note, and for a unit its scope.
@@ -33,12 +35,11 @@ including what earlier releases left behind:
   check   report the installation and its leftovers; change nothing (default)
   legacy  remove only what earlier releases and interrupted updates left
           behind, and drop settings fields the current release rejects
-  purge   stop and remove the services, binaries, settings, data and service
-          accounts, and every leftover
+  purge   stop and remove the services, binaries, settings, data and leftovers
 
 options:
   --component NAME  act on panel or node only; both by default
-  --keep-data       with purge, keep settings, data and service accounts
+  --keep-data       with purge, keep settings and data
   -y, --yes         do not ask before removing
   -h, --help        show this help
 
@@ -177,7 +178,7 @@ cleanup_scan_units() {
   if cleanup_exists "${unit}"; then
     cleanup_add install unit "${unit}" "${scope} service" "${scope}"
     if [[ "${scope}" == system && -f "${unit}" ]] && ! grep -q -- '--apply-staged' "${unit}"; then
-      cleanup_add advice note "${unit}" "lacks the install step of one-way updates; with a current binary, rewrite it: ${name} systemd install --scope=system"
+      cleanup_add advice note "${unit}" "lacks the update install step. Run ${name} service install --scope=system with a current binary"
     fi
   fi
   [[ -d "${unit_dir}/${name}.service.d" ]] && cleanup_add install directory "${unit_dir}/${name}.service.d" "service drop-ins"
@@ -262,23 +263,16 @@ cleanup_scan_data_dir() {
   return 0
 }
 
-cleanup_scan_account() {
-  local name="$1" entry shell
-  command -v getent >/dev/null 2>&1 || return 0
-  entry="$(getent passwd "${name}" 2>/dev/null)" || return 0
-  shell="${entry##*:}"
-  case "${shell}" in
-  */nologin | */false) cleanup_add install account "${name}" "service account" ;;
-  *) cleanup_add advice note "${name}" "account has a login shell, so it was not created by the installer; left alone" ;;
-  esac
-}
-
 cleanup_scan_component() {
   local component="$1" name="sing-box-$1"
-  local user home config_home data_home settings custom
+  local user home config_home data_home settings custom default_data
 
   if cleanup_system_scope; then
     cleanup_scan_units system "${cleanup_root}/etc/systemd/system" "${name}"
+    if [[ "${component}" == node ]]; then
+      settings="${cleanup_root}/etc/sysctl.d/90-sing-box-node.conf"
+      cleanup_exists "${settings}" && cleanup_add advice note "${settings}" "host-wide network settings are kept. Review them before removing the file."
+    fi
     for settings in "${cleanup_root}/etc/sysusers.d/${name}.conf" "${cleanup_root}/etc/tmpfiles.d/${name}.conf"; do
       cleanup_exists "${settings}" && cleanup_add install file "${settings}" "service account and directory declaration"
     done
@@ -288,12 +282,21 @@ cleanup_scan_component() {
     cleanup_scan_binary_dir "${cleanup_root}/usr/local/bin" "${name}"
     settings="${cleanup_root}/etc/${name}/setting.json"
     cleanup_scan_settings "${settings}" "${component}"
-    cleanup_scan_data_dir "${cleanup_root}/var/lib/${name}" "${component}"
-    if [[ -f "${settings}" ]]; then
-      custom="$(cleanup_settings_data_dir "${settings}")"
-      [[ -n "${custom}" ]] && cleanup_scan_data_dir "${custom}" "${component}"
+    default_data="${cleanup_root}/var/lib/${name}"
+    custom=""
+    [[ -f "${settings}" ]] && custom="$(cleanup_settings_data_dir "${settings}")"
+    if [[ "${component}" == node ]]; then
+      if [[ -f "${default_data}/host-network.json" && ! "${default_data}" -ef "${custom}" ]]; then
+        cleanup_network_orphan="${default_data}/host-network.json"
+        cleanup_add advice note "${cleanup_network_orphan}" "restore the matching node settings before purging"
+      fi
+      if [[ -n "${custom}" && -f "${custom}/host-network.json" ]]; then
+        cleanup_network_settings="${settings}"
+        cleanup_add advice note "${custom}/host-network.json" "purge restores managed kernel values and disables host routing first"
+      fi
     fi
-    cleanup_scan_account "${name}"
+    cleanup_scan_data_dir "${default_data}" "${component}"
+    [[ -n "${custom}" ]] && cleanup_scan_data_dir "${custom}" "${component}"
   fi
 
   while IFS=$'\t' read -r user home; do
@@ -354,7 +357,7 @@ cleanup_selected() {
     # Without --keep-data the settings go whole, so there are no fields to drop.
     [[ "${cleanup_keep_data}" == true ]] || [[ "${type}" != settings ]] || return 1
     [[ "${cleanup_keep_data}" == true ]] || return 0
-    [[ "${type}" == account || "${note}" == settings || "${note}" == data* ]] && return 1
+    [[ "${note}" == settings || "${note}" == data* ]] && return 1
     return 0
     ;;
   *) return 1 ;;
@@ -460,14 +463,19 @@ PYEOF
   return 1
 }
 
-cleanup_remove_account() {
-  local name="$1"
-  if command -v userdel >/dev/null 2>&1; then
-    userdel -- "${name}" 2>/dev/null || cleanup_warn "could not delete the account ${name}"
+# Restore the system node before deleting its only copy of the baseline.
+# Never execute a binary found via a user directory or a fixture prefix.
+cleanup_reset_network() {
+  [[ "${cleanup_mode}" == purge && -n "${cleanup_network_settings}" ]] || return 0
+  local binary=/usr/local/bin/sing-box-node mode
+  if [[ -z "${cleanup_root}" && "${EUID}" == 0 && -f "${binary}" && -x "${binary}" && ! -L "${binary}" && -O "${binary}" ]]; then
+    mode="$(stat -c '%a' "${binary}")"
+    if (( (8#${mode} & 022) == 0 )); then
+      "${binary}" --config "${cleanup_network_settings}" system reset-network && return 0
+    fi
   fi
-  if command -v getent >/dev/null 2>&1 && getent group "${name}" >/dev/null 2>&1 && command -v groupdel >/dev/null 2>&1; then
-    groupdel -- "${name}" 2>/dev/null || cleanup_warn "could not delete the group ${name}"
-  fi
+  cleanup_error "Host settings were retained. Run sing-box-node system reset-network with the system node stopped, then retry."
+  return 1
 }
 
 cleanup_apply() {
@@ -483,6 +491,10 @@ cleanup_apply() {
     return 0
   fi
   cleanup_confirm "${#selected[@]}" || { cleanup_info "Nothing was changed."; return 0; }
+  if [[ "${cleanup_mode}" == purge && -n "${cleanup_network_orphan}" ]]; then
+    cleanup_error "Restore the node settings for ${cleanup_network_orphan} before purging."
+    return 1
+  fi
 
   # Services stop first, then what still runs, so nothing holds the files.
   for index in "${selected[@]}"; do
@@ -495,6 +507,7 @@ cleanup_apply() {
     [[ "${cleanup_types[${index}]}" == process ]] && cleanup_stop_process "${cleanup_targets[${index}]}"
   done
 
+  cleanup_reset_network || return 1
   for index in "${selected[@]}"; do
     type="${cleanup_types[${index}]}"
     target="${cleanup_targets[${index}]}"
@@ -509,12 +522,6 @@ cleanup_apply() {
       fi
       ;;
     esac
-  done
-
-  for index in "${selected[@]}"; do
-    [[ "${cleanup_types[${index}]}" == account ]] || continue
-    cleanup_remove_account "${cleanup_targets[${index}]}"
-    cleanup_info "Removed account ${cleanup_targets[${index}]}"
   done
 
   if [[ "${reload_system}" == true ]]; then

@@ -4,77 +4,69 @@ Public subscription output combines immutable applied runtime state with live,
 administrator-managed authorization. Metrics are exposed only when a real
 collector sample exists.
 
-## Subscription keys and user-scoped grants
+## Subscription keys and links
 
-The Web UI exposes rule sets, the node pool with its sources, channels and keys.
-New keys do not require a subscription user. They authorize the nodes allowed by
-each channel's publication policy. A key has a label, optional exclusive expiry
-time, and an optional download limit (1–1,000,000,000). Authentication uses its
-SHA-256 digest.
-New keys also retain their plaintext in a separate secret table in the protected
-SQLite database so an authenticated administrator can explicitly reveal them
-through `GET /subscription/tokens/{tokenId}/secret`. This response is `no-store`;
-ordinary token metadata, lists, channel configuration and logs never include it.
-The database and its backups therefore contain recoverable subscription credentials.
-Creation does not choose a channel or generate a subscription URL.
-A channel's subscription link, from its row or its workspace, lists all active
-keys, reads the secret of the key it shows and displays the full channel URL
-with copy and a QR code, without requesting a subscription body or spending
-quota. With no active key it creates one from a name alone; expiry and quota stay
-in the key list. Existing global key scope, user grants,
-expiry, quota and revocation checks still govern delivery.
+The subscriptions window holds the keys and the one subscription configuration
+every key downloads; the rules window holds the rules, and the nodes window the
+pool's sources and the nodes they import. A key has a label, an optional
+exclusive expiry time, and an optional download limit (1–1,000,000,000).
+Authentication uses its SHA-256 digest. Keys also retain their plaintext in a
+separate secret table in the protected SQLite database so an authenticated
+administrator can explicitly reveal them through
+`GET /subscription/tokens/{tokenId}/secret`. This response is `no-store`;
+ordinary token metadata, lists, configuration and logs never include it. The
+database and its backups therefore contain recoverable subscription credentials.
+
+A key's link is `sub/<key>` under the panel's address. A link without a client
+renders for the client its User-Agent names: sing-box and its graphical clients
+(`SFA`, `SFI`, `SFM`, `SFT`), Loon, then mihomo, Clash and Stash; any other
+User-Agent answers 400. `?client=sing-box`, `mihomo` or `loon` names the client
+instead. A key's details show its link for any client or for one, with copy and
+a QR code; a row's link action reads the secret and copies the link without
+requesting a subscription body or spending quota. Created and rotated keys show
+their link once with Done to acknowledge it.
+
 The key list shows each key's name, its state (active, disabled, used up,
-expired or revoked), when it was last used, its expiry and its downloads against
-its quota; a phone keeps the name, state and actions. A row opens the key's
-details with its secret; its actions are enable/disable and a menu with rotation
-and deletion, and a revoked key can only be deleted. The list holds every key
-in its saved order, without pagination: a new key joins the end, a rotation's
-new key takes the rotated key's place with the revoked key directly after it,
-and dragging a row saves the order with `PUT /subscription/token-order`. Its metadata
-and in-flight list request survive subscription-tab switches, with refreshes after
-key changes. Leaving the subscriptions page releases that state.
-Secret dialog contents, and the secret a channel link read, are cleared on close
-or when leaving the tab. The channel list shows each channel's client, the pool
-nodes it publishes, its exit rules and its final exit; a row opens its channel,
-and its menu duplicates it as an independent channel with the same configuration
-or deletes it. It holds every channel in its saved order, without pagination;
-a new channel, a duplicate included, joins the end, and dragging a row saves
-the order with `PUT /subscription/channel-order`. Preview, clipboard and public delivery use the same
-formatted output: indented JSON, block-style YAML, or native line-oriented Loon.
+expired or revoked), the client and address of its last download, when it was
+last used, its expiry and its downloads against its quota; a phone keeps the
+name, state and actions. A row opens the key's details; its actions are copy
+link, enable/disable and a menu with rotation and deletion, and a revoked key
+can only be deleted. The list holds every key in its saved order, without
+pagination: a new key joins the end, a rotation's new key takes the rotated
+key's place with the revoked key directly after it, and dragging a row saves the
+order with `PUT /subscription/token-order`. Its metadata and in-flight list
+request survive tab switches, with refreshes after key changes. Leaving the
+subscriptions window releases that state. Secret dialog contents are cleared on
+close or when leaving the tab.
+
 Any unrevoked key can be rotated, whether enabled, disabled, expired or exhausted.
-Rotation replaces its secret while preserving enablement, scope, quota and usage;
+Rotation replaces its secret while preserving enablement, quota and usage;
 expiry is retained unless explicitly replaced through the API. Disabled keys
 remain disabled after rotation, and revoked keys cannot be rotated again.
-Column proportions and action-button widths stay fixed when key status changes;
-narrow viewports scroll the table within its panel.
-Disabling or deleting a key invalidates future requests, not credentials already
-downloaded by a client. Existing API revocation and rotation invalidation remain
-supported; revoked keys cannot be re-enabled.
+Disabling or deleting a key invalidates future requests, not configurations
+already downloaded by a client; revoked keys cannot be re-enabled.
 
-Channel forms and the channel list omit enablement: new channels are enabled
-and editing preserves the stored state.
-
-The API also supports user-scoped keys, which require an enabled user and grants
-naming pool node IDs. An empty grant set renders an empty subscription. User/grant
-management is available through the API; the Web key UI uses channel policies.
-The authenticated preview accepts an omitted user ID for the channel policy,
-or a user ID for that user's restricted output.
-
-The public endpoint remains `GET /sub/{token}/{channelId}`. A key's body-response
-counter is shared across all channels. After rendering succeeds, an atomic write
-rechecks enablement, revocation, expiry, user status and remaining quota
-before committing a 200 response. Concurrent requests cannot exceed the limit.
-A 304 response increments the request counter but not downloads; failed
-validation, authorization or rendering consumes neither. Accounting describes
+`GET /sub/{token}` delivers the subscription. After rendering succeeds, an
+atomic write rechecks enablement, revocation, expiry and remaining quota before
+committing a 200 response, so concurrent requests cannot exceed the limit. A 304
+response increments the request counter but not downloads; failed validation,
+authorization or rendering consumes neither. Accounting describes
 server-committed responses: HTTP cannot prove that a remote client received all
-bytes after a connection failure. Rotation replaces the secret while retaining
-usage, quota and scope; omission of a replacement expiry retains the old expiry.
+bytes after a connection failure. Each response carries `Profile-Update-Interval`
+in hours and a `Content-Disposition` naming the file after the configuration's
+name. Before any pool node exists the endpoint answers 503.
 
-Disabled users and disabled, revoked, expired, exhausted, deleted or unknown keys
-share one public not-found response. Ordinary management reads contain metadata
-only; create, rotate and the explicit authenticated secret endpoint return plaintext.
-No request address, user agent, plaintext key or response content is recorded in
-usage statistics.
+A download records on its key the client it rendered for and the address it came
+from: the connection's peer, or, when the peer is a loopback reverse proxy, the
+last `X-Forwarded-For` entry or `X-Real-IP` it forwarded. The address is shown
+to the administrator and never used to authorize. No user agent, plaintext key
+or response content is recorded.
+
+`GET /sub/{token}/rules/{id}.json` and `.list` serve one rule set's matches for
+sing-box and for mihomo and Loon. They authenticate the key like the
+subscription but count no download, so a client refreshing its rule sets spends
+no quota. Disabled, revoked, expired, exhausted, deleted or unknown keys share
+one public not-found response.
 
 ### Subscription traffic metadata
 
@@ -88,9 +80,8 @@ Subscription-Userinfo: upload=123; download=456; total=107374182400; expire=1798
 Fields are separated by a semicolon and a space. `upload` is the recorded
 outbound traffic, in bytes, of the nodes whose local inbounds the subscription
 delivers, each in its own current period, and `download` is the same for
-inbound traffic. Those are the fleet nodes with an inbound the channel
-publishes and the key may receive; a subscription that publishes no inbounds
-reports zero. `total` is the sum of those nodes' quotas in bytes, so what a
+inbound traffic. Those are the fleet nodes whose inbounds the subscription
+carries; a subscription that carries none reports zero. `total` is the sum of those nodes' quotas in bytes, so what a
 client shows as left, `total` minus `upload` and `download`, is what the nodes
 have left together; it is `0`, which clients read as unlimited, when any of
 them has no quota or there is none. `expire` is when the key expires, in Unix
@@ -113,8 +104,8 @@ do not consume download quota or expose the traffic header; final authorization
 is rechecked before either a `200` or `304` response is committed.
 
 The panel keeps recent renderings by a digest of everything they are rendered
-from, so an unchanged channel renders once however many clients fetch it, and
-any change renders anew. Traffic changes leave the subscription body and its ETag unchanged. Conditional
+from, so an unchanged subscription renders once for each client however many
+keys fetch it, and any change renders anew. Traffic changes leave the subscription body and its ETag unchanged. Conditional
 requests still receive refreshed traffic metadata. A period boundary is not an
 expiration: `expire` follows only the key, and the header has no refresh-interval
 field. Clients display the new usage on their next successful subscription refresh,
@@ -125,24 +116,30 @@ so manually refresh an existing subscription to see it immediately.
 The pool is the one list of nodes subscriptions publish: every inbound the
 fleet's nodes publish and every node a source's filter keeps. It has no manual
 nodes, enable switches or hidden flags. A node in the pool can be published, and
-each channel's groups choose what that channel delivers. The Web UI shows the
-pool as cards in its saved order, without pagination; dragging a card saves the
-new order.
+the client's table in the routing chooses which nodes a subscription carries. The nodes window's imported tab shows the sources' nodes as cards in
+the pool's saved order, without pagination; dragging a card saves the new order
+and the fleet's nodes keep their places.
 
-A new node's ID derives by one rule from its origin: `sn_` and a digest of
-the origin kind, the origin's ID and the node's key within the origin, followed
-by `-2`, `-3` and so on while another node holds it. An inbound's key is its type and tag with the identity of its credential, so a
-multi-user inbound yields one node per user, named `tag (user)`; a source node's key is its name in the
-source, with `#2`, `#3` and so on for later nodes of the same name.
+A new imported node gets a persistent random `sn_` ID when it enters the pool.
+Existing IDs survive upgrades. A provider's key identifies a record within
+that source during synchronization. The key is the original name with `#2`,
+`#3` and so on for later occurrences. Removing a record and later importing
+another with the same key gives it a fresh ID, so old routes cannot silently
+attach to it. The local display name plays no part in matching.
+
+An inbound's initial pool ID is `sn_` and a digest of the origin kind, fleet
+node ID and inbound key, with a numeric suffix if taken. The key includes the
+type, tag and credential identity. A multi-user inbound yields a node per
+user, named `tag (user)`.
 Synchronization pairs each node its inputs yield with the existing node of the
 same origin it continues: the node with the same key and outbound, then one with
 the same outbound, then one with the same key. A node therefore keeps its ID
 when its provider renames it, when one of two nodes with the same name goes, and
 when its address or credential changes; only a node whose key and outbound both
-change at once is new. Order, display name, channel membership
-and user grants all refer to the ID.
+change at once is new. Order, display name, and the groups and lines that name
+an imported node all refer to the ID.
 
-A node's display name is the name every channel publishes it under and the only
+A node's display name is the name every subscription publishes it under and the only
 field an administrator edits. It is unique in the pool, ignoring case, has at
 most 256 bytes and no surrounding spaces, control characters or commas; a taken
 name answers 409. A new
@@ -166,18 +163,16 @@ synchronization whose inputs are those of the last one returns without reading
 any source. Synchronization
 
 1. computes every node the inputs yield and pairs it with the node it continues;
-2. deletes the nodes no input continues together with everything that names them:
-   their group memberships and user grants are removed by cascade, an exit
-   rule's exit that named one falls back to `reject`, and a channel's final
-   exit that named one falls back to `direct`;
+2. deletes the nodes no input continues; the [routing](#node-network) lets them
+   go as it is read;
 3. replaces the key and content of the nodes that remain, keeping their
    display names, as above, and positions;
 4. appends the new nodes to the end of the order in origin order: fleet nodes by
    name, each node's inbounds in configuration order, then sources by creation
    time, each source's nodes in content order.
 
-Nothing about a removed node is kept, so a node that returns later is new: it
-joins the end of the order and no channel. A source whose stored content no
+A removed import that returns later joins the end of the order without
+any group or line. A source whose stored content no
 longer reads keeps its nodes and records the failure in `last_error`, which a
 later synchronization that reads it clears unless a refresh failed since; a
 fleet node whose public host is not known keeps its nodes the same way, as
@@ -203,9 +198,9 @@ no nodes and adds a diagnostic naming it, and the other nodes publish as usual.
 The earlier nodes of a node with a failed revision, digest, core version or
 configuration leave the pool with the next synchronization. A missing public
 host is not a property of the configuration but a hint that may come back: the
-nodes a node published before keep their names, places and channels until its
-host is known again, so a node that briefly reports no public IP takes nothing
-out of a channel. The node refreshes its public IP hint before it expires, so a
+nodes a node published before keep their names, places and the routing that names them
+until its host is known again, so a node that briefly reports no public IP takes
+nothing out of a subscription. The node refreshes its public IP hint before it expires, so a
 healthy node does not report an empty one between refreshes.
 
 A core version uses the inbound family of its
@@ -246,8 +241,8 @@ against the SSRF policy. Only public unicast addresses are allowed: loopback,
 private, link-local, shared (`100.64.0.0/10`), benchmarking, documentation,
 reserved and multicast ranges, and the IPv6 translation prefixes that embed them,
 are denied unless `subscription.private_source_cidrs` explicitly allows them.
-Core downloads apply the same address rules. Public subscription requests never
-fetch upstream data. A URL the policy refuses answers 422
+Core and rule list downloads apply the same address rules. Public subscription
+requests never fetch upstream data. A URL the policy refuses answers 422
 `subscription_source_url_rejected` and a fetch that fails answers 502
 `subscription_source_fetch_failed`, each with the failure's code in
 `fields.reason`: `invalid_url`, `address_denied`, `too_many_redirects`,
@@ -261,15 +256,14 @@ leading `sub.`, `www.` or `api.`, or the file's name. The dialog reads what was
 given before saving it, says why it cannot be read with the step that may fix
 it, choosing a format or retrying the fetch, and saves only what it could read.
 
-The sources tab lists every source in its saved order, without pagination; a
+The imported tab's rail lists every source in its saved order, without pagination; a
 new source joins the end, and dragging one saves the order with
 `PUT /subscription/source-order`. The order is for display only: the pool still
-appends new nodes by the sources' creation time. Each of the source, channel and
-key order requests takes every current ID of its list exactly once and answers
-204 without changing any item's `updated_at`; a different set means the list
-changed since it was read and answers 409 `subscription_sources_changed`,
-`subscription_channels_changed` or `subscription_tokens_changed`, and the UI
-then reloads the list.
+appends new nodes by the sources' creation time. Each of the source and key
+order requests takes every current ID of its list exactly once and answers 204
+without changing any item's `updated_at`; a different set means the list changed
+since it was read and answers 409 `subscription_sources_changed` or
+`subscription_tokens_changed`, and the UI then reloads the list.
 
 Each source has a filter of name rules. Plain text matches a case-insensitive
 substring of a node's name in the source; text wrapped in slashes is an RE2
@@ -281,7 +275,7 @@ nodes enter the pool. A changed filter applies to the stored content at once, wh
 applies to the next fetch unless the edit gives new content; `POST /subscription/sources/preview` shows which nodes a
 filter keeps before it is saved.
 
-Sources, channels and node display names use their `updated_at` timestamp as
+Sources and node display names use their `updated_at` timestamp as
 their version: RFC 3339 with nanoseconds, strictly increasing for each record.
 Changing or deleting one sends it quoted in `If-Match`, and a stale value answers
 412. A source's timestamp changes only with an edit, which may carry a file
@@ -317,349 +311,319 @@ such as `hysteria2 example.com:443`. Each format is one parser registered with i
 reading into named nodes, and share links register one converter per scheme, so
 a new format or scheme is added without changing the rest of the pipeline.
 
-Channel groups, user grants, token state and the pool take effect immediately.
-The public handler reads them and the stored nodes in one consistent SQLite read.
+The pool, the rules and token state take effect immediately. The public
+handler reads them and the stored nodes in one consistent SQLite read.
 
-## Channels
+## Rules
 
-A channel publishes exactly the pool nodes its enabled groups name as members
-or take by their match, the exits of its enabled exit rules and its final exit,
-in pool order and under their display names; any other node is not part of its
-output. A new channel starts with no nodes. Each group lists its candidates in order, pool nodes, built-in `direct`
-and `reject` exits and other groups, and the first is the initial selection.
-Creating or opening a channel goes directly to the strategy-group
-workspace, without a separate channel-level node-selection screen. The editor
-lists the exit rules and the strategy groups in a left sidebar and edits the
-selected group's candidates, or the exit rules through it, on the right. Each
-sidebar card has a settings action, shown on hover or keyboard focus, opening a
-compact dialog for name, strategy type, client-side health checks and the
-group's match, with the count of nodes it matches and the group's delete,
-without selecting that group. Touch devices keep the action visible. Group icons distinguish manual selection,
-automatic latency tests and fallback. Apply updates the channel draft; Cancel or closing
-it discards those edits. Groups created, configured or selected as the final exit are enabled; there is no separate
-group enablement control. Opening the page or cancelling the dialog preserves
-previously stored disabled groups. The top-level toolbar
-contains back, the subscription link, preview, channel settings and save. Channel
-settings contain name, client, template and the channel's delete; node names,
-membership and order are managed
-directly through nodes and candidate cards. A candidate card is a compact node
-card: its name with the protocol, strategy or the reason it cannot be chosen at
-the end, then a node's address over its transport, security and origin, a
-group's member count, or a built-in exit as one. A group's menu in the sidebar sets or clears it as the final exit,
-which the sidebar marks beside the group's name and the exit rules item names;
-the exit rules list holds only exit rules. Selecting another group replaces the
-previous choice, and clearing it, or disabling or deleting that group, restores
-direct fallback. New groups are not automatically selected as the final exit.
-A stored node or reject fallback is preserved until explicitly changed. Group drafts survive
-switching groups and are persisted together by Save changes, in one request:
-creating or updating a channel renders it from the current pool and its rule
-sets first, exactly as a preview does, and refuses one that would not render
-with the preview's problem, so a stored channel always renders for its
-subscribers and the render is cached for the first of them. Creating,
-duplicating and deleting a channel report as soon as the server answers and
-read the list again behind it. The open channel
-is part of the address, `#subscription-channels/<channel ID>`, so reloading the
-page or going back and forward shows it again; a channel that no longer exists
-says why and shows the list. An unsaved draft waits out a reload in the tab's
-session storage: reloading the same version of the channel brings it back with
-a notice that can discard it, while a draft whose channel changed elsewhere is
-dropped with a warning; saving, discarding or leaving the channel removes it.
-This covers browsers that reload without asking, as embedded ones do. Back
-returns to the list, to its own history entry when the channel was opened from
-it. Leaving an edited channel through Back,
-the browser's back and forward, a subscription tab or another panel route
-prompts to keep editing or discard the changes. Confirmed departure clears the
-detail workspace; returning to Channels opens the channel list. Source settings use the same navigation protection. Adding a node to a
-group publishes it in the channel. Card order is the sole source of each manual group's initial selection: the first
-candidate is selected, and an empty group rejects traffic. The final group must be
-cleared before deletion. Existing exits remain unchanged until explicitly edited.
-New pool nodes join no group until added or matched. Missing or cyclic dependencies cannot
-silently become direct traffic: unreachable designated exits become reject actions. Group and native
-node names must not collide with generated reserved names.
+Rule sets name traffic; where it goes is the [network's routing](#node-network).
+A rule set has a name, unique ignoring case, an icon key and its lines. A line
+is a whole domain (`domain`), a domain and its subdomains (`domain_suffix`), a
+word in the domain (`domain_keyword`), an address range (`ip_cidr`, a single
+address taking `/32` or `/128`), or a remote list (`list`). A list is
+`geosite:<name>` or `geoip:<name>`, which the panel downloads from the MetaCubeX
+rule data, or an http(s) link to a list in classic rule lines, domain-per-line
+text, a sing-box source rule set or a mihomo rule provider. The panel holds at
+most 256 rule sets, 5,000 lines in one set and 20,000 in all, and 64 distinct
+lists.
 
-Groups store their `type` (`select`, `url-test` or `fallback`) and their ordered
-`members`: pool nodes, the built-ins `direct` and `reject`, and other groups.
-New groups have no candidates. Candidate cards start unselected. The toolbar orders Select all and
-Add nodes; selecting cards reveals one compact container with the selected count,
-a vertical dashed divider, Clear selection and the red Remove selected nodes
-button, in that order, before those actions.
-Card clicks, Select all and Clear selection only change local card selection;
-they do not change group membership, exits, rules or the saved draft. Select all
-selects visible candidates, preserving selections hidden by search; Clear selection
-clears all selections. Only Remove selected nodes removes the selected candidates
-from the group, including selections hidden by search, and clears the selection.
-Switching groups resets card selection without changing either group's members.
-Add opens
-a selection dialog listing DIRECT and REJECT, the channel's other strategy groups in their order, then the pool's nodes in pool order;
-built-ins the client lacks for the group are left out unless the group holds them. Only confirmed additions appear in the
-group; cancelling the dialog discards its selection and sorting. Its title, compact
-selection actions and search share a header; there is no corner close button.
-Clicking a card toggles its selection outline, and selecting any new cards reveals
-the same count, dashed divider and clear action before Select all. Already-added
-cards remain checked and disabled and are excluded from the new-selection count.
-Candidate cards look the same in the picker and in the group's candidate list.
-DND-KIT sorts whole cards in both the picker and the candidate list; a short mouse
-movement threshold distinguishes dragging from selection, and touch uses a long
-press. Space/Enter toggle selection; F2 starts/finishes keyboard sorting, arrow
-keys move, and Escape cancels the drag without closing the picker. Filtering only
-reorders visible slots. Confirmed additions retain their mixed node/builtin/group order,
-and Save changes persists it. Built-ins remain separate
-from pool node IDs. Remove selected nodes removes all selected candidate kinds;
-Clear selection leaves group membership unchanged. Built-in candidates
-are never automatically injected into a nonempty group. An empty manual group still rejects
-traffic through exit rules naming it; no candidate is inserted.
-Mihomo and Loon support all three types. Mihomo supports both built-ins;
-Loon supports them in manual groups only; auto groups reject built-in candidates. Current sing-box supports
-select/url-test and direct; fallback and reject candidates are rejected during
-validation and left out of the editor unless a group already holds them, as after a
-client change. Sing-box rejection remains a route action,
-not an obsolete block outbound.
+`GET /rules` reads the sets in the order they are kept, which carries no
+matching meaning, with each remote list's state: when it was last fetched and
+attempted, how many matches it holds and the code of its last failure.
+`PUT /rules` replaces the whole list at the version it was read, given in
+`If-Match`; a stale version answers 412. A refused line answers 422 with the
+line's path, such as `sets[0].lines[3].value`, and its code; a duplicate line or
+name and a list over the limits are refused the same way. A set saved without
+an ID takes a new one, and IDs never change. A set the save drops leaves the
+routing's lines.
 
-Automatic groups may configure `health_check` with an HTTP(S) URL, an interval
-of 60–86400 seconds and URL-test tolerance of 0–65535 milliseconds. Defaults are
-`https://www.gstatic.com/generate_204`, 300 seconds and 50 ms. These checks run on
-the subscribing client, never on the panel. Members keep their order, and group
-members name enabled groups of the same channel. The picker appends other
-strategy groups after the ordinary nodes, in sidebar order, and supports the same
-selection, search and reordering interactions. Self references, duplicate references
-and cycles are rejected; disabled groups cannot be selected. Renaming a group
-retains its identity. Deleting or disabling it in the editor removes all incoming
-candidate references; exit rules that use it must change their exit first, and a final exit through it falls back to direct. Duplicate or unknown members are rejected.
-Generation emits dependencies before their parents without flattening them.
-Empty child groups are skipped as candidates; an empty first manual
-dependency still makes routes through the parent reject traffic. Manual groups use the first card as their initial exit; no independently saved
-group default can reorder it. Fallback picks the
-first available candidate, whereas URL-test chooses by latency. An empty
-manual initial candidate does not suppress remaining auto-group candidates.
-An empty group is omitted and its routes reject traffic instead of becoming
-implicit direct connections. Preview and delivery use the same rendering path.
+The panel downloads each list once a day, retries a failed one after an hour,
+and downloads a list a save names for the first time at once, three at a time.
+A list holds at most 16 MiB and 500,000 matches. A list that fails keeps its last
+good matches. `POST /rules/lists/refresh` downloads the named lists, or every
+one, now and answers their state. `GET /rules/lists/entries?source=` answers a
+list's matches as last read, compressed when the browser accepts it.
+`GET /rules/match?target=` answers the sets whose lines, lists included, match a
+domain or an address, each with its first matching line.
 
-### Group matching
+The rules window lists the sets in their kept order, which dragging changes,
+each with its entry count; updating the lists and adding a set, from a library
+of common services, blank or from imported rule text, sit at the foot of the
+list. A set opens beside the list with its entries, each with its kind, the
+source it comes from and the other sets that hold it too, an entry another of
+its sources repeats marked; its sources, its own lines and then each list, in an
+order dragging changes; or all of it as rule text with line numbers and
+highlighting that reads classic, mihomo and domain-per-line rules as they are
+pasted, keeping a line it cannot read in place and marked. A domain or address
+typed in the search finds the sets that hold it and marks the entry. A set's way
+opens on the network's topology. The window saves the whole list at once,
+counting the unsaved changes; when the rules changed elsewhere the draft stays
+and saving again replaces them.
 
-A group may take pool nodes besides its members through `match`: nodes from
-one of `origins`, when any are named, of one of `protocols`, when any are named,
-whose display name the `include` and `exclude` name rules keep exactly as a
-source's filter does. An origin is `fleet`, for the fleet's inbounds, or
-`source:<id>`, for one source's nodes, and is checked for its form only. Matched
-nodes follow the members in pool order, each once and never repeating a member,
-and are published like members. A match whose four lists are all empty takes
-no nodes; a disabled group takes none either. Invalid name rules are refused at
-their path under `match` with a source filter's codes.
+## Subscription configuration
 
-### Exit rules and the final exit
+All keys share one subscription configuration. The name sets the download
+filename. The panel suggests a refresh interval of 1, 3, 6, 12, 24, 48 or 72
+hours in the `Profile-Update-Interval` response header. The client decides
+when to refresh. Direct DNS can use AliDNS, DNSPod, Cloudflare, Google or the
+device's resolver. Separate switches send local and private addresses direct
+and block STUN requests. Upgrading keeps the saved choices and their version.
+`GET` and `PUT /subscription/profile` read and replace it at its version, as the
+rules are.
 
-A channel's exit rules are one ordered list, `routes`. Each routes either by a
-rule set of the channel's client, `rule_set_id`, whose rules all take the exit
-rule's exit in the set's order, or by one rule of the channel's own, `rule`.
-Its exit is `direct`, `reject`, a pool node or an enabled group of the channel.
-A disabled exit rule keeps its settings and is not emitted. Generation emits
-the enabled exit rules in order and the final exit, `default_exit`, last; the
-client follows the first rule that matches. An exit that cannot be resolved,
-such as a group without an available candidate, rejects traffic. A channel has
-at most 5000 exit rules with distinct IDs, and its enabled exit rules hold at
-most 20,000 rules, counting every rule of each rule set; more is refused with
-`too_many_rules`. An exit rule naming a rule set that does not exist is refused
-with `rule_set_not_found`, and one naming a rule set of another client with
-`rule_set_client_mismatch`, at `routes[i].rule_set_id`. Loon's native category
-precedence still applies.
+A client's subscription follows the client's table in the routing. It carries
+only the places the table sends traffic to: a fleet node as the inbounds it
+publishes, in a fastest-first group named after the node when it publishes
+several, where the node routes the traffic on by its own table; an imported
+node with the nodes of its source it dials through; and a group as one group of
+its members' nodes in its mode. Lines of a set without a remote list are written
+into the configuration; a set with one is a rule set the client downloads from
+the panel under the key, so the client keeps it current without the panel
+re-rendering. STUN blocking leads, then the local addresses, the table's lines
+in order and the rest of the traffic; lines after the last one that goes
+elsewhere than the rest are left out. Without a table for the client, everything
+goes direct.
 
-A rule that repeats an earlier one, or a remote rule set already emitted, is left
-out, since the earlier one takes all its traffic. A sing-box channel joins rules
-in a row with the same exit into one route rule, which matches when any of its
-domains, suffixes, keywords or IP ranges does, so a large rule set is one rule
-rather than thousands the client tries in turn; a remote rule set stays a rule of
-its own. Mihomo and Loon receive one line per rule.
+The Configuration tab previews the saved file for each client. Use the outline
+to jump to a section, including routing rules. The toolbar has icons for
+Find (Ctrl or Cmd + F), Wrap lines, Fold all, Unfold all and Copy.
+While the page is open, switching clients preserves the position, selection
+and folds for each unchanged file.
+Search and line wrapping carry across clients. The warning beside the client
+opens a list of omitted nodes grouped by reason.
+`GET /subscription/preview?client=` renders the file with the placeholder key
+`KEY` and spends no quota. The Subscription settings dialog marks changed
+fields and enables Save when there are changes. Saving refreshes the preview.
+Clients receive the changes on their next download.
 
-Generation puts a few rules before a channel's own so a subscription does not
-leak what it carries. A sing-box channel first sniffs each connection, so one to
-an address still matches by its domain, answers DNS from its DNS module, rejects
-STUN so WebRTC cannot learn the device's own address, and keeps private
-addresses direct. A mihomo channel first rejects UDP to the STUN ports 3478 and
-19302–19309, since it cannot recognize STUN; Loon's default template turns STUN
-off with `disable-stun`. Every IP rule mihomo and Loon receive, and each mihomo
-remote rule set that is not domain-only, carries `no-resolve`: it matches the
-connection's own address, and the client never resolves a domain locally only to
-test it.
+## Node network
 
-A channel without its own template uses its client's default, which the
-template editor starts from and can restore. Each answers proxied domains with
-fake IPs, so the proxy server resolves them, and reaches the device through a
-TUN that also captures DNS: sing-box resolves the rest through AliDNS over
-HTTPS; mihomo sends its remaining lookups along the rules to Cloudflare and
-Google DNS over HTTPS and resolves node and direct domains through AliDNS and
-DNSPod over HTTPS; Loon prefers AliDNS and DNSPod over HTTPS. The local mixed or
-HTTP proxy listens on 127.0.0.1 only, and no client control API is enabled.
+A managed node enters Network only after it reports an applied configuration
+whose revision and digest match the panel, with a publishable manual proxy
+inbound and a public host or reported IP. A management connection or a private
+inter-node listener alone does not qualify. The same condition governs the
+map, topology, groups, trace and client subscriptions. Imported nodes are
+terminal exits and work even without a managed node.
 
-A node that leaves the pool drops out of every group; an exit rule that names
-it as its exit rejects traffic, and a final exit that names it becomes direct.
-A channel's groups, members and exit rules are stored in their own tables and
-replaced together on each save; the serialized configuration is limited to
-640 KiB.
+The client, each eligible fleet node outside
+a group and each group of fleet nodes has a table: lines tried top to bottom,
+each sending the traffic its rule sets match to one place, and where the rest
+goes. A place is `direct`, which leaves where the traffic is by that place's own
+routing, `reject`, a fleet node, an imported node, or a policy group. A group
+holds fleet nodes or imported nodes, up to 64, and takes the member chosen in
+the client and the first one at a node (`select`) or the fastest (`urltest`); a
+node in a group is reached only through it, and a fleet group's members share
+its table. A unit without a table sends everything direct, so a fleet node
+without one is an exit, and with no routing at all clients go direct. The
+routing holds at most 64 groups and 512 tables of 64 lines each.
 
-### Rule sets
+`GET /routing` reads the effective routing. `PUT /routing` replaces it at its
+version. Each new reference must exist. A table goes to one place once and
+names a set once. A node belongs to one group of its kind. No table
+may send traffic back to its unit through others, which answers 422 with
+`routing_loop`. Tables that send everything direct are dropped. A set or node
+that is gone lets the routing go of it as it is read: a member leaves its group,
+a group without members and a table whose unit is gone go, and traffic for a
+place that is gone is rejected. This includes a missing default destination.
+If the last exit disappears, a key can still download the resulting rejection
+policy. A fresh panel with an empty pool and no such policy still returns 503.
 
-A rule set is a reusable, ordered list of rules for one client, `sing-box`,
-`mihomo` or `loon`; its client never changes. Its name, of at most 128 bytes, is
-unique among that client's rule sets ignoring case; a duplicate is refused at
-`name` with `invalid_or_duplicate_name`. A rule matches a domain (`domain`), a
-domain suffix (`domain_suffix`), a keyword (`domain_keyword`) or an IP range
-(`ip_cidr`), or names a remote rule set (`remote`). Rules are validated for the
-set's client exactly as a channel's own rules are, and a set holds at most 5000
-rules in at most 640 KiB. Changing a set changes every channel that routes by it
-at once. Deleting one deletes the exit rules that route by it, and each channel
-that loses one takes a new `updated_at`, so an edit of that channel begun
-earlier is refused with 412. The list, of one client's rule sets when asked,
-holds each client's sets in their saved order and names the channels whose exit
-rules use each set, in name order. Reads and writes use `updated_at` as the
-`ETag` and `If-Match` version, as sources do.
+When resolving the saved document hides references, the editor also gets
+`unresolved` with the original groups and tables, missing node and rule set IDs,
+and nodes whose host or applied revision cannot currently be verified. The
+editor preserves existing routes to temporarily unavailable nodes while the
+runtime continues to reject traffic to unavailable exits. A cleanup save
+includes the missing IDs in `cleanup`. The panel verifies them again in the
+write transaction. A recovered ID returns 409 even if the routing version
+has stayed the same.
 
-A set also keeps an `icon`, the key of one of the icons the Web application
-draws, `layers` when none is given; a key is a lowercase letter followed by up
-to 31 lowercase letters, digits or hyphens, and any other is refused at `icon`
-with `invalid_icon`. An update without `icon` keeps the current one. A new set
-goes to the end of its client's order. `PUT /subscription/rule-set-order` takes
-a client and every one of its set IDs exactly once and answers 204; a different
-set of IDs means the sets changed since they were read and is refused with 409
-`subscription_rule_sets_changed`. Saving an order changes no set's
-`updated_at`. The rule sets tab shows a dropped set in its new place at once
-and saves the order behind it, outside a search, and the channel exit-rule
-picker lists a client's sets in it and adds the checked ones in that order.
+Each fleet node another fleet node sends traffic to gets a network inbound:
+VLESS with Reality and the `xtls-rprx-vision` flow, on a port from 20000 to
+59999 that its own configuration does not use, borrowing the TLS handshake of
+`www.microsoft.com`, with its own key pair, short ID and user. Saving the first link
+reserves its identity in the routing transaction. Reads never allocate
+listeners. It keeps its port and identity when unused. Other nodes reach it at the
+node's public host, or at its reported public IP without one. A link has no way
+when the fleet node it goes to has neither (`address_unavailable`), sing-box
+cannot dial the imported node (`protocol_unsupported`), or the imported node
+dials through a node of its source the pool does not hold
+(`detour_unavailable`). The panel refuses new invalid links. If a saved
+destination becomes unusable and has no usable group member, that traffic
+is rejected.
 
-A rule list can be edited as Clash classic lines, one per rule in order:
-`DOMAIN`, `DOMAIN-SUFFIX`, `DOMAIN-KEYWORD`, `IP-CIDR` or `IP-CIDR6`, and
-`RULE-SET,name,link[,format[,behavior]]`, whose missing format is inferred from
-the link and whose proxied GitHub link is kept direct and marked accelerated.
-Blank lines, lines starting with `#` or `//`, a YAML list marker and quotes
-around a line are ignored, so a pasted Clash rule list converts directly; a
-trailing `no-resolve`, and a policy name after a match value, are left out with
-a note, because the exit rule sets the exit. A rule-set link may hold commas:
-the link is everything between the name and the trailing format and behavior,
-so every saved rule reads back the same. Other rule types, invalid values,
-formats the client cannot use and repeated rule-set names are listed by line,
-and saving is refused while one remains. Both views colour each part of a
-line the same way: the type, the match value or address, a remote set's name,
-link and format, and the fields a line drops. The entries add one rule, or
-every line of a pasted block that can be read, from the line at their foot,
-and refuse a rule the set already holds. Outside a search, a rule drags into
-another place by its line number, or with F2; the new order is saved with the
-set's other changes. The server's validation remains the final check.
+The panel sends a fleet node its saved configuration with the network's part
+added: the network inbound when another node sends traffic to it, an outbound
+for each place its table sends traffic to, inline rule sets of the sets' lines
+and, before the configuration's own rules, sniffing and the table's lines in
+order for what enters at its published inbounds and its network inbound. A link
+to a fleet node goes to that node's network inbound; an imported node is the
+pool node's own outbound with the detours of its source, and WireGuard nodes
+cannot be reached; a group is a selector of its members that takes the first, or
+a URL test of them. Traffic a line sends direct follows the configuration's own
+routing, and no later line takes its sets. Every tag the network adds starts with
+`sbp:`, which a saved configuration may not use. The panel keeps the editable file and the effective running
+revision separate. The file's `effective_revision_id` describes the next
+manual start or restart.
 
-Remote rule sets store metadata only. Sing-box uses source JSON or binary SRS;
-Mihomo uses YAML, TEXT or MRS with native behavior (MRS excludes classical).
-Loon uses the distinct `loon` format containing native rule statements, not
-Mihomo domain/IP lists. Loon omits `behavior`. Rule-set update intervals are not stored, accepted by the
-rule set or channel API or emitted into client configuration. Refresh belongs to the client:
-[sing-box defaults to one day](https://sing-box.sagernet.org/configuration/rule-set/#update_interval),
-while [Mihomo does not start its periodic provider refresh loop without an interval](https://github.com/MetaCubeX/mihomo/blob/Meta/component/resource/fetcher.go).
-Group health-check intervals are independent and remain configurable.
-Remote names are unique within a rule set and among a channel's own rules,
-including disabled exit rules; comparison is case-sensitive and names must have
-no surrounding whitespace. Mihomo provider keys and sing-box rule-set tags use
-these names verbatim, as do all generated references. Remotes that share a name
-and their effective URL, format and behavior become one provider; a later one
-with the same name but other metadata takes the name with the next free suffix,
-`-2`, `-3` and so on. Loon emits one remote rule per such provider, with the
-policy of the first exit rule that uses it. Sing-box remote sets use an inline `http_client` with
-`detour: direct`, matching the 1.14 configuration format. Loon uses native URL-based remote rules and emits the configured rule-set name
-as `tag` alongside `policy` and `enabled`, escaping quoted values when necessary.
-The editor infers source format from the original URL's case-insensitive path
-extension, ignoring query strings and fragments: Mihomo YAML/YML, TXT/LIST or MRS;
-sing-box JSON or SRS; and Loon LOON/LIST/TXT. Unknown or incompatible extensions
-require manual selection. Manual choices survive reopening the editor and toggling
-GitHub acceleration; changing the original link runs detection again. Detection is
-only a suggestion and does not inspect the remote content or infer rule behavior.
-Switching a channel's client retains its own rules and flags incompatible
-formats for explicit source review; exit rules that route by a rule set of the
-former client are refused until replaced. No format conversion is implied. Loon evaluates local rules
-before remote rules, domain matches before IP matches, and FINAL last; ordering
-within each category is retained. In a Loon channel the editor ends the name of
-an exit rule Loon matches ahead of earlier ones in a warning sign whose tooltip
-names their positions.
-The client fetches the final URL; the panel never fetches, counts, uploads or
-converts rule content. GitHub acceleration unwraps known proxies and prefixes
-eligible original URLs with `https://gh-proxy.com/`, without a GitHub credential.
-The Link field contains a borderless acceleration icon. Clicking it toggles
-supported links; empty or unsupported links receive a Toast explanation instead
-of leaving the action disabled without feedback.
+Saving Network, changing a referenced rule, downloading changed list content
+or changing the pool or a link queues a fresh plan. One pass shares the input
+snapshot and expanded rule sets. The panel replaces only the network portion
+on the applied manual base and compares the resulting revision ID. It checks
+and restarts changed running sing-box cores, receivers before senders, with
+up to four independent operations at once. An unpublished edit stays in the
+editor. A client-only edit changes the next subscription download. It needs
+no core restart.
 
-Per-channel templates contain one complete native base configuration: JSON for
-sing-box, YAML for Mihomo, or Loon's `[General]`, `[Host]` and `[MITM]` sections.
-There is no separate override layer or deep merge with defaults. The panel owns
-nodes, groups, rules, providers and final exits; templates containing these
-reserved fields are rejected. Sing-box's other `route` options are preserved.
-Loon rejects other sections, duplicate sections/keys and malformed lines while
-preserving original comments and values. JSON numeric values and YAML comments
-and scalar values are also preserved. Mihomo YAML exports retain Unicode text,
-including emoji in node names, strategy groups and rule references, as UTF-8
-characters. Literal backslash sequences and required YAML escaping keep their
-original meaning.
+`GET /network` reports `eligible_nodes`, links, inbounds and manual edits
+waiting for restart (`restart_required`). `syncing` and `sync_failed` describe
+automatic application. `pending` maps node IDs to `offline`, `stopped` or
+`failed`. Reconnecting rechecks pending work. Stopped cores stay stopped and
+take the new routing on their next manual start. A failed application is
+recorded in the panel log. Saving routing confirms persistence, and each
+node confirms its own running revision separately.
+`PUT /network/inbounds/{nodeId}` moves an inbound to another port or handshake
+site. A node's settings show its network inbound once it has one.
 
-Defaults are shared by the editor and renderer from the native files in
-`internal/sing-box-panel/subscription/templates`. Besides the fake-IP DNS and
-TUN described above, they set DNS to IPv4 only, keep a local proxy listener
-and enable no MITM. Mihomo sniffs HTTP, TLS and QUIC without overriding the
-request destination; Loon retains local bypass and rejects unsupported UDP.
-The defaults follow the [Mihomo configuration reference](https://wiki.metacubex.one/config/),
-[sing-box DNS reference](https://sing-box.sagernet.org/configuration/dns/), and
-[Loon general configuration reference](https://nsloon.app/docs/General/).
-A missing template uses the same complete default base in both preview entry
-points and public delivery. Existing templates, including explicitly empty bases (`{}` for JSON/YAML,
-empty text for Loon), are never upgraded or replaced automatically. Deleting a
-field removes it; invalid content fails validation instead of loading defaults.
+An upgrade turns the configuration's former entries into the client's table:
+sets clients sent direct or blocked keep doing so, and the rest goes to the
+entry, or to a group named `Entry` of every entry, picked as the configuration
+picked them. The entries' table sends the sets that named a node out of it and
+the rest where the rest went; backups and exceptions are dropped.
 
-Preview diagnostics and request failures appear behind an issue button beside
-the preview title. Previews without diagnostics have no issue indicator; the code area
-contains only generated configuration. Authenticated preview diagnostics identify
-the node by its pool ID, display name and protocol when available, or a fleet
-node's inbound by the fleet node and the inbound's tag, with an input field path.
-The issue list groups them by their localized cause, names each node with the
-place it is about, and links a fleet node to its configuration. Positions refer
-to renderer input, not lines in the generated configuration. An unknown code
-titles its group by the code. The node pool's unpublished fleet nodes use the
-same list. Public diagnostics remain
-positional and never include node identities or configuration values.
+### Topology
 
-The node pool, sources, rule sets, keys, channels and their dialogs show one
-centered empty or initial-loading state with a contextual icon and title inside
-the relevant content area. Loading does not show
-an empty-state message simultaneously; refreshes retain available data. Rule-order
-explanations do not occupy a separate banner above the editor.
+The React Flow canvas opens on saved routes arranged by hop from the client. With
+no routes the sheet starts empty and traffic goes direct. The node library on
+the left separates cards on the canvas from those available to add. Within
+each section, servers mark managed nodes and globes mark imported exits.
+Direct, reject and new group actions sit below the search. On a phone the
+library opens on demand. Drag a card onto the sheet or tap its name to place
+it. Picking a node or group already on the sheet locates it. The library
+header shows sync progress and pending work. Open it to see why a change
+has not applied and locate any affected card or group on the sheet. Card
+positions stay in the Network window across map and topology switches. Placing
+or moving a card alone leaves the routing unchanged.
 
-Both preview entry points use the same
-renderer; an unapplied template draft can intentionally differ from the saved
-channel. After Apply, the toolbar preview uses that same draft.
+Drag from a card's output to a destination, or tap the output and then the
+destination. Choose a rule set or the rest of the traffic to finish the line.
+Each source has its own direct and reject exits. Sets going to the same
+destination share a line. Above the line, a label shows the first set's icon and name, a count
+of additional sets, and a separate suffix when other traffic also uses that
+destination. Select the label to see every set. Each incoming line has its own arrow. Drag its end
+to change the destination. Drop its label on another label from the same
+source to change the order in which it tries its lines. Moving the cards
+preserves that order and the icons on the lines. A card's panel shows members, incoming traffic with its
+rule names and outgoing lines in match order. Add members and outgoing lines
+from their section headings. A line opens with its sets and entry counts,
+destination and order. Add sets from the matching rules heading.
+When a set shares entries with one on
+an earlier line to another destination, the panel counts the entries the
+earlier line takes.
 
-In the template dialog, Validate and Preview send the current draft without
-persisting it. Validate is available again after every request, including
-failures; editing is locked only while that request is pending. Apply closes the
-dialog and updates the channel draft, including unfinished content. Save changes
-is the sole persistence action: it previews the exact proposed policy, then
-saves with the channel's `updated_at`. Validation errors and revision conflicts retain
-the draft. Cancelling the template dialog leaves the channel draft unchanged.
-Switching output client with an existing template explicitly replaces it with
-the target client's seed in the draft; cancelling settings preserves the old
-format and template. Without a template, switching leaves it absent.
+The toolbar sits at the bottom of the canvas. In **Select** (V), click a
+card or line to inspect it and highlight its path. Drag across empty space to
+select a region. Drag with the middle mouse button to pan, or switch to
+**Pan** (H) to pan with the left button even over cards and lines.
+Use **Multi-select** or Shift-, Ctrl- or Command-click individual cards and
+lines to add or remove them from the selection. Ctrl/Command+A selects all cards.
+Drag the selected cards together or use the toolbar to fit, align, distribute
+or clear the selection. On phones these actions take the place of zoom.
+**More** keeps the canvas actions available and lists **Remove selection**
+last. Delete or Backspace also removes the selection from the draft,
+including links to removed cards. The underlying nodes stay in the library.
+Escape clears the selection. Ctrl/Command+Z undoes a batch in one step,
+and adding Shift redoes it.
 
-The Web client validates every channel draft with the native renderer before
-saving; a failed preview never falls back to an unvalidated save.
+Create a group in the library and add members in its panel or drag nodes of
+one kind onto it. To form a group from several cards, select nodes of the same
+kind and choose **More** → **Create group from selection**. A new or empty group can inherit one member's
+routing table. Resolve conflicting tables before grouping. A group needs at
+least one member before saving.
 
-New Loon channels support
-the same editing workflow as sing-box and Mihomo, even without a saved template.
+**Clean up canvas** removes isolated cards and references that the panel has
+confirmed are invalid. A managed route with its own incoming proxy remains
+valid even when the client cannot reach it. Offline nodes and temporarily
+unverified inbounds retain their links. Cleanup removes missing members and
+rule sets, drops empty groups and preserves rejection for lost destinations.
+When it affects routing, review the counts and confirm to stage the change.
+Placement, grouping, routing and cleanup share one undo history. Layout and
+loose cards stay local to the Network window.
 
-Templates of every format are checked for structure and reserved fields; client
-runtime validation remains the subscriber's responsibility. Diagnostics report field paths and fixed error codes without
-reflecting submitted secrets.
+The strip's search traces a domain or address or finds a node or group by
+name. Opening a set from Rules follows its path. **Apply changes** appears
+when routing or groups differ from the saved version. It saves these edits
+together and queues the network update. If routing changed elsewhere, the
+draft stays open and applying again replaces the newer routing.
 
-Authenticated preview can validate an unsaved draft with an empty pool
-before any node exists. Public delivery retains its source
-availability and authorization checks. Both use the same renderer. JSON preview
-responses preserve the existing byte/Base64 contract; the Web adapter decodes
-before display/copy.
+### Places, traces and link measurements
 
-Node detail JSON displays credentials directly and copies the complete displayed
-JSON. A source node's `detour` names another node of the same source by its
-name there; a channel publishes it under that node's display name when it
-publishes that node too.
+The network window shows the network on a map and as a topology. It places each
+fleet node at its reported public IP, or at its public host without one; each
+imported node the routing sends traffic to at its server; and each key at the address it last downloaded the
+subscription from. Zoom in to separate nearby places. Nodes and users at
+identical coordinates keep a shared marker. Select a single marker to open
+its details. Hover over a group to preview names and state dots by city or
+select it to keep the list open. Places come from DB-IP's free City Lite and ASN Lite
+databases (CC BY 4.0), which the panel downloads into `geo` in its data
+directory: it looks every hour, takes a month's release once it is out, falls
+back to the previous month's while nothing is held, keeps what it holds when a
+download fails, and tries again after six hours. A failed download is recorded
+as an operation. Private addresses are not placed, and host names are resolved
+by the panel and kept for an hour. Place names in detail panels link to DB-IP.
+Select an AS number in the network details to open its public BGP routing
+information on [peer.as](https://peer.as/AS11172). The panel's link measurements
+show latency and reachability between specific nodes.
+`GET /network/places` answers the places and the databases' state. The optional
+`exits` parameter takes up to 128 comma-separated IDs to locate imported exits
+used in a draft. This returns only matching pool nodes, once each, without keys.
+
+The map draws links between nodes. A short loop represents links whose ends
+share a marker. Select a line or loop to inspect the link, choosing a node
+pair if several share the line. Magenta arrows show reported upload towards
+the exit and cyan arrows show download back to the entry. A direction with
+no reported traffic has no arrow. A key's last download location supplies
+no traffic measurement.
+
+Switch to Topology to inspect the selected link's rules or to see client,
+direct and reject policies. Selecting a group or an inter-node line in
+Topology highlights the corresponding nodes and links on the map.
+
+The map previews the current topology draft until it is saved or discarded.
+Undo and redo update the preview. Dotted lines show proposed hops with no
+reported link. Only matching source and destination pairs retain their
+measurements. Previewing a path leaves the running configuration unchanged.
+
+`GET /network/trace?target=` takes a domain or an address and answers the sets
+that match it, the destination as the panel resolves it, and each step from the
+client: the unit, the set of the line that takes it, none for the rest, and
+where it goes, until it reaches a place without a table. While previewing a
+draft, both views follow the matched sets through the draft's tables.
+The panel's resolver
+may answer otherwise than the one where the traffic leaves.
+
+Every 30 seconds a node measures the nodes its applied configuration sends
+traffic to: each `sbp:` outbound it dials over TCP itself gets four TCP
+connections, and the node reports how many opened and the median time they
+took. Nodes reached over UDP, with a QUIC transport or through another outbound
+are not measured. The panel keeps each node's latest round in memory, marks it
+stale once three rounds pass without a newer one, and has none after it restarts
+until the nodes report again. `GET /network/probes` answers the latest rounds;
+a link whose current round opened nothing is shown as broken. The panel also
+sums each link's rounds into five-minute buckets and keeps a day of them in
+memory, which a restart loses; `GET /network/probes/history` answers one link's
+buckets and the link's panel draws them as its last 24 hours. A link's live
+traffic is its fleet node's `live_sample.links` rate for the node it goes to, so
+it follows that node's sampling, every ten seconds unless its own metrics are
+viewed.
+
+`GET /network/route` traces one way of a link hop by hop. Out, the link's fleet
+node traces to the server its outbound dials, which an imported node reached
+through another outbound has none of; back, a fleet node at the far end traces
+to the near one's host. The node sends UDP datagrams with each time to live up to 30, three each
+and all at once, and reads the ICMP errors they draw from its sockets' error
+queues, which needs no privilege but only Linux offers; a node elsewhere
+answers `route_trace_unsupported`. The panel places every hop that answered and
+names the network most hops belong to as the link's carrier.
 
 ## Target renderers
 
@@ -674,7 +638,7 @@ The cross-format renderers convert only their explicit current contracts:
 Unsupported types, transports, TLS shapes, networks, dependencies, or options
 are omitted with stable positional diagnostics, as is a node whose display name
 the client cannot publish, such as one Loon cannot take as a policy name, with
-`invalid_metadata`; one node never fails the whole channel. Loon TLS output preserves the
+`invalid_metadata`; one node never fails the whole subscription. Loon TLS output preserves the
 ordered ALPN list using a quoted comma-separated value, including AnyTLS. A single
 identifier containing a comma, line break, NUL or surrounding whitespace is
 rejected rather than changed during conversion. Renderers never infer a field
@@ -687,13 +651,11 @@ silently dropping transport, security or routing semantics. The previous source
 version remains active. Sing-box native nodes preserve their original supported
 options; unsupported cross-format nodes produce diagnostics.
 
-## Core and panel log views
+## Core log view
 
-A node's **logs** window has three tabs in this order, kept in the address:
-**Events** (`#logs-events`, where it opens), **Runtime states**
-(`#logs-states`) and **Core log** (`#logs-core`). **Core log** shows sanitized sing-box output,
+A node's **logs** window shows its core log: sanitized sing-box output,
 with a muted timestamp and the entire remaining message colored by TRACE,
-DEBUG, INFO, WARN, ERROR, FATAL or PANIC. Its toolbar follows the tabs with the
+DEBUG, INFO, WARN, ERROR, FATAL or PANIC. Its toolbar holds the
 connection state, a file selector, a level filter, a search and controls for live
 updates, scrolling to the bottom, clearing saved output, and deleting a
 historical file. Pausing freezes the selected file and disconnects the browser stream;
@@ -711,19 +673,8 @@ clearing the display. Readers send the file generation with their cursor, so a
 clear in another browser resets the display on the next chunk or after resuming.
 Historical deletion requires confirmation, removes only the
 selected managed file, and returns the view to the latest remaining file.
-**Events** lists the panel log's entries about the node, such as the
-operations on it and its connections, filtered by level, with a Clear action
-that deletes only those entries. **Runtime states** lists the node's runtime
-transitions, filtered by state. A node overview's recent activity opens the
-events tab.
-
-The panel's **logs** window lists only the panel's own log: sanitized
-operation outcomes and panel and security events about no node, filtered by
-level, with a Clear action that deletes only those entries. Both Clear actions
-are described under [Durable logs](#durable-logs). Rows use their API log level
-for both presentation and filtering. Retry an unsuccessful
-action from its original control; old payloads and temporary uploads are never
-replayed.
+Retry an unsuccessful action from its original control; old payloads and
+temporary uploads are never replayed.
 
 `/api/v1/nodes/{nodeId}/core/logs/files`, `/api/v1/nodes/{nodeId}/core/logs/content` and
 `/api/v1/nodes/{nodeId}/core/logs/stream` expose only the node's managed file names and
@@ -736,10 +687,10 @@ Disabled output is not followed; symbolic-link files and capture-directory loops
 are rejected. On child exit, pending output is drained and its final partial
 line is flushed before completion is reported.
 
-Relative `log.output` paths resolve from the node's `<data-dir>/runtime`, the child process's
-working directory, rather than from the saved configuration's directory. For
-example, `box.log` resolves to `<data-dir>/runtime/box.log`. Absolute paths remain
-absolute. The native process must be able to write the destination and the node
+Relative `log.output` paths resolve from the child process's working directory,
+`<data-dir>/runtime/resources`. For example, `box.log` resolves to
+`<data-dir>/runtime/resources/box.log`. Absolute paths must stay inside the
+same directory. The native process must be able to write the destination and the node
 service must be able to read it. Saving a new path takes effect on the next Start/Restart.
 The follower checks for new bytes every 250 ms; it does not import bytes already
 present when following begins. The original output file remains under the
@@ -753,7 +704,7 @@ authentication and the usual CSRF token for cookie sessions. The file list's
 only shows deletion for eligible files; the server rechecks the date and rejects
 all of today's segments with `409 core_log_current`, even after size rotation.
 Invalid names and non-regular files are rejected; missing files return 404.
-Deletion outcomes are recorded as panel activity.
+Deletion outcomes are written to the panel's service output.
 
 `DELETE /api/v1/nodes/{nodeId}/core/logs/content?file=<managed-name>` clears the selected
 capture's contents with the same authentication, CSRF and file validation as
@@ -761,8 +712,8 @@ deletion, but permits today's files. It truncates in place so append writers
 continue normally. Clients must discard pending reads and streams before this
 request and restart from offset zero after success; pre-clear byte cursors are
 invalid. New output may already exist when the response arrives. Clearing
-outcomes are recorded as panel activity; database events and native output are
-not cleared by this endpoint.
+outcomes are written to the panel's service output; native output is not
+cleared by this endpoint.
 
 Read and stream chunks include an opaque `generation`; send it alongside
 `next_offset` in subsequent requests. A clear changes that file's generation,
@@ -798,16 +749,15 @@ when necessary. The active file is retained while within the date window. Lines 
 chunks are bounded; ANSI sequences and known credentials
 are sanitized. The browser resumes from the received cursor, freezes the selected
 file while paused and polls for rotation. Streaming uses write deadlines and
-closes within a minute to reauthenticate on reconnect. `/api/v1/logs/panel`
-lists the panel log and `/api/v1/fleet/runtime/history` the runtime states.
+closes within a minute to reauthenticate on reconnect.
 Each initial file read loads the last 64 KiB; the browser retains at most 2,000
 lines and searches/filters only this buffer. File lists refresh every 10 seconds
 without overlapping requests and refresh when the page becomes visible again;
 the output stream checks for appended content every second, with one read of
 the file for all its streams, and sends only new output, with a heartbeat
 comment every ten seconds. Core capture
-retention applies only to sing-box capture files; the panel log and runtime
-states are described under [Durable logs](#durable-logs).
+retention applies only to sing-box capture files; runtime history is described
+under [Panel events and runtime history](#panel-events-and-runtime-history).
 The toolbar heads the card above the output and stays while the output is
 empty, including when search and level filters match nothing. Its status dot
 takes the success color while live; its tooltip and the pause/resume icon name
@@ -817,106 +767,41 @@ deletion also requires confirmation. Clearing while paused preserves that
 state; the empty output says it was cleared, and the live-updates control
 resumes streaming.
 
-The panel log and runtime states lists support `offset` with
-`limit` for numbered pages and return `total` before pagination. Totals include
-the active filters. Counts and rows come from one database snapshot;
-live inserts or deletions may shift rows between requests. The panel log
-also takes the `before_time` and `before_id` cursors, which cannot be
-combined with `offset`.
-The Web footer supports direct page entry and 5, 10, or 50 items per page.
+## Panel events and runtime history
 
-### Panel log details and search
+The panel keeps no log of its own. It writes its events, operation outcomes and
+panel, core and security events, to its service output: the terminal of
+`server start`, or the journal when it runs under systemd, read with
+`journalctl -u sing-box-panel` (`--user-unit` for a user service). A text line
+holds the time, the level, the message and the event's context as sorted
+`key=value` pairs; `--format json` or `jsonl` writes each event as one object
+with its `code` and `metadata`. A node writes its own events to its service output the
+same way. The panel deletes a `logs.db` left by an earlier version when it
+starts.
 
-The log tab uses three single-line columns: occurrence time, level and event
-summary, which marks security events. The runtime states tab uses occurrence
-time, state and reason. A line opens its details from anywhere on it, and each
-table is one Tab stop whose arrow keys move between lines. Known events and
-reasons have Chinese and English names; the original message remains available
-in the collapsible JSON record. Process IDs and other context are available in
-details.
-Long lines are truncated in the list and readable in full on hover and in details.
-The modal contains the event identifiers, precise local time and timezone,
-recorded context and collapsible JSON. Basic information and
-context appear side by side on desktop and stack on narrow screens. Copy log copies the
-complete sanitized API record. Refreshing the list does not replace the record
-being inspected.
+Events carry only bounded, sanitized metadata. Runtime controls and core-log
+clear and delete actions record bounded target identifiers and `duration_ms`.
+Failure events include `error_code` and a safe description from known error
+categories; arbitrary wrapped errors and request bodies are never written. Core
+configuration checks, health checks, version mismatches and termination
+failures have distinct error codes. Core catalog refreshes and downloads record
+their failure code, such as `catalog_timeout` or `download_http_status`, with
+any HTTP status. Start and restart events keep the activation bundle selected
+during the check phase, including when execution subsequently fails.
+Configuration bytes, subscription bodies, token plaintext, URL credentials and
+known secret fields never appear in an event.
 
-`GET /api/v1/logs/panel` accepts `search_codes`, a comma-separated list of up to
-256 exact codes (each at most 128 ASCII characters matching `[a-z][a-z0-9_.-]*`).
-The complete encoded query may be up to 128 KiB, including percent-escaped codes
-and other filters; other endpoints retain their own query limits.
-`GET /api/v1/fleet/runtime/history` takes the same `search_codes` as exact
-reasons, ORed with `search`, which matches part of a node's name or of a reason.
-These alternatives are ORed with the case-insensitive original message/code
-`search`, then intersected with level and time filters. Totals, cursors and offsets
-use the same match conditions. The Web client finds code alternatives from both
-Chinese and English event names, regardless of the current interface language.
-Omitting `search_codes` preserves the original text-search behavior.
-`node_id` (at most 128 bytes) keeps only the entries recorded for that node,
-which a node's events tab lists, and `scope=panel` keeps only the panel's own.
-
-A runtime state carries only recorded public evidence: `pid`,
-`process_started_at`, `generation`, `activation_bundle_id`, and `uncertain_since`
-when available. Internal process identity tokens are excluded. Runtime controls
-and core-log clear/delete actions also record bounded target identifiers and
-`duration_ms`. Failure events include `error_code` and a safe description from
-known error categories; arbitrary wrapped errors and request bodies are not
-persisted. Core configuration checks, health checks, version mismatches and
-termination failures have distinct error codes and localized descriptions.
-Core catalog refreshes and downloads record their failure code, such as
-`catalog_timeout` or `download_http_status`, with any HTTP status.
-Start/restart operation logs retain the activation bundle selected during the
-check phase, including when execution subsequently fails. All operation context
-still passes through the durable log sanitizer.
-Historical events without additional context remain readable and explicitly show
-that no extra context was recorded; current runtime state is not used to fill
-historical gaps. The log list follows each event with what its context records,
-as far as one line holds: the failure's localized reason (its code where none is
-known), the node by its current name, the version, file, address, attempt,
-counts, freed size and duration; the details keep every field as recorded.
-
-## Durable logs
-
-The Web logs pages and authenticated API expose bounded, sanitized metadata for
-panel, core, and security events. Use the Web UI to inspect stored events;
-`server start` also streams panel events in its terminal and `systemd logs`
-reads the service journal.
-
-`GET /api/v1/logs/stream` is a durable server-sent event stream and accepts
-`Last-Event-ID` for reconnection. Like the other streams it ends within a
-minute with a `control` event of type `reconnect`, so a client reconnects and
-authenticates again; `Last-Event-ID` resumes it after the last entry it
-received. Each write has its own deadline. The stream reads new entries when
-the panel records one, at most twice a second, and every five seconds for the
-entries another process, such as the command line, records.
-
-The panel log is stored in `logs.db` beside `panel.db` and is kept until it is
-cleared. An entry is about a node when its metadata names the node's
-`node_id`; the other entries are the panel's own. `GET /api/v1/logs/panel`,
-`GET /api/v1/logs/usage` and `DELETE /api/v1/logs` take `scope=panel` for the
-panel's own entries or `node_id` for one node's, never both. The panel logs
-window's Clear action sends `scope=panel` and a node's events tab sends its
-`node_id`; `DELETE /api/v1/logs` deletes the entries its filters select (it
-also takes `source` and `before`), then rewrites `logs.db` and empties its
-write-ahead log so the space returns to the file system, and records one
-`logs.cleared` entry with the number deleted and the bytes freed, about the
-node when it cleared one node's entries. The confirmation shows how many
-entries the scope holds and what the whole log takes on disk, from
-`GET /api/v1/logs/usage`; the toast after it reports what clearing freed.
-Clearing locks only the log database and never touches runtime states.
-
-Each node's runtime history follows `nodes.runtime_history_retention_days`
-(1–3650 days, 90 by default). The retention pass that also removes expired raw
-traffic samples deletes older transitions during startup, every 24 hours and
-after a settings save; it keeps the newest runtime transition of each node
-instance, which gives the state a timeline starts in and where the node's next
-session resumes its history. A node's runtime states tab clears its history
-with `DELETE /api/v1/nodes/{nodeId}/core/runtime/history`, which keeps the
-same newest transition of each instance, records one
-`runtime.history.cleared` entry about the node with the number deleted and
-leaves the panel log alone. Configuration bytes, subscription bodies, token
-plaintext, URL credentials, and known secret fields are not stored as log
-payloads.
+A runtime transition carries only recorded public evidence: `pid`,
+`process_started_at`, `generation`, `activation_bundle_id`, and
+`uncertain_since` when available; internal process identity tokens are
+excluded. `GET /api/v1/nodes/{nodeId}/core/runtime/history` reads a node's
+transitions, which the overview's runtime timeline draws. Each node's runtime
+history follows `nodes.runtime_history_retention_days` (1–3650 days, 90 by
+default). The retention pass that also removes expired raw traffic samples
+deletes older transitions during startup, every 24 hours and after a settings
+save; it keeps the newest runtime transition of each node instance, which gives
+the state a timeline starts in and where the node's next session resumes its
+history.
 
 ## Dashboard delivery and host metrics
 
@@ -942,7 +827,12 @@ otherwise. A first sample, process change, decrease, or interval over fifteen
 seconds has no rate. The node reads its counters and reports on separate
 clocks, so it may report one reading twice: the repeat changes nothing. A
 sample without traffic hides the live sample until the next reading, whose rate
-still spans the gap. Existing cumulative fields remain available; the bundled Web client
+still spans the gap. Its `links` give the same interval's rate to each node the
+network sends traffic to: every second the node adds what each open connection moved since its last
+reading to the outbound that dials it, the first of the connection's chain, and
+reports the outbounds tagged `sbp:` by that node's ID. Those counts start at the node's
+first reading of the process and miss what a connection moved between its last
+reading and closing, so they serve live rates only. Existing cumulative fields remain available; the bundled Web client
 uses the new rate fields directly. Live samples do not enter the persisted accounting totals.
 Collector availability and historical sampling quality remain separate from
 recorded period usage. Snapshots use narrow runtime
@@ -989,7 +879,7 @@ recorded since reach; a refresh reads just those and keeps the other closed
 buckets, and removing samples or transitions, by retention or with the node,
 makes the next refresh read every bucket. A node's projection is dropped a
 minute after its last viewer leaves. Each event also carries the runtime transitions,
-its two most recent activity records and `persisted_through`. Both metric ranges and that accepted
+and `persisted_through`. Both metric ranges and that accepted
 sample watermark come from one database read transaction. The watermark replaces
 overlapping connection-chart tails when history catches up. Live tails are bounded to 120
 seconds and break at missing samples, process changes, counter regression
@@ -1236,11 +1126,10 @@ traffic API. Metrics and traffic periods have no CLI command group.
 
 ## Management surfaces
 
-The Web interface exposes rule sets, the node pool, sources, channels and keys.
-Use the Web UI for these management tasks or the authenticated HTTP API for
-automation.
-OpenAPI also provides user profiles and their node grants. Runtime operations and traffic evidence retain
-their authenticated management contracts. The
+The Web interface exposes the nodes and their sources, the rules, the
+subscription configuration and keys. Use the Web UI for these management tasks
+or the authenticated HTTP API for automation. Runtime operations and traffic
+evidence retain their authenticated management contracts. The
 browser core import uses bounded multipart upload and a private staging
 directory; it never asks a browser to submit a server-local path.
 

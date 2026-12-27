@@ -3,8 +3,7 @@
 // Package systemd implements the Linux systemd lifecycle of one service:
 // the panel's or a node's. A Definition names the service, supplies its
 // audited templates and the state that identifies an installation, and the
-// Manager installs, controls, inspects and removes the unit, its dedicated
-// system account and that account's ownership of the service's files.
+// Manager installs, controls, inspects and removes the unit.
 package systemd
 
 import (
@@ -56,15 +55,11 @@ const (
 // identifies an installation: it is the value of StateFlag in the unit's
 // ExecStart, and in system scope it is SystemStatePath.
 type Definition[T any] struct {
-	// Name names the unit (Name.service), the system account and its group,
-	// the sysusers and tmpfiles declarations, the executable, the default
-	// system data directory and the runtime directory.
+	// Name is the executable and service name.
 	Name string
-	// AccountDescription is the account comment in the sysusers template.
-	AccountDescription string
-	// SystemUnit, Sysusers and Tmpfiles are the audited system templates;
-	// UserUnit is the user template, nil for a service without user scope.
-	SystemUnit, UserUnit, Sysusers, Tmpfiles []byte
+	// AccountDescription identifies the previous installer's dedicated account during migration.
+	AccountDescription   string
+	SystemUnit, UserUnit []byte
 	// SystemStatePath is the state path of a system installation.
 	SystemStatePath string
 	// StateFlag and StateShortFlag name the ExecStart flag that carries the
@@ -90,6 +85,8 @@ type Definition[T any] struct {
 	// and remove those that carry the installation's mark, in this order,
 	// so a path unit listed first starts nothing more.
 	RetiredUnits []string
+	// BeforeRemoval releases host resources after a managed system unit is stopped.
+	BeforeRemoval func(ctx context.Context, statePath string) error
 }
 
 // RestartExitStatus is the exit status with which a service asks systemd to
@@ -138,17 +135,14 @@ type State[T any] interface {
 	// created nothing.
 	Prepare(ctx context.Context, statePath, dataDir string, now bool) (*T, error)
 	// Owned lists the state paths besides the data directory that the system
-	// account owns.
+	// service owns.
 	Owned(statePath string) []OwnedPath
-	// Retained lists directories besides the data directories whose
-	// ownership returns to root when the account is removed.
-	Retained(statePath string) ([]string, error)
 	// Lock excludes the service's state writers while ownership moves; it
 	// returns nil when the service has none.
 	Lock(ctx context.Context, statePath string) (io.Closer, error)
 }
 
-// OwnedPath is a state path the system account owns.
+// OwnedPath describes a private settings path.
 type OwnedPath struct {
 	Path string
 	Mode os.FileMode
@@ -184,7 +178,6 @@ type Service[T any] interface {
 	Uninstall(context.Context, UninstallRequest) (UninstallResult, error)
 	Status(context.Context, Scope) (Status, error)
 	Control(context.Context, Scope, Action) (ControlResult[T], error)
-	Logs(context.Context, LogsRequest) (LogsResult, error)
 }
 
 type FileStatus struct {
@@ -281,25 +274,18 @@ type InstallResult[T any] struct {
 }
 
 type UninstallRequest struct {
-	Scope    Scope `json:"scope"`
-	Force    bool  `json:"force"`
-	KeepUser bool  `json:"keep_user"`
+	Scope Scope `json:"scope"`
+	Force bool  `json:"force"`
 }
 
 type UninstallResult struct {
-	Scope            Scope    `json:"scope"`
-	Unit             string   `json:"unit"`
-	RemovedPaths     []string `json:"removed_paths"`
-	Stopped          bool     `json:"stopped"`
-	Disabled         bool     `json:"disabled"`
-	ConfigRetained   bool     `json:"config_retained"`
-	DataRetained     bool     `json:"data_retained"`
-	AccountInspected bool     `json:"account_inspected"`
-	AccountRetained  bool     `json:"account_retained"`
-	GroupRetained    bool     `json:"group_retained"`
-	AccountRemoved   bool     `json:"account_removed"`
-	GroupRemoved     bool     `json:"group_removed"`
-	AccountNote      string   `json:"account_note,omitempty"`
+	Scope          Scope    `json:"scope"`
+	Unit           string   `json:"unit"`
+	RemovedPaths   []string `json:"removed_paths"`
+	Stopped        bool     `json:"stopped"`
+	Disabled       bool     `json:"disabled"`
+	ConfigRetained bool     `json:"config_retained"`
+	DataRetained   bool     `json:"data_retained"`
 }
 
 // Status is systemd's own view of the unit plus one fact read from disk.
@@ -330,20 +316,6 @@ type ControlResult[T any] struct {
 	Scope   Scope  `json:"scope"`
 	Unit    string `json:"unit"`
 	Action  Action `json:"action"`
-}
-
-type LogsRequest struct {
-	Scope Scope  `json:"scope"`
-	Lines int    `json:"lines"`
-	Since string `json:"since,omitempty"`
-}
-
-type LogsResult struct {
-	Scope Scope  `json:"scope"`
-	Unit  string `json:"unit"`
-	Lines int    `json:"lines"`
-	Since string `json:"since,omitempty"`
-	Text  string `json:"text"`
 }
 
 type CommandError struct {

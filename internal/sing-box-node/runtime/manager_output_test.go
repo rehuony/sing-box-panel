@@ -5,6 +5,7 @@ package runtime
 import (
 	"bytes"
 	"io"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestManagerOwnsConfiguredOutputForChildLifetime(t *testing.T) {
 	observations := 0
 	manager := newTestManagerWithOptions(t, Options{RuntimeDir: fixture.runtimeDir, Executor: executor, Clock: newFakeClock(), Probe: immediateProbe(), ObserveOutput: func(config []byte, dir string) (io.Closer, error) {
 		observations++
-		if !bytes.Equal(config, fixture.bundle.StartupConfig) || dir != fixture.runtimeDir {
+		if !bytes.Equal(config, fixture.bundle.StartupConfig) || dir != filepath.Join(fixture.runtimeDir, "resources") {
 			t.Error("observer did not receive exact runtime inputs")
 		}
 		return handle, nil

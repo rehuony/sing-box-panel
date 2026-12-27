@@ -21,7 +21,7 @@ describe('panel commands', () => {
   it('reads verbs, numbers and their arguments', () => {
     expect(parseCommand('  ')).toBeNull();
     expect(parseCommand('2')).toEqual({ kind: 'window', position: 2 });
-    expect(parseCommand('OPEN logs')).toEqual({ kind: 'open', window: 'logs' });
+    expect(parseCommand('OPEN settings')).toEqual({ kind: 'open', window: 'settings' });
     expect(parseCommand('open overview')).toEqual({ kind: 'usage', verb: 'open' });
     expect(parseCommand('goto "Tokyo edge" configuration')).toEqual({ kind: 'goto', node: 'Tokyo edge', window: 'configuration' });
     expect(parseCommand('goto hk-1')).toEqual({ kind: 'goto', node: 'hk-1' });
@@ -57,7 +57,7 @@ describe('panel commands', () => {
     const names = (words: string[], index: number) =>
       commandCompletions(words, index, { describe, items: fleet, verbs }).map(entry => entry.name);
     expect(names([''], 0)).toEqual(['goto', 'open']);
-    expect(names(['open', ''], 1)).toEqual(['nodes', 'subscriptions', 'logs', 'settings']);
+    expect(names(['open', ''], 1)).toEqual(['nodes', 'rules', 'network', 'subscriptions', 'settings']);
     expect(names(['goto', ''], 1)).toEqual(['hk-1', 'hk-2', 'Tokyo edge', 'us-1']);
     expect(names(['goto', 'hk-1', ''], 2)).toEqual(['overview', 'cores', 'configuration', 'logs', 'settings']);
     expect(names(['restart', ''], 1)).toEqual(['all', 'tag:hk', 'tag:jp', 'tag:premium', 'hk-1', 'hk-2', 'Tokyo edge', 'us-1']);
@@ -67,6 +67,7 @@ describe('panel commands', () => {
   it('names the scope and window of a path', () => {
     expect(scopeOf('/nodes')).toEqual({ kind: 'fleet', window: 'nodes' });
     expect(scopeOf('/settings')).toEqual({ kind: 'fleet', window: 'settings' });
+    expect(scopeOf('/settings/service')).toEqual({ kind: 'fleet', window: 'settings' });
     expect(scopeOf('/missing')).toEqual({ kind: 'fleet', window: null });
     expect(scopeOf('/nodes/node%20a')).toEqual({ kind: 'node', nodeId: 'node a', window: 'overview' });
     expect(scopeOf('/nodes/a/configuration')).toEqual({ kind: 'node', nodeId: 'a', window: 'configuration' });

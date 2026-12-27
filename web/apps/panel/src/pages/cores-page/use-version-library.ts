@@ -6,6 +6,7 @@ import type { RuntimeStatus } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
+import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { useOptionalSharedTelemetry } from '@/components/node-workspace';
 import { nodePlatform, useCurrentNode } from '@/stores/current-node.store';
 
@@ -27,6 +28,9 @@ export function useVersionLibrary() {
   const platform = nodePlatform(useCurrentNode());
   const installed = useQuery(queries.installed(client, platform));
   const catalog = useQuery(queries.catalog(client, platform));
+  const platformKey = `${platform?.os}/${platform?.arch}`;
+  const installedError = useHeldQueryError(installed, `${client.nodeID}:${platformKey}`);
+  const catalogError = useHeldQueryError(catalog, platformKey);
   const readRuntime = useCallback(async (signal: AbortSignal) => {
     const previous = latestRuntimeRef.current;
     try {
@@ -71,8 +75,8 @@ export function useVersionLibrary() {
     runtime: telemetry?.runtimeStatus ?? runtime,
     installedLoading: installed.isFetching,
     catalogLoading: catalog.isFetching,
-    error: installed.error ?? runtimeError,
-    catalogError: refreshError ?? catalog.error,
+    error: installedError ?? runtimeError,
+    catalogError: refreshError ?? catalogError,
     refreshInstalled,
     refreshCatalog,
   };

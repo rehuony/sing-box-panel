@@ -4,7 +4,7 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { listInstalledCoreArtifacts } from '@/utils/installed-core-artifacts';
 
-import type { ApiClient, FleetStatus, SystemStatus } from './api-client';
+import type { ApiClient, FleetStatus, NetworkPlaces, SystemStatus } from './api-client';
 
 import { ApiRequestError } from './api-client';
 
@@ -40,6 +40,16 @@ export const queries = {
   }),
   // Kept between visits so the settings window opens on what was last read while it reads again.
   nodeSettings: (client: ApiClient) => queryOptions({ queryKey: ['nodeSettings', client.nodeID], queryFn: ({ signal }) => client.getNodeSettings(signal), staleTime: 0, refetchOnWindowFocus: false }),
+  hostNetwork: (client: ApiClient) => queryOptions({
+    queryKey: ['hostNetwork', client.nodeID], queryFn: ({ signal }) => client.getHostNetwork(signal),
+    staleTime: 0, retry: false, refetchInterval: ({ state }) => {
+      if (!state.data) return false;
+      if (state.data.pending) return 3000;
+      if (state.error || !state.data.online) return 5000;
+      return 15_000;
+    },
+  }),
+  systemStatus: (client: ApiClient) => queryOptions({ queryKey: ['systemStatus'], queryFn: ({ signal }) => client.getSystemStatus(signal), staleTime: 0 }),
   systemUpdate: (client: ApiClient) => queryOptions({ queryKey: ['systemUpdate'], queryFn: ({ signal }) => client.getSystemUpdate(signal), staleTime: 0 }),
   panelBackups: (client: ApiClient) => queryOptions({ queryKey: ['panelBackups'], queryFn: ({ signal }) => client.listPanelBackups(signal), staleTime: 0 }),
   // Node-scoped reads carry the node in their key, so nodes never share data.
@@ -84,18 +94,49 @@ export const queries = {
   }),
   /** The subscription node pool in its saved order. */
   nodes: (client: ApiClient) => queryOptions({ queryKey: ['nodes'], queryFn: ({ signal }) => client.listSubscriptionNodes(signal), staleTime: 5_000 }),
-  /** Every rule set, of all clients, in name order. */
-  ruleSets: (client: ApiClient) => queryOptions({
-    queryKey: ['ruleSets'], staleTime: 5_000,
-    queryFn: async ({ signal }) => (await client.listSubscriptionRuleSets(undefined, signal)).items,
+  /** The rule sets, saved as a whole. */
+  rules: (client: ApiClient) => queryOptions({ queryKey: ['rules'], queryFn: ({ signal }) => client.getRules(signal), staleTime: 5_000 }),
+  /** The network's routing, saved as a whole; saving rule sets may drop sets from it. */
+  routing: (client: ApiClient) => queryOptions({ queryKey: ['routing'], queryFn: ({ signal }) => client.getRouting(signal), staleTime: 5_000 }),
+  network: (client: ApiClient) => queryOptions({ queryKey: ['network'], queryFn: ({ signal }) => client.getNetwork(signal), staleTime: 5_000 }),
+  /** Where the network's parts are; places change slowly, with the nodes' addresses and the keys' downloads. */
+  networkPlaces: (client: ApiClient) => queryOptions({
+    queryKey: ['network', 'places'], queryFn: ({ signal }) => client.getNetworkPlaces(signal), staleTime: 60_000,
   }),
+  networkExitPlaces: (client: ApiClient, ids: string[]) => queryOptions({
+    queryKey: ['network', 'places', 'exits', ids],
+    queryFn: async ({ signal }) => {
+      const nodes: NetworkPlaces['nodes'] = [];
+      for (let i = 0; i < ids.length; i += 128) {
+        const batch = await client.getNetworkPlaces(signal, ids.slice(i, i + 128));
+        nodes.push(...batch.nodes);
+      }
+      return nodes;
+    },
+    staleTime: 60_000,
+  }),
+  /** How each entry last reached its exits; the nodes measure every 30 seconds. */
+  networkProbes: (client: ApiClient) => queryOptions({
+    queryKey: ['network', 'probes'], queryFn: ({ signal }) => client.getNetworkProbes(signal), staleTime: 15_000,
+  }),
+  /** One way of a link traced hop by hop; a trace sends some hundred datagrams, so it is kept a while. */
+  networkLinkRoute: (client: ApiClient, entryNodeID: string, exitID: string, direction: 'back' | 'out') => queryOptions({
+    queryKey: ['network', 'route', entryNodeID, exitID, direction],
+    queryFn: ({ signal }) => client.traceNetworkLink(entryNodeID, exitID, direction, signal),
+    retry: false,
+    staleTime: 300_000,
+  }),
+  /** The last day of one link's measurements, in five-minute buckets. */
+  networkProbeHistory: (client: ApiClient, entryNodeID: string, exitID: string) => queryOptions({
+    queryKey: ['network', 'probes', 'history', entryNodeID, exitID],
+    queryFn: ({ signal }) => client.getNetworkProbeHistory(entryNodeID, exitID, signal),
+    staleTime: 60_000,
+  }),
+  /** The one subscription configuration. */
+  profile: (client: ApiClient) => queryOptions({ queryKey: ['profile'], queryFn: ({ signal }) => client.getSubscriptionProfile(signal), staleTime: 5_000 }),
   sources: (client: ApiClient) => queryOptions({
     queryKey: ['sources'], staleTime: 5_000,
     queryFn: async ({ signal }) => (await client.listSubscriptionSources(signal)).items,
-  }),
-  channels: (client: ApiClient) => queryOptions({
-    queryKey: ['channels'], staleTime: 5_000,
-    queryFn: async ({ signal }) => (await client.listSubscriptionChannels(signal)).items,
   }),
   tokens: (client: ApiClient) => queryOptions({
     queryKey: ['tokens'], staleTime: 5_000,

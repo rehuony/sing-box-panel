@@ -58,29 +58,6 @@ describe('createHttpApiClient observability domain', () => {
       method: 'DELETE', credentials: 'same-origin', headers: expect.objectContaining({ 'X-CSRF-Token': 'log-csrf-token' }),
     }));
   });
-  it('requests filtered numbered panel-log pages', async () => {
-    const page = { items: [], total: 27 };
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(page)));
-    const client = createHttpApiClient({ fetcher }).forNode('node_a');
-    await expect(client.listPanelLogs({ offset: 20, limit: 10, search: 'refresh', level: 'info' })).resolves.toEqual(page);
-    expect(fetcher).toHaveBeenCalledWith(
-      '/api/v1/logs/panel?offset=20&limit=10&search=refresh&level=info', expect.objectContaining({ method: 'GET' }),
-    );
-  });
-
-  it('serializes translated search codes as one comma-separated query parameter', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
-      new Response(JSON.stringify({ items: [], total: 0 })),
-    );
-    const client = createHttpApiClient({ fetcher }).forNode('node_a');
-    await client.listPanelLogs({ search: '核心启动', searchCodes: ['runtime.start.completed', 'start_succeeded'] });
-    const url = new URL(String(fetcher.mock.calls[0]![0]), 'https://panel.test');
-    expect(url.searchParams.get('search')).toBe('核心启动');
-    expect(url.searchParams.getAll('search_codes')).toEqual(['runtime.start.completed,start_succeeded']);
-    await client.listPanelLogs({ searchCodes: [] });
-    expect(String(fetcher.mock.calls[1]![0])).not.toContain('search_codes');
-  });
-
   it('invalidates the local session when an SSE connection is unauthorized', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(
@@ -155,7 +132,7 @@ describe('createHttpApiClient observability domain', () => {
   });
 });
 
-describe('native output and panel activity', () => {
+describe('native output', () => {
   it('passes selected file and resume offset and decodes native SSE', async () => {
     const chunk = { file: '2026-09-19-000.log', text: 'INFO 节点\n', generation: 'generation-2', reset: true, next_offset: 13, size: 13 };
     const fetcher = vi
@@ -170,34 +147,5 @@ describe('native output and panel activity', () => {
     for await (const event of client.streamCoreLog(chunk.file, 5, 'generation-1')) events.push(event);
     expect(events).toEqual([chunk]);
     expect(fetcher.mock.calls[0][0]).toContain('file=2026-09-19-000.log&offset=5&generation=generation-1');
-  });
-  it('encodes combined panel filters', async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockImplementation(
-        async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } }),
-      );
-    const client = createHttpApiClient({ fetcher }).forNode('node_a');
-    await client.listPanelLogs({
-      search: 'a&b',
-      beforeID: 'log:x',
-      beforeTime: '2026-09-19T00:00:00Z',
-      limit: 5,
-    });
-    expect(fetcher.mock.calls[0][0]).toContain('search=a%26b');
-  });
-  it('sends a log scope as the panel or one node', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(
-      async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } }),
-    );
-    const client = createHttpApiClient({ fetcher });
-    await client.listPanelLogs({ scope: { panel: true } });
-    await client.getLogUsage({ nodeID: 'node_a' });
-    await client.clearPanelLogs({ nodeID: 'node_a' });
-    expect(fetcher.mock.calls.map(call => String(call[0]))).toEqual([
-      expect.stringContaining('/logs/panel?limit=10&scope=panel'),
-      expect.stringMatching(/\/logs\/usage\?node_id=node_a$/),
-      expect.stringMatching(/\/logs\?node_id=node_a$/),
-    ]);
   });
 });

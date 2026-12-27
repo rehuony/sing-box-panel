@@ -63,6 +63,7 @@ test_arguments_and_versions() {
   expect_failure installer_parse_args --unknown
   expect_failure installer_parse_args --component
   expect_failure installer_parse_args --component server
+  expect_failure installer_parse_args --tune-network --no-tune-network
 
   installer_validate_version v0.1.0 || fail "stable version was rejected"
   installer_validate_version v10.20.30 || fail "multi-digit stable version was rejected"
@@ -256,10 +257,12 @@ test_binary_only_installation() (
   printf 'not a SQLite database\n' >"${fixture_dir}/data/panel.db"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1" == __completeNoDesc ]]; then echo service; exit 0; fi' \
     '[[ "$*" == "--format json version" ]] || exit 91' \
     'printf '\''{"version":"v1.2.3"}\n'\''' >"${assets}/sing-box-panel-linux-amd64"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1" == __completeNoDesc ]]; then echo service; exit 0; fi' \
     '[[ "$*" == "--format json version" ]] || exit 91' \
     'printf '\''{"version":"v1.2.3","protocol":"1.0"}\n'\''' >"${assets}/sing-box-node-linux-amd64"
   : >"${assets}/SHA256SUMS"
@@ -289,12 +292,15 @@ test_binary_only_installation() (
   installer_service_state() { printf 'no user service\n'; }
   installer_download_asset() { cp -- "${assets}/$2" "$3"; }
   installer_download_public_key() { cp -- "${assets}/key" "$1"; }
+  expect_failure installer_main --component node --tune-network --version v1.2.3
+  expect_failure installer_main --component panel --tune-network --version v1.2.3
+  [[ ! -e "${fixture_dir}/bin" ]] || fail "an invalid tuning request installed a binary"
   output="$(installer_main --component panel --version v1.2.3 2>&1)" || fail "binary-only install failed"
   [[ -x "${fixture_dir}/bin/sing-box-panel" ]] || fail "binary not installed"
   [[ ! -e "${fixture_dir}/bin/sing-box-node" ]] || fail "the node was installed with the panel"
   [[ "$(<"${fixture_dir}/config/setting.json")" == '{ invalid JSON' ]] || fail "settings changed"
   [[ "$(<"${fixture_dir}/data/panel.db")" == 'not a SQLite database' ]] || fail "data changed"
-  for expected in "${fixture_dir}/bin/sing-box-panel" "${fixture_dir}/config/setting.json" "${fixture_dir}/data" 'eval "$(sing-box-panel completion zsh)"' 'INFO ' 'OK ' 'node   not installed'; do
+  for expected in "${fixture_dir}/bin/sing-box-panel" "${fixture_dir}/config/setting.json" "${fixture_dir}/data" 'eval "$(sing-box-panel completion zsh)"' 'INFO ' 'OK ' 'node   not installed' 'service install --scope=user --now'; do
     [[ "${output}" == *"${expected}"* ]] || fail "summary omitted ${expected}"
   done
   [[ "${output}" != *$'\033'* ]] || fail "redirected output contains ANSI codes"
@@ -303,7 +309,7 @@ test_binary_only_installation() (
   # The installed panel is reported before the node is installed beside it.
   output="$(installer_main --component node --version v1.2.3 2>&1)" || fail "node install failed"
   [[ -x "${fixture_dir}/bin/sing-box-node" ]] || fail "node binary not installed"
-  for expected in 'panel  v1.2.3' 'node   not installed' 'server start' 'enroll --code <code>' 'systemd install --scope=user --now' "${fixture_dir}/config/setting.json"; do
+  for expected in 'panel  v1.2.3' 'node   not installed' 'server start' 'enroll --code <code>' 'service install --scope=user --now' "${fixture_dir}/config/setting.json"; do
     [[ "${output}" == *"${expected}"* ]] || fail "node summary omitted ${expected}"
   done
 
@@ -321,14 +327,20 @@ test_binary_only_installation() (
 # report their version with version --json.
 test_installed_version_flags() (
   local fixture_dir="${test_root}/installed-version"
+  local output
   mkdir -p -- "${fixture_dir}"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1" == __completeNoDesc ]]; then echo systemd; exit 0; fi' \
     '[[ "$*" == "--output json version" ]] || exit 91' \
     'printf '\''{"version":"v0.5.5","protocol":"1.2"}\n'\''' >"${fixture_dir}/output-flag"
   chmod 0755 "${fixture_dir}/output-flag"
   assert_equal "v0.5.5" "$(installer_installed_version panel "${fixture_dir}/output-flag")" "panel version through --output"
   assert_equal "v0.5.5" "$(installer_installed_version node "${fixture_dir}/output-flag")" "node version through --output"
+  installer_resolve_layout panel 1000 "${fixture_dir}"
+  installer_binary_path="${fixture_dir}/output-flag"
+  output="$(installer_print_next_steps v0.5.5 true 2>&1)"
+  [[ "${output}" == *"systemd restart --scope="* ]] || fail "pinned releases need a command they can run"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
     '[[ "$*" == "version --json" ]] || exit 91' \
@@ -372,7 +384,32 @@ test_leftover_detection() {
   pass
 }
 
+test_system_install() (
+  local fixture_dir="${test_root}/service" output
+  mkdir -p "${fixture_dir}"
+  installer_resolve_layout node 0 "${fixture_dir}"
+  installer_component=node
+  installer_binary_path="${fixture_dir}/sing-box-node"
+  cat >"${installer_binary_path}" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == __completeNoDesc ]]; then echo service; exit 0; fi
+printf 'ran %s\n' "$*"
+EOF
+  chmod 0755 "${installer_binary_path}"
+  systemctl() { [[ "$*" == "--no-ask-password show --property=Version --value" ]]; }
+  installer_parse_args --component node
+  output="$(installer_print_next_steps v1.2.3 false 2>&1)"
+  [[ "${output}" == *"ran service install --scope=system --now"* ]] || fail "new install did not start the service"
+  output="$(installer_print_next_steps v1.2.3 true 2>&1)"
+  [[ "${output}" == *"ran service install --scope=system"*"ran service restart --scope=system"* ]] || fail "existing service was not refreshed"
+  installer_parse_args --binary-only
+  output="$(installer_print_next_steps v1.2.3 false 2>&1)"
+  [[ "${output}" != *"ran service"* ]] || fail "binary-only install touched a service"
+)
+
 test_entrypoints
+test_system_install
+pass
 test_leftover_detection
 test_arguments_and_versions
 test_architectures_and_layouts

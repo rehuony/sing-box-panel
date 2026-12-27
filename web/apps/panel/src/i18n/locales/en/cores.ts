@@ -12,7 +12,7 @@ export const cores = {
   error: {
     configurationNotSaved: 'Save a sing-box configuration in Configuration before enabling or checking a core.',
     catalog: 'Catalog is unavailable',
-    installed: 'Installed artifacts are unavailable',
+    installed: 'Could not load installed core versions',
   },
   filter: {
     search: 'Filter artifacts',
@@ -21,7 +21,7 @@ export const cores = {
     archive: 'Archive',
     archiveFormat: 'Choose a .tar.gz or .tgz archive.',
     chooseArchive: 'or click to browse',
-    description: 'Choose a Linux musl archive for this server and confirm its version.',
+    description: 'Choose a trusted Linux musl archive. The core runs with the node service’s permissions, including root on system installations.',
     unsupportedBuild: 'Choose a musl archive matching the server architecture.',
     dragArchive: 'Drop your archive here',
     dropArchive: 'Release to select the archive',

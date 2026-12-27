@@ -24,9 +24,19 @@ describe('node settings', () => {
         </ApiClientProvider>
       </TestRouter>,
     );
-    await user.type(await screen.findByRole('textbox', { name: 'Published host' }), 'edge.example.com');
+    const host = await screen.findByRole('textbox', { name: 'Published host' });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(host, 'edge.example.com');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     expect(screen.getByText('1 unsaved change')).toBeVisible();
 
+    await user.click(screen.getByRole('button', { name: 'Node profile' }));
+    await user.click(screen.getByRole('button', { name: 'Node settings' }));
+    expect(screen.getByRole('textbox', { name: 'Published host' })).toHaveValue('edge.example.com');
+    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
+    expect(screen.getByRole('textbox', { name: 'Published host' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Node profile' }));
     const profile = screen.getByRole('region', { name: 'Node profile' });
     expect(profile).toHaveTextContent('linux/arm64');
     expect(within(profile).getByRole('button', { name: 'Update' })).toBeVisible();

@@ -42,7 +42,7 @@ func TestListAndResolvePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Total != 7 || len(page.Items) != 2 || page.Items[0].Name != "dir-link" || page.Items[1].Name != "z-dir" {
+	if page.Total != 7 || len(page.Items) != 2 || page.Items[0].Name != "z-dir" || page.Items[1].Name != "A.pem" {
 		t.Fatalf("directory-first listing: %+v", page)
 	}
 	filtered, err := ListPaths(ctx, base, PathQuery{Search: ".PEM", Limit: 1, Offset: 99})
@@ -58,15 +58,16 @@ func TestListAndResolvePaths(t *testing.T) {
 			t.Fatalf("broken link selectable: %+v", item)
 		}
 	}
-	for _, path := range []string{"a #证书.pem", "link.pem"} {
+	for _, path := range []string{"a #证书.pem", "A.pem"} {
 		selected, err := ResolvePath(ctx, base, path, PathFile)
 		if err != nil || !selected.Exists || selected.Path != filepath.Join(base, path) {
 			t.Fatalf("resolve %q: %+v %v", path, selected, err)
 		}
 	}
-	linked, err := ResolvePath(ctx, base, "dir-link", PathDirectory)
-	if err != nil || !linked.Symlink || linked.Path != filepath.Join(base, "dir-link") {
-		t.Fatalf("directory link: %+v %v", linked, err)
+	for _, link := range []string{"dir-link", "link.pem"} {
+		if _, err := ResolvePath(ctx, base, link, PathFile); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("alias selected: %v", err)
+		}
 	}
 	for _, path := range []string{"z-dir/new.log", "b.key"} {
 		selected, err := ResolvePath(ctx, base, path, PathOutputFile)
@@ -91,7 +92,7 @@ func TestSelectionFailuresAndFallback(t *testing.T) {
 		want error
 	}{
 		{"file", PathDirectory, ErrPathType}, {".", PathFile, ErrPathType}, {"missing", PathFile, fs.ErrNotExist},
-		{"missing/new", PathOutputFile, fs.ErrNotExist}, {"broken", PathOutputFile, ErrBrokenLink},
+		{"missing/new", PathOutputFile, fs.ErrNotExist}, {"broken", PathOutputFile, ErrInvalidPath},
 		{".", PathOutputFile, ErrInvalidPath}, {"..", PathOutputFile, ErrInvalidPath}, {"file/", PathOutputFile, ErrInvalidPath},
 		{"", PathFile, ErrInvalidPath}, {"x\x00y", PathFile, ErrInvalidPath}, {"file", "wrong", ErrInvalidPath},
 	} {
@@ -101,14 +102,14 @@ func TestSelectionFailuresAndFallback(t *testing.T) {
 			}
 		})
 	}
-	for _, path := range []string{"missing/nested/file", "broken", "file"} {
+	for _, path := range []string{"missing/nested/file", "file"} {
 		page, err := ListPaths(t.Context(), base, PathQuery{Path: path})
 		if err != nil || page.Path != base || page.Fallback != (path != "file") {
 			t.Fatalf("fallback %q: %+v %v", path, page, err)
 		}
 	}
 	page, err := ListPaths(t.Context(), filepath.Join(base, "missing/runtime"), PathQuery{})
-	if err != nil || page.Path != base || !page.Fallback {
+	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("uninitialized runtime: %+v %v", page, err)
 	}
 	for _, q := range []PathQuery{{Limit: 201}, {Offset: -1}, {Path: "bad\x00path"}} {
@@ -169,50 +170,53 @@ func TestSocketSelection(t *testing.T) {
 	}
 }
 
-func TestDotComponentsPreserveSymlinkTargets(t *testing.T) {
+func TestResourceRootIsTheLimitForAllSelections(t *testing.T) {
+	base, outside := t.TempDir(), t.TempDir()
+	fixtureFile(t, filepath.Join(outside, "key"))
+	if err := os.Symlink(outside, filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(outside, "key"), filepath.Join(base, "duplicate")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"..", "../key", filepath.Join(outside, "key"), "link", "link/key", "link/../key", "duplicate"} {
+		if _, err := ListPaths(t.Context(), base, PathQuery{Path: path}); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("list %q: %v", path, err)
+		}
+		if _, err := ResolvePath(t.Context(), base, path, PathOutputFile); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("output %q: %v", path, err)
+		}
+	}
+	page, err := ListPaths(t.Context(), base, PathQuery{})
+	if err != nil || page.Parent != base || page.Items[0].Available || page.Items[1].Available {
+		t.Fatalf("unsafe listing: %+v %v", page, err)
+	}
+}
+
+func TestNativeConfigCannotBypassResourceDirectory(t *testing.T) {
 	base := t.TempDir()
-	real := filepath.Join(base, "real")
-	if err := os.MkdirAll(filepath.Join(real, "nested"), 0700); err != nil {
+	if err := os.Symlink(t.TempDir(), filepath.Join(base, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(real, "nested"), filepath.Join(base, "alias")); err != nil {
+	for _, config := range []string{
+		`{"log":{"output":"../../node.db"}}`,
+		`{"experimental":{"cache_file":{"path":"link/subdir/cache.db"}}}`,
+		`{"services":[{"type":"api","dashboard":"/outside"}]}`,
+		`{"services":[{"type":"api","dashboard":{"path":"../outside"}}]}`,
+		`{"inbounds":[{"tls":{"key_path":"/etc/private.key"}}]}`,
+		`{"certificate":{"certificate_path":["ca.crt","../private.crt"]}}`,
+		`{"route":{"rule_set":[{"type":"local","path":"/run/rule-set"}]}}`,
+		`{"outbounds":[{"type":"tor","executable_path":"local"}]}`,
+		`{"experimental":{"clash_api":{"external_controller":"unix:///run/control.sock"}}}`,
+		`{"endpoints":[{"type":"wireguard","system":true}]}`,
+		`{"inbounds":[{"type":"mixed","set_system_proxy":true}]}`,
+		`{"network_namespaces":[{"type":"unshare","pid_file":"namespace.pid"}]}`,
+	} {
+		if err := ValidateResources(base, []byte(config)); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("accepted %s: %v", config, err)
+		}
+	}
+	if err := ValidateResources(base, []byte(`{"log":{"output":"proxy.log"},"inbounds":[{"transport":{"type":"ws","path":"/websocket"}}],"dns":{"servers":[{"type":"https","path":"/dns-query"}]},"route":{"rules":[{"process_path":["/usr/bin/curl"]}]}}`)); err != nil {
 		t.Fatal(err)
-	}
-	fixtureFile(t, filepath.Join(base, "key.pem"))
-	fixtureFile(t, filepath.Join(real, "key.pem"))
-	want, err := os.Stat(filepath.Join(real, "key.pem"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, prefix := range []string{"alias/..", base + "/alias/.."} {
-		t.Run(prefix, func(t *testing.T) {
-			selected, err := ResolvePath(t.Context(), base, prefix+"/key.pem", PathFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			actual, err := os.Stat(selected.Path)
-			if err != nil || !os.SameFile(want, actual) {
-				t.Fatalf("selection changed target: %+v %v", selected, err)
-			}
-			page, err := ListPaths(t.Context(), base, PathQuery{Path: prefix})
-			if err != nil || len(page.Items) != 2 {
-				t.Fatalf("wrong directory listing: %+v %v", page, err)
-			}
-			listed, err := ResolvePath(t.Context(), base, page.Items[1].Path, PathFile)
-			if err != nil || listed.Path != selected.Path {
-				t.Fatalf("listed entry changed target: %+v %v", listed, err)
-			}
-			output, err := ResolvePath(t.Context(), base, prefix+"/new.log", PathOutputFile)
-			if err != nil || output.Exists || output.Parent != page.Path {
-				t.Fatalf("output parent changed: %+v %v", output, err)
-			}
-			fallback, err := ListPaths(t.Context(), base, PathQuery{Path: prefix + "/missing/child"})
-			if err != nil || !fallback.Fallback || fallback.Path != page.Path {
-				t.Fatalf("fallback changed parent: %+v %v", fallback, err)
-			}
-		})
-	}
-	if _, err := ResolvePath(t.Context(), base, "missing/../key.pem", PathFile); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing component was erased: %v", err)
 	}
 }

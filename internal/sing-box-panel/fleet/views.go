@@ -81,6 +81,7 @@ type PathEntry struct {
 }
 
 type PathPage struct {
+	Root          string      `json:"root"`
 	Path          string      `json:"path"`
 	Parent        string      `json:"parent"`
 	RequestedPath string      `json:"requested_path"`

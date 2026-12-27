@@ -13,7 +13,6 @@ import (
 
 	releasecontract "github.com/rehuony/sing-box-panel/internal/release"
 	"github.com/rehuony/sing-box-panel/internal/selfupdate"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 	"github.com/rehuony/sing-box-panel/internal/systemd"
 	"golang.org/x/mod/semver"
@@ -361,12 +360,12 @@ func (service *Service) recordInstallAttempt(attempt Attempt) {
 	if service.records == nil {
 		return
 	}
-	level, code, message := store.LogLevelInfo, "panel.update.applied", "The panel's unit installed a new version"
+	level, code, message := telemetry.LogLevelInfo, "panel.update.applied", "The panel's unit installed a new version"
 	if !attempt.Succeeded {
-		level, code, message = store.LogLevelError, "panel.update.rejected", "The panel's unit could not install a new version"
+		level, code, message = telemetry.LogLevelError, "panel.update.rejected", "The panel's unit could not install a new version"
 	}
 	service.records.RecordEvent(telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: level, Code: code, Message: message,
+		Level: level, Code: code, Message: message,
 		Metadata: telemetry.LogMetadata(map[string]any{"version": attempt.Version, "error_code": attempt.Code}),
 	})
 }

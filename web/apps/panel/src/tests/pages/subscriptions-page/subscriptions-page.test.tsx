@@ -1,181 +1,162 @@
-import { useLocation } from 'react-router-dom';
+import { EditorView } from '@codemirror/view';
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { foldCode, foldedRanges } from '@codemirror/language';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
-import { TestRouter } from '@/tests/test-router';
 import '@/i18n';
+import { TestRouter } from '@/tests/test-router';
 import { ApiClientProvider } from '@/api/api-client-context';
 import { SubscriptionsPage } from '@/pages/subscriptions-page/subscriptions-page';
-import { createMockApiClient, testSubscriptionChannels } from '@/tests/api/mock-api-client';
-import { emptyChannelConfig, newRuleGroup } from '@/pages/subscriptions-page/channel-policy';
+import { createMockApiClient, testSubscriptionProfile } from '@/tests/api/mock-api-client';
 import { buildPublicSubscriptionURL } from '@/pages/subscriptions-page/public-subscription-url';
 
-function LocationProbe() {
-  const location = useLocation();
-  return <output data-testid='location'>{JSON.stringify(location)}</output>;
+function mount(client = createMockApiClient()) {
+  render(<TestRouter initialEntries={['/subscriptions#subscription-profile']}><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
+  return client;
 }
 
 describe('subscriptionsPage', () => {
-  it('opens a channel on its exit rules and starts groups on candidates again after reopening', async () => {
-    const user = userEvent.setup();
-    const group = { ...newRuleGroup(), name: 'Proxy' };
-    const channel = { ...testSubscriptionChannels[0], config: { ...emptyChannelConfig(), groups: [group] } };
-    const client = createMockApiClient({ getSubscriptionChannel: vi.fn().mockResolvedValue(channel) });
-    render(<TestRouter initialEntries={['/subscriptions#subscription-channels']}><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
-    await user.click(await screen.findByRole('button', { name: channel.name }));
-    expect(await screen.findByRole('region', { name: 'Exit rules' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: /^Proxy/ }));
-    await user.click(await screen.findByRole('tab', { name: 'Exit rules' }));
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    await user.click(await screen.findByRole('button', { name: channel.name }));
-    expect(await screen.findByRole('region', { name: 'Exit rules' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: /^Proxy/ }));
-    expect(await screen.findByRole('tab', { name: 'Candidate nodes' })).toHaveAttribute('aria-selected', 'true');
-    expect(client.updateSubscriptionChannel).not.toHaveBeenCalled();
-  });
-
-  it('names the open channel in the address, so a reload opens it again and back returns to the list', async () => {
-    const user = userEvent.setup();
-    const [channel] = testSubscriptionChannels;
-    const hash = () => JSON.parse(screen.getByTestId('location').textContent!).hash;
-    const client = createMockApiClient();
-    const { unmount } = render(
-      <TestRouter initialEntries={['/subscriptions#subscription-channels']}>
-        <ApiClientProvider client={client}>
-          <SubscriptionsPage />
-          <LocationProbe />
-        </ApiClientProvider>
-      </TestRouter>,
-    );
-    await user.click(await screen.findByRole('button', { name: channel.name }));
-    expect(await screen.findByRole('button', { name: 'Back' })).toBeVisible();
-    expect(hash()).toBe(`#subscription-channels/${channel.id}`);
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(await screen.findByRole('searchbox', { name: 'Search channels' })).toBeVisible();
-    expect(hash()).toBe('#subscription-channels');
-    unmount();
-
-    // A reload starts on the channel's address.
-    render(
-      <TestRouter initialEntries={[`/subscriptions#subscription-channels/${channel.id}`]}>
-        <ApiClientProvider client={client}>
-          <SubscriptionsPage />
-          <LocationProbe />
-        </ApiClientProvider>
-      </TestRouter>,
-    );
-    await user.click(await screen.findByRole('button', { name: 'Back' }));
-    expect(await screen.findByRole('searchbox', { name: 'Search channels' })).toBeVisible();
-    expect(hash()).toBe('#subscription-channels');
-    expect(client.getSubscriptionChannel).toHaveBeenLastCalledWith(channel.id, expect.any(AbortSignal));
-  });
-
-  it('keeps edits on canceled navigation and returns to the channel list after discarding', async () => {
-    const user = userEvent.setup();
+  it('opens on keys, with the configuration beside them', () => {
     const client = createMockApiClient();
     render(<TestRouter><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
-    await user.click(screen.getByRole('tab', { name: 'Channels' }));
-    await user.click(await screen.findByRole('button', { name: testSubscriptionChannels[0].name }));
-    await user.click(await screen.findByRole('button', { name: 'Add strategy group' }));
-    expect(screen.queryByRole('tab', { name: 'Node selection' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Strategy groups' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^Configure Strategy group/ }));
-    await user.type(screen.getByLabelText('Group name'), ' edited');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    const back = screen.getByRole('button', { name: 'Back' });
-    expect(back.closest('[data-slot="title-strip"]')).not.toBeNull();
-    await user.click(screen.getByRole('tab', { name: 'Rule sets' }));
-    const confirmation = screen.getByRole('alertdialog', { name: 'Discard unsaved changes?' });
-    expect(within(confirmation).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
-    await waitFor(() => expect(within(confirmation).getByRole('button', { name: 'Cancel' })).toHaveFocus());
-    await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('tab', { name: 'Channels' })).toHaveAttribute('aria-selected', 'true');
-    await user.click(screen.getByRole('button', { name: /^Configure Strategy group/ }));
-    expect(screen.getByLabelText('Group name')).toHaveValue('Strategy group 1 edited');
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await user.click(screen.getByRole('tab', { name: 'Rule sets' }));
-    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
-    expect(screen.getByRole('tab', { name: 'Rule sets' })).toHaveAttribute('aria-selected', 'true');
-    await user.click(screen.getByRole('tab', { name: 'Channels' }));
-    expect(await screen.findByRole('searchbox', { name: 'Search channels' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
-    expect(client.updateSubscriptionChannel).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Keys', 'Configuration']);
+    expect(screen.getByRole('tab', { name: 'Keys' })).toHaveAttribute('aria-selected', 'true');
+    expect(client.getSubscriptionProfile).not.toHaveBeenCalled();
   });
 
-  it('resets sections and shows only the active actions', async () => {
+  it('keeps settings captions separate from their controls', async () => {
     const user = userEvent.setup();
-    const originalURL = window.location.href;
-    try {
-      window.history.replaceState(window.history.state, '', '/subscriptions#subscription-nodes');
-      render(
-        <TestRouter initialEntries={['/subscriptions#subscription-nodes']}>
-          <ApiClientProvider client={createMockApiClient()}><SubscriptionsPage /></ApiClientProvider>
-        </TestRouter>,
-      );
-      await user.type(screen.getByRole('searchbox', { name: 'Search nodes' }), 'node filter');
-      await user.click(screen.getByRole('tab', { name: 'Channels' }));
-      expect(screen.queryByRole('searchbox', { name: 'Search nodes' })).not.toBeInTheDocument();
-      await user.type(screen.getByRole('searchbox', { name: 'Search channels' }), 'channel filter');
-      await user.click(screen.getByRole('tab', { name: 'Key management' }));
-      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Create key' })).toBeVisible();
-      expect(screen.queryByRole('button', { name: 'Add channel' })).not.toBeInTheDocument();
-      await user.click(screen.getByRole('tab', { name: 'Nodes' }));
-      expect(screen.getByRole('searchbox', { name: 'Search nodes' })).toHaveValue('');
-      expect(screen.queryByRole('button', { name: 'Create key' })).not.toBeInTheDocument();
-      await user.click(screen.getByRole('tab', { name: 'Channels' }));
-      expect(screen.getByRole('searchbox', { name: 'Search channels' })).toHaveValue('');
-    } finally {
-      window.history.replaceState(window.history.state, '', originalURL);
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Subscription settings' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(await dialog.findByText('Name'));
+    expect(dialog.getByRole('textbox', { name: 'Name' })).not.toHaveFocus();
+    await user.click(dialog.getByText('Direct DNS'));
+    expect(dialog.getByRole('combobox', { name: 'Direct DNS' })).toHaveAttribute('aria-expanded', 'false');
+    await user.click(dialog.getByText('Block STUN'));
+    expect(dialog.getByRole('switch', { name: 'Block STUN' })).toBeChecked();
+  });
+
+  it('enables saving only for changes and submits the version that was read', async () => {
+    const user = userEvent.setup();
+    const client = mount();
+    await user.click(await screen.findByRole('button', { name: 'Subscription settings' }));
+    const name = await screen.findByRole('textbox', { name: 'Name' });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, 'Travel');
+    await user.click(screen.getByRole('combobox', { name: 'Update interval' }));
+    await user.click(await screen.findByRole('option', { name: '3 hours' }));
+    await user.click(screen.getByRole('combobox', { name: 'Direct DNS' }));
+    await user.click(await screen.findByRole('option', { name: 'Cloudflare' }));
+    await user.click(screen.getByRole('switch', { name: 'Block STUN' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const { updated_at: version, ...saved } = testSubscriptionProfile;
+    await waitFor(() => expect(client.saveSubscriptionProfile).toHaveBeenCalledWith({
+      ...saved, name: 'Travel', update_hours: 3, direct_dns: 'cloudflare', block_stun: false,
+    }, version));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(client.previewSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('reveals client routing rules inside folded read-only files and lists incompatible nodes', async () => {
+    const user = userEvent.setup();
+    const files = {
+      'sing-box': JSON.stringify({ dns: { rules: [] }, route: { rules: [{ action: 'reject' }] } }, null, 2),
+      'mihomo': 'dns:\n  enable: true\nrules:\n  - MATCH,DIRECT\n',
+      'loon': '[General]\ndisable-stun = true\n[Remote Rule]\nhttps://example.com,policy=DIRECT\n[Rule]\nFINAL,DIRECT\n',
+    };
+    const client = mount(createMockApiClient({
+      previewSubscription: vi.fn(async (target: 'sing-box' | 'mihomo' | 'loon') => ({
+        client: target,
+        media_type: 'text/plain',
+        content: files[target],
+        node_count: 1,
+        diagnostics: target === 'loon'
+          ? [{ collection: 'outbounds' as const, item_index: 0, code: 'unsupported_tls', format: target, node_name: 'hk-01', node_type: 'vless', reason: 'unsupported_tls_option' }]
+          : [{ collection: 'inbounds' as const, item_index: -1, code: 'applied_revision_unavailable', format: target }],
+      })),
+    }));
+    const preview = await screen.findByRole('region', { name: 'Preview' });
+    for (const [target, key] of [['sing-box', '"rules":'], ['mihomo', 'rules:'], ['loon', '[Rule]']] as const) {
+      await user.click(screen.getByRole('tab', { name: target }));
+      const reader = await within(preview).findByRole('textbox', { name: target });
+      if (target !== 'loon') expect(screen.queryByRole('button', { name: /omitted/ })).not.toBeInTheDocument();
+      expect(reader).toHaveAttribute('aria-readonly', 'true');
+      const view = EditorView.findFromDOM(reader)!;
+      expect(view.state.doc.toString()).toBe(files[target]);
+      const outline = screen.getByRole('navigation', { name: 'Outline' });
+      if (target === 'sing-box') {
+        await user.click(within(outline).getByRole('button', { name: 'dns.rules' }));
+        expect(view.state.selection.main.from).toBe(files[target].indexOf(key));
+        const toggle = screen.getByRole('button', { name: 'Outline' });
+        await user.click(toggle);
+        expect(outline).not.toBeInTheDocument();
+        await user.click(toggle);
+        expect(screen.getByRole('button', { name: 'dns.rules' })).toHaveAttribute('aria-current', 'location');
+        await user.click(within(screen.getByRole('navigation', { name: 'Outline' })).getByRole('button', { name: 'Collapse dns' }));
+        expect(screen.queryByRole('button', { name: 'dns.rules' })).not.toBeInTheDocument();
+      }
+      await user.click(screen.getByRole('button', { name: 'Fold all' }));
+      expect(foldedRanges(view.state).size).toBeGreaterThan(0);
+      const heading = { 'sing-box': 'route.rules', 'mihomo': 'rules', 'loon': 'Rule' }[target];
+      await user.click(screen.getByRole('button', { name: heading }));
+      expect(view.state.selection.main.from).toBe(files[target].lastIndexOf(key));
+      expect(screen.getByRole('button', { name: heading })).toHaveAttribute('aria-current', 'location');
+      expect(view.dom.textContent).toContain(target === 'sing-box' ? 'reject' : 'DIRECT');
     }
+    expect(client.listSubscriptionNodes).not.toHaveBeenCalled();
+    expect(client.getSubscriptionProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Find' }));
+    expect(screen.getByRole('textbox', { name: 'Find' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Toggle replace' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(client.previewSubscription).toHaveBeenLastCalledWith('loon', expect.any(AbortSignal));
+    await user.click(screen.getByRole('button', { name: '1 node omitted' }));
+    expect(await screen.findByText('hk-01')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'TLS option not supported' })).getByText('vless')).toBeVisible();
   });
 
-  it('builds the public subscription path under the configured document base', () => {
-    expect(buildPublicSubscriptionURL(
-      'secret/token',
-      'channel main',
-      'https://panel.example/panel/',
-    )).toBe('https://panel.example/panel/sub/secret%2Ftoken/channel%20main');
-  });
-
-  it('keeps the current route, query and user state for section navigation under a base path', async () => {
+  it('restores a client’s selection and folds while sharing wrapping and search across formats', async () => {
     const user = userEvent.setup();
-    render(
-      <TestRouter basename='/panel' initialEntries={[{ pathname: '/panel/subscriptions/', search: '?view=active', state: { from: 'tests' } }]}>
-        <ApiClientProvider client={createMockApiClient()}>
-          <SubscriptionsPage />
-          <LocationProbe />
-        </ApiClientProvider>
-      </TestRouter>,
-    );
-    await user.click(screen.getByRole('tab', { name: 'Channels' }));
-    expect(JSON.parse(screen.getByTestId('location').textContent!)).toMatchObject({
-      pathname: '/subscriptions/', search: '?view=active', hash: '#subscription-channels', state: { from: 'tests' },
+    const content = JSON.stringify({ dns: { servers: ['test'] }, route: { rules: [] } }, null, 2);
+    mount(createMockApiClient({
+      previewSubscription: async client => ({
+        client, content: client === 'sing-box' ? content : 'rules:\n  - MATCH,DIRECT\n',
+        media_type: 'text/plain', node_count: 0, diagnostics: [],
+      }),
+    }));
+    const reader = async (name: string) => EditorView.findFromDOM(await screen.findByRole('textbox', { name }))!;
+    const first = await reader('sing-box');
+    await user.click(screen.getByRole('button', { name: 'Wrap lines' }));
+    await user.click(screen.getByRole('button', { name: 'dns' }));
+    act(() => {
+      foldCode(first);
     });
+    await user.click(screen.getByRole('button', { name: 'route.rules' }));
+    const folded = foldedRanges(first.state).size;
+    expect(folded).toBeGreaterThan(0);
+    await user.keyboard('{Control>}f{/Control}');
+    await user.type(await screen.findByRole('textbox', { name: 'Find' }), 'rules');
+    await user.click(screen.getByRole('tab', { name: 'mihomo' }));
+    expect((await reader('mihomo')).lineWrapping).toBe(true);
+    expect(await screen.findByRole('textbox', { name: 'Find' })).toHaveValue('rules');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('tab', { name: 'sing-box' }));
+    const restored = await reader('sing-box');
+    expect(restored.state.selection.main.from).toBe(content.indexOf('"rules"'));
+    expect(foldedRanges(restored.state).size).toBe(folded);
+    expect(restored.state.doc.toString()).toBe(content);
+    await user.click(screen.getByRole('button', { name: 'Copy the configuration' }));
+    expect(await navigator.clipboard.readText()).toBe(content);
+    await user.click(screen.getByRole('button', { name: 'Unfold all' }));
+    expect(foldedRanges(restored.state).size).toBe(0);
   });
 
-  it('creates a channel and opens the strategy-group workspace directly', async () => {
-    const user = userEvent.setup();
-    const client = createMockApiClient();
-    render(<TestRouter><ApiClientProvider client={client}><SubscriptionsPage /></ApiClientProvider></TestRouter>);
-
-    await user.click(screen.getByRole('tab', { name: 'Channels' }));
-    await user.click(screen.getByRole('button', { name: 'Add channel' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Add channel' });
-    await user.type(within(dialog).getByLabelText('Channel name'), 'Mobile clients');
-    await user.click(within(dialog).getByRole('combobox', { name: 'Client' }));
-    await user.click(await screen.findByRole('option', { name: 'mihomo' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Add channel' }));
-    expect(client.createSubscriptionChannel).toHaveBeenCalledWith({
-      name: 'Mobile clients', format: 'mihomo', enabled: true,
-      config: { groups: [], routes: [], default_exit: { kind: 'direct' } },
-    }, expect.any(AbortSignal));
-    expect(await screen.findByRole('button', { name: 'Add strategy group' })).toBeVisible();
-    expect(screen.queryByRole('tab', { name: 'Node selection' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Exit rules/ })).toHaveTextContent('Final exit DIRECT');
-    await user.click(screen.getByRole('button', { name: 'Add strategy group' }));
-    expect(screen.getByRole('region', { name: 'Edit strategy group' })).toBeVisible();
-    expect(screen.getByRole('button', { name: /^Strategy group 1/ })).toHaveAttribute('aria-current', 'true');
+  it('builds the public subscription link under the document base, for a client when one is named', () => {
+    expect(buildPublicSubscriptionURL('a/b', undefined, 'https://panel.example/base/')).toBe('https://panel.example/base/sub/a%2Fb');
+    expect(buildPublicSubscriptionURL('key', 'mihomo', 'https://panel.example/base/')).toBe('https://panel.example/base/sub/key?client=mihomo');
   });
 });

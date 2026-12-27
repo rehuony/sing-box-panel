@@ -9,6 +9,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { ApiClient } from '@/api/api-client';
 
+import { deferred } from '@/tests/deferred';
 import { ApiRequestError } from '@/api/api-client';
 import { CoresPage } from '@/pages/cores-page/cores-page';
 import { ApiClientProvider } from '@/api/api-client-context';
@@ -46,18 +47,28 @@ describe('inline version library', () => {
     await waitFor(() => expect(client.getRuntimeStatus).toHaveBeenCalledTimes(2));
   });
 
-  it('shows an unreadable installed list in its region, in the interface language, and reads it again on its own', async () => {
+  it.each([
+    [new ApiRequestError('Node command failed', { status: 503, code: 'core_artifact_list_failed' }), 'The node did not return a version list. Try refreshing in a moment.'],
+    [new ApiRequestError('Node command failed', { status: 503, code: 'node_offline' }), 'The node is not connected.'],
+    [new DOMException('Request timed out', 'TimeoutError'), 'The panel took too long to respond. Try again in a moment.'],
+  ])('explains installed list errors and retries automatically (%s, %s)', async (error, reason) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      const retry = deferred<typeof testArtifacts>();
       const client = createMockApiClient({
-        listCoreArtifacts: vi.fn().mockRejectedValueOnce(new ApiRequestError('The node is not connected. Commands are not queued.', { status: 503, code: 'node_offline' })).mockResolvedValue(testArtifacts),
+        listCoreArtifacts: vi.fn().mockRejectedValueOnce(error).mockReturnValue(retry.promise),
       });
       renderCores(client);
-      const region = (await screen.findByText('Installed artifacts are unavailable')).closest<HTMLElement>('[role="status"]')!;
-      expect(region).toHaveTextContent('The node is not connected.');
+      const region = (await screen.findByText('Could not load installed core versions')).closest<HTMLElement>('[role="status"]')!;
+      expect(region).toHaveTextContent(reason);
+      expect(region).not.toHaveTextContent('Node command failed');
       expect(within(region).queryByRole('button')).not.toBeInTheDocument();
       expect(screen.queryByText('No core versions installed')).not.toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(client.listCoreArtifacts).toHaveBeenCalledTimes(2);
+      expect(region).toBeVisible();
+      expect(region).toHaveTextContent(reason);
+      await act(async () => retry.resolve(testArtifacts));
       expect(await screen.findByText(testArtifacts.items[0].exact_version)).toBeVisible();
     } finally {
       vi.useRealTimers();

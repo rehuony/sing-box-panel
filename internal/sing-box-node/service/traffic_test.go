@@ -3,9 +3,11 @@
 package service
 
 import (
+	"maps"
 	"testing"
 	"time"
 
+	coreruntime "github.com/rehuony/sing-box-panel/internal/sing-box-node/runtime"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/store"
 )
 
@@ -43,5 +45,26 @@ func TestTrafficAccumulatesAcrossCoreRestartsWithoutGuessing(t *testing.T) {
 			t.Fatalf("%s: totals = %d/%d decreased=%v, want %d/%d decreased=%v", step.name,
 				checkpoint.UploadTotal, checkpoint.DownloadTotal, decreased, step.upload, step.download, step.decreased)
 		}
+	}
+}
+
+func TestOutboundTrafficCountsGrowthFromTheBaseline(t *testing.T) {
+	flow := func(id, outbound string, upload, download int64) coreruntime.ClashFlow {
+		return coreruntime.ClashFlow{ID: id, Outbound: outbound, Upload: upload, Download: download}
+	}
+	var collector trafficCollector
+	// The first reading of a process only sets the baseline.
+	collector.countOutbounds([]coreruntime.ClashFlow{flow("a", "sbp:de", 100, 1000)}, true)
+	// a grows, b is new and counts in full, a connection that closed in between loses its last growth.
+	collector.countOutbounds([]coreruntime.ClashFlow{flow("a", "sbp:de", 150, 1600), flow("b", "direct", 7, 9)}, false)
+	collector.countOutbounds([]coreruntime.ClashFlow{flow("b", "direct", 10, 9)}, false)
+	want := map[string]OutboundBytes{"sbp:de": {Upload: 50, Download: 600}, "direct": {Upload: 10, Download: 9}}
+	if !maps.Equal(collector.outbounds, want) {
+		t.Fatalf("outbounds = %v, want %v", collector.outbounds, want)
+	}
+	// A new process starts again from its own baseline.
+	collector.countOutbounds([]coreruntime.ClashFlow{flow("c", "sbp:de", 5, 5)}, true)
+	if len(collector.outbounds) != 0 {
+		t.Fatalf("outbounds after a new process = %v", collector.outbounds)
 	}
 }

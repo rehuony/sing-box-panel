@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/database"
 )
@@ -54,6 +55,34 @@ func TestOpenRejectsForeignAndPreBaselineDatabasesWithoutConvertingData(t *testi
 			assertPragmaInt(t, ctx, db, 0, "user_version", tc.version)
 			assertPragmaInt(t, ctx, db, 0, "application_id", tc.id)
 		})
+	}
+}
+
+func TestSubscriptionProfileChoiceMigrationKeepsSavedSettings(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "panel.db")
+	schema, err := Schema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema.Migrations = schema.Migrations[:9]
+	previous, err := database.Open(ctx, path, schema, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = previous.ExecContext(ctx, `UPDATE subscription_profile SET name = 'Travel', update_hours = 72,
+		direct_dns = 'dnspod', lan_direct = 0, block_stun = 1, updated_at = '2026-01-01T00:00:00Z'`)
+	if err := errors.Join(err, previous.Close()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	got, err := current.SubscriptionProfile(ctx)
+	if err != nil || got.Name != "Travel" || got.UpdateHours != 72 || got.DirectDNS != "dnspod" || got.LANDirect || !got.BlockSTUN || got.UpdatedAt.Format(time.RFC3339) != "2026-01-01T00:00:00Z" {
+		t.Fatalf("migrated profile: %+v, %v", got, err)
 	}
 }
 

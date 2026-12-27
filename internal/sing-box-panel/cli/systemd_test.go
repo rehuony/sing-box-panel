@@ -26,13 +26,11 @@ type fakeSystemdService struct {
 	statusScope      systemd.Scope
 	controlScope     systemd.Scope
 	controlAction    systemd.Action
-	logsRequest      systemd.LogsRequest
 
 	installResult   systemd.InstallResult[settings.Settings]
 	uninstallResult systemd.UninstallResult
 	statusResult    systemd.Status
 	controlResult   systemd.ControlResult[settings.Settings]
-	logsResult      systemd.LogsResult
 	err             error
 	filesResult     systemd.FilesResult
 }
@@ -62,11 +60,6 @@ func (service *fakeSystemdService) Control(_ context.Context, scope systemd.Scop
 	return service.controlResult, service.err
 }
 
-func (service *fakeSystemdService) Logs(_ context.Context, request systemd.LogsRequest) (systemd.LogsResult, error) {
-	service.logsRequest = request
-	return service.logsResult, service.err
-}
-
 func TestSystemdInstallLoadsSettingsAndReportsResolvedPaths(t *testing.T) {
 	settingsPath := commandSettingsFixture(t)
 	service := &fakeSystemdService{installResult: systemd.InstallResult[settings.Settings]{
@@ -75,7 +68,7 @@ func TestSystemdInstallLoadsSettingsAndReportsResolvedPaths(t *testing.T) {
 		ExecutablePath: "/home/test/.local/bin/sing-box-panel", Enabled: true, Started: true,
 	}}
 	stdout, stderr, err := executeSystemCommand(t, service,
-		"--config", settingsPath, "--format=json", "systemd", "install", "--scope=user", "--force", "--now",
+		"--config", settingsPath, "--format=json", "service", "install", "--scope=user", "--force", "--now",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -99,47 +92,13 @@ func TestSystemdInstallLoadsSettingsAndReportsResolvedPaths(t *testing.T) {
 	}
 }
 
-func TestSystemdUninstallAccountOutput(t *testing.T) {
-	for _, scenario := range []string{"removed", "retained", "partial failure", "json"} {
-		t.Run(scenario, func(t *testing.T) {
-			service := &fakeSystemdService{uninstallResult: systemd.UninstallResult{
-				Scope: systemd.ScopeSystem, Unit: panelSystemd.UnitName,
-				ConfigRetained: true, DataRetained: true, AccountRemoved: true, GroupRemoved: true,
-			}}
-			args := []string{"systemd", "uninstall", "--scope=system"}
-			switch scenario {
-			case "retained":
-				args = append(args, "--keep-user")
-				service.uninstallResult.AccountRemoved, service.uninstallResult.GroupRemoved = false, false
-				service.uninstallResult.AccountRetained, service.uninstallResult.GroupRetained = true, true
-				service.uninstallResult.AccountNote = "account and ownership retained by --keep-user"
-			case "partial failure":
-				service.err = errors.New("groupdel failed")
-				service.uninstallResult.GroupRemoved, service.uninstallResult.GroupRetained = false, true
-			case "json":
-				args = append(args, "--format=json")
-			}
-			stdout, _, err := executeSystemCommand(t, service, args...)
-			if (err != nil) != (scenario == "partial failure") || service.uninstallRequest.KeepUser != (scenario == "retained") {
-				t.Fatalf("request=%+v, error=%v", service.uninstallRequest, err)
-			}
-			if scenario == "json" {
-				var result systemd.UninstallResult
-				if err := json.Unmarshal([]byte(stdout), &result); err != nil || !result.AccountRemoved || !result.GroupRemoved || !result.DataRetained {
-					t.Fatalf("result=%+v, error=%v", result, err)
-				}
-				return
-			}
-			for _, want := range map[string][]string{
-				"removed":         {"  Service user       [removed]", "  Service group      [removed]"},
-				"retained":        {"  Service user       [retained]", "  Service group      [retained]", "--keep-user"},
-				"partial failure": {"Uninstall interrupted", "  Service user       [removed]", "  Service group      [retained]"},
-			}[scenario] {
-				if !strings.Contains(stdout, want) {
-					t.Fatalf("output missing %q: %s", want, stdout)
-				}
-			}
-		})
+func TestServiceUninstallRetainsState(t *testing.T) {
+	service := &fakeSystemdService{uninstallResult: systemd.UninstallResult{
+		Scope: systemd.ScopeSystem, Unit: panelSystemd.UnitName, ConfigRetained: true, DataRetained: true,
+	}}
+	out, _, err := executeSystemCommand(t, service, "service", "uninstall", "--scope=system")
+	if err != nil || !strings.Contains(out, "Settings and data") || strings.Contains(out, "Service user") {
+		t.Fatalf("unexpected uninstall output %q, %v", out, err)
 	}
 }
 
@@ -168,7 +127,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	// Unit file does not state one unambiguous path: unit state stays,
 	// storage locations are unknown.
 	service := &fakeSystemdService{statusResult: unit}
-	stdout, stderr, err := executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "systemd", "status", "--scope=user")
+	stdout, stderr, err := executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "service", "status", "--scope=user")
 	if err != nil || stderr != "" {
 		t.Fatalf("status error=%v stderr=%q", err, stderr)
 	}
@@ -187,7 +146,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	}
 	// Aligned fields: compare with runs of spaces collapsed.
 	spaces := regexp.MustCompile(" +")
-	text, _, err := executeSystemCommand(t, service, "--config", settingsPath, "systemd", "status", "--scope=user")
+	text, _, err := executeSystemCommand(t, service, "--config", settingsPath, "service", "status", "--scope=user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +163,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	// Unit file names the same file the CLI selected and it loads.
 	unit.UnitFileStatePath = absoluteSettings
 	service = &fakeSystemdService{statusResult: unit}
-	stdout, _, err = executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "systemd", "status", "--scope=user")
+	stdout, _, err = executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "service", "status", "--scope=user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +175,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 		report.SettingsFile.DatabasePath != filepath.Join(loaded.DataDir, "panel.db") || report.Configuration.DatabasePath != report.SettingsFile.DatabasePath {
 		t.Fatalf("loaded report=%+v", report)
 	}
-	text, _, err = executeSystemCommand(t, service, "--config", settingsPath, "systemd", "status", "--scope=user")
+	text, _, err = executeSystemCommand(t, service, "--config", settingsPath, "service", "status", "--scope=user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +199,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	// daemon-reload requirement is surfaced instead of calling it loaded.
 	unit.NeedDaemonReload = true
 	service = &fakeSystemdService{statusResult: unit}
-	stdout, _, err = executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "systemd", "status", "--scope=user")
+	stdout, _, err = executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "service", "status", "--scope=user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +207,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	if !report.UnitFile.Stale || !report.Service.NeedDaemonReload || report.UnitFile.SettingsPath != absoluteSettings {
 		t.Fatalf("stale report=%+v", report)
 	}
-	text, _, err = executeSystemCommand(t, service, "--config", settingsPath, "systemd", "status", "--scope=user")
+	text, _, err = executeSystemCommand(t, service, "--config", settingsPath, "service", "status", "--scope=user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +220,7 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	// both paths are kept, storage stays unknown, no parse detail is shown.
 	unit.UnitFileStatePath = filepath.Join(t.TempDir(), "missing.json")
 	service = &fakeSystemdService{statusResult: unit}
-	stdout, _, err = executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "systemd", "status", "--scope=user")
+	stdout, _, err = executeSystemCommand(t, service, "--config", settingsPath, "--format=json", "service", "status", "--scope=user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,50 +232,45 @@ func TestSystemdStatusLabelsOnDiskSourcesAndNeverClaimsLiveSettings(t *testing.T
 	}
 }
 
-func TestSystemdControlAndLogsPreserveOutputContracts(t *testing.T) {
+func TestServiceRestart(t *testing.T) {
 	service := &fakeSystemdService{controlResult: systemd.ControlResult[settings.Settings]{
 		Scope: systemd.ScopeSystem, Unit: panelSystemd.UnitName, Action: systemd.ActionRestart,
 	}}
-	stdout, stderr, err := executeSystemCommand(t, service, "systemd", "restart", "--scope=system")
+	stdout, stderr, err := executeSystemCommand(t, service, "service", "restart", "--scope=system")
 	if err != nil || stderr != "" || !strings.Contains(stdout, "Restarted system sing-box-panel.service") {
 		t.Fatalf("restart stdout=%q stderr=%q error=%v", stdout, stderr, err)
 	}
 	if service.controlScope != systemd.ScopeSystem || service.controlAction != systemd.ActionRestart {
 		t.Fatalf("control scope=%q action=%q", service.controlScope, service.controlAction)
 	}
-
-	service.logsResult = systemd.LogsResult{Scope: systemd.ScopeUser, Unit: panelSystemd.UnitName, Lines: 7, Since: "today", Text: "entry one\nentry two"}
-	stdout, stderr, err = executeSystemCommand(t, service, "systemd", "logs", "--scope=user", "--lines=7", "--since=today")
-	if err != nil || stderr != "" || stdout != "entry one\nentry two\n" {
-		t.Fatalf("logs stdout=%q stderr=%q error=%v", stdout, stderr, err)
-	}
-	if service.logsRequest.Lines != 7 || service.logsRequest.Since != "today" {
-		t.Fatalf("logs request = %+v", service.logsRequest)
+	service.controlAction = ""
+	if _, _, err := executeSystemCommand(t, service, "systemd", "restart"); err == nil || service.controlAction != "" {
+		t.Fatal("the retired systemd group must not control the service")
 	}
 }
 
 func TestSystemdErrorsHaveStableExitClasses(t *testing.T) {
 	service := &fakeSystemdService{err: systemd.ErrNotInstalled}
-	_, _, err := executeSystemCommand(t, service, "systemd", "status", "--scope=user")
+	_, _, err := executeSystemCommand(t, service, "service", "status", "--scope=user")
 	if cliui.ExitCode(err) != 6 {
 		t.Fatalf("not installed exit=%d error=%v", cliui.ExitCode(err), err)
 	}
 
 	settingsPath := commandSettingsFixture(t)
 	service.err = systemd.ErrPermission
-	_, _, err = executeSystemCommand(t, service, "--config", settingsPath, "systemd", "install", "--scope=system")
+	_, _, err = executeSystemCommand(t, service, "--config", settingsPath, "service", "install", "--scope=system")
 	if cliui.ExitCode(err) != 5 {
 		t.Fatalf("permission exit=%d error=%v", cliui.ExitCode(err), err)
 	}
 
 	service.err = errors.New("system bus unavailable")
-	_, _, err = executeSystemCommand(t, service, "systemd", "start", "--scope=system")
+	_, _, err = executeSystemCommand(t, service, "service", "start", "--scope=system")
 	if cliui.ExitCode(err) != 6 {
 		t.Fatalf("systemctl failure exit=%d error=%v", cliui.ExitCode(err), err)
 	}
 
 	service.err = nil
-	_, _, err = executeSystemCommand(t, service, "systemd", "logs", "--scope=container")
+	_, _, err = executeSystemCommand(t, service, "service", "status", "--scope=container")
 	if cliui.ExitCode(err) != 2 {
 		t.Fatalf("invalid scope exit=%d error=%v", cliui.ExitCode(err), err)
 	}
@@ -361,7 +315,7 @@ func TestSystemdInitialCredentialsSurviveActivationFailure(t *testing.T) {
 					controlResult: systemd.ControlResult[settings.Settings]{Initial: &value},
 					err:           errors.New("service activation failed"),
 				}
-				stdout, stderr, err := executeSystemCommand(t, service, "--config", path, "--format", format, "systemd", action, "--scope=user")
+				stdout, stderr, err := executeSystemCommand(t, service, "--config", path, "--format", format, "service", action, "--scope=user")
 				if err == nil || stdout != "" {
 					t.Fatal("activation failure claimed success")
 				}

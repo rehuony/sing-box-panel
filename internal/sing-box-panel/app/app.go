@@ -8,12 +8,14 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/rehuony/sing-box-panel/internal/buildinfo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/auth"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/backup"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/corecache"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/fleet"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/nodeconfig"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/releases"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/settings"
@@ -31,19 +33,22 @@ type Services struct {
 	Configs       *nodeconfig.Service
 	Cores         *corecache.Service
 	Subscriptions *subscription.Service
+	NetworkSync   *NetworkSync
 	Telemetry     *telemetry.Service
 	Fleet         *fleet.Service
 	Releases      *releases.Service
 	Backups       *backup.Service
+	// Geo locates addresses with the geolocation databases in the data
+	// directory; its owner closes it.
+	Geo *geo.Service
 }
 
 // Options adjusts the composition.
 type Options struct {
 	// Build is the panel's build, reported to nodes.
 	Build buildinfo.Info
-	// Observe receives every recorded panel log entry, such as for console
-	// output.
-	Observe func(store.LogEntry)
+	// Observe receives every panel event, such as for console output.
+	Observe func(telemetry.LogEntry)
 	// Downloader replaces the downloader of official core archives.
 	Downloader corecache.Downloader
 	// Releases adjusts where the panel's releases come from.
@@ -68,8 +73,11 @@ func New(database *store.Store, configuration settings.Settings, options Options
 	}
 	panelReleases := releases.New(options.Build, configuration.DataDir, panelSettings, records, releaseOptions)
 	subscriptions := subscription.New(database, panelSettings, records, subscription.Options{})
+	configs.SetNetwork(subscriptions)
+	locator := geo.New(filepath.Join(configuration.DataDir, geo.DirectoryName), geo.Options{})
+	subscriptions.SetLocator(locator)
 	nodes = fleet.New(database, panelSettings, records, configs, cores, fleet.Options{
-		Build: options.Build, Releases: panelReleases, PublicationChanged: subscriptions.RequestPoolSync,
+		Build: options.Build, Releases: panelReleases, PublicationChanged: subscriptions.RequestPoolSync, Connected: subscriptions.RequestNetworkSync,
 	})
 	return Services{
 		Sessions:      auth.NewSessions(database, panelSettings),
@@ -77,9 +85,11 @@ func New(database *store.Store, configuration settings.Settings, options Options
 		Configs:       configs,
 		Cores:         cores,
 		Subscriptions: subscriptions,
+		NetworkSync:   &NetworkSync{pending: map[string]string{}},
 		Telemetry:     records,
 		Fleet:         nodes,
 		Releases:      panelReleases,
+		Geo:           locator,
 		Backups: backup.New(backup.Options{
 			DataDir: configuration.DataDir, SettingsPath: configuration.Path(), PanelVersion: options.Build.Version,
 			Document: panelSettings.SavedDocument, PanelID: database.CurrentPanelID,

@@ -152,39 +152,6 @@ func (manager *Manager[T]) Control(ctx context.Context, requested Scope, action 
 	return ControlResult[T]{Scope: scope, Unit: manager.unitName, Action: action}, nil
 }
 
-func (manager *Manager[T]) Logs(ctx context.Context, request LogsRequest) (LogsResult, error) {
-	if err := manager.requireLinux(); err != nil {
-		return LogsResult{}, err
-	}
-	scope, err := manager.resolveScope(request.Scope)
-	if err != nil {
-		return LogsResult{}, err
-	}
-	if request.Lines < 1 || request.Lines > 100_000 {
-		return LogsResult{}, fmt.Errorf("%w: lines must be between 1 and 100000", ErrInvalid)
-	}
-	if hasControl(request.Since) {
-		return LogsResult{}, fmt.Errorf("%w: since must not contain control characters", ErrInvalid)
-	}
-	args := []string{"--no-pager", "--output=short-iso", "--lines=" + strconv.Itoa(request.Lines)}
-	if scope == ScopeUser {
-		args = append(args, "--user-unit="+manager.unitName)
-	} else {
-		args = append(args, "--unit="+manager.unitName)
-	}
-	if strings.TrimSpace(request.Since) != "" {
-		args = append(args, "--since", request.Since)
-	}
-	result, err := manager.runResult(ctx, "journalctl", args...)
-	if err != nil {
-		return LogsResult{}, err
-	}
-	return LogsResult{
-		Scope: scope, Unit: manager.unitName, Lines: request.Lines, Since: request.Since,
-		Text: strings.TrimSuffix(string(result.Stdout), "\n"),
-	}, nil
-}
-
 // Empty/masked drop-ins have no directives and cannot override ExecStart.
 // Unknown quoting, unreadable paths and any nonempty customization stay ambiguous.
 func inactiveDropIns(value string) bool {

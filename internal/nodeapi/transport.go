@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -301,10 +302,19 @@ type Client struct {
 // accepts. HTTPS is verified with the system's trusted certificate
 // authorities.
 func NewClient(panelURL string) (*Client, error) {
+	return NewClientWithDialer(panelURL, nil)
+}
+
+// NewClientWithDialer lets the node keep its control connection on the
+// host uplink. TLS and the authenticated protocol are unchanged.
+func NewClientWithDialer(panelURL string, dialer *net.Dialer) (*Client, error) {
 	if err := ValidPanelURL(panelURL); err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if dialer != nil {
+		transport.DialContext = dialer.DialContext
+	}
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13}
 	return &Client{base: panelURL, http: &http.Client{Transport: transport}}, nil
 }

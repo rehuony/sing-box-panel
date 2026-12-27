@@ -13,14 +13,15 @@ import type {
   FleetStatus,
   MetricsHistory,
   MetricsSnapshot,
+  Network,
   NodeSettings,
+  Routing,
+  Rules,
   RuntimeHistoryPage,
   RuntimeStatus,
   Session,
   StartupArtifactSummary,
-  SubscriptionChannel,
-  SubscriptionChannelSummary,
-  SubscriptionRuleSet,
+  SubscriptionProfile,
   SubscriptionSource,
   SubscriptionToken,
   SystemUpdate,
@@ -157,50 +158,44 @@ export const testStartupArtifact: StartupArtifactSummary = {
   created_at: '2026-08-26T07:30:00Z',
 };
 
-export const testSubscriptionChannels: SubscriptionChannel[] = [
-  {
-    id: 'channel_sing_box',
-    name: 'Primary sing-box',
-    format: 'sing-box',
-    config: { groups: [], routes: [], default_exit: { kind: 'direct' } },
-    enabled: true,
-    created_at: '2026-08-26T07:00:00Z',
-    updated_at: '2026-08-26T07:05:00.000000001Z',
-  },
-];
+export const testRules: Rules = {
+  sets: [
+    {
+      id: 'rule_set_streaming',
+      icon: 'tv',
+      name: 'Streaming',
+      lines: [{ kind: 'domain_suffix', value: 'netflix.com' }, { kind: 'list', value: 'geosite:netflix' }],
+    },
+    { id: 'rule_set_direct', icon: 'layers', name: 'Direct', lines: [{ kind: 'domain_suffix', value: 'cn' }] },
+  ],
+  lists: [{ source: 'geosite:netflix', entry_count: 2, fetched_at: '2026-08-26T07:00:00Z', last_attempt_at: '2026-08-26T07:00:00Z' }],
+  updated_at: '2026-08-26T07:00:00.000000001Z',
+};
 
-/** The channels as the list reads them: an empty channel publishes no nodes and exits DIRECT. */
-export const testSubscriptionChannelSummaries: SubscriptionChannelSummary[] = testSubscriptionChannels.map(channel => ({
-  id: channel.id, name: channel.name, format: channel.format, enabled: channel.enabled,
-  node_count: 0, route_count: 0, final_exit: { kind: 'direct' },
-  created_at: channel.created_at, updated_at: channel.updated_at,
-}));
+export const testRouting: Routing = {
+  groups: [],
+  tables: [{ unit: 'client', lines: [{ target: 'direct', sets: ['rule_set_direct'] }], rest: 'direct' }],
+  updated_at: '2026-08-26T07:00:00.000000001Z',
+};
 
-export const testSubscriptionRuleSets: SubscriptionRuleSet[] = [
-  {
-    id: 'rule_set_streaming',
-    client: 'mihomo',
-    icon: 'tv',
-    name: 'Streaming',
-    rules: [
-      { kind: 'domain_suffix', value: 'netflix.com' },
-      { kind: 'remote', remote: { name: 'streaming', url: 'https://rules.example/streaming.mrs', format: 'mrs', behavior: 'domain', accelerated: false } },
-    ],
-    channels: [],
-    created_at: '2026-08-26T07:00:00Z',
-    updated_at: '2026-08-26T07:00:00.000000001Z',
-  },
-  {
-    id: 'rule_set_direct',
-    client: 'sing-box',
-    icon: 'layers',
-    name: 'Direct',
-    rules: [{ kind: 'domain_suffix', value: 'cn' }],
-    channels: [],
-    created_at: '2026-08-26T07:00:00Z',
-    updated_at: '2026-08-26T07:00:00.000000001Z',
-  },
-];
+export const testNetwork: Network = {
+  links: [],
+  inbounds: [],
+  eligible_nodes: [testNode.id],
+  pending: {},
+  syncing: false,
+  sync_failed: false,
+  restart_required: [],
+};
+
+export const testSubscriptionProfile: SubscriptionProfile = {
+  name: 'sing-box-panel',
+  update_hours: 24,
+  direct_dns: 'alidns',
+  lan_direct: true,
+  block_stun: true,
+  updated_at: '2026-08-26T07:00:00.000000001Z',
+};
 
 export const testSubscriptionSources: SubscriptionSource[] = [
   {
@@ -220,7 +215,6 @@ export const testSubscriptionSources: SubscriptionSource[] = [
 export const testSubscriptionTokens: SubscriptionToken[] = [
   {
     id: 'token_primary',
-    user_id: 'user_1',
     label: 'phone',
     enabled: true,
     successful_request_count: 0,
@@ -316,7 +310,6 @@ export const testDashboardSnapshot: DashboardStreamSnapshot = {
   history_1h: { ...testMetricsHistory, bucket_seconds: 60 },
   history_24h: testMetricsHistory,
   runtime_24h: testRuntimeHistory,
-  activity: { items: [], total: 0 },
 };
 
 export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<ApiClient> {
@@ -334,7 +327,7 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     deleteNode: vi.fn<ApiClient['deleteNode']>(),
     createNodeEnrollment: vi.fn<ApiClient['createNodeEnrollment']>(),
     cancelNodeEnrollment: vi.fn<ApiClient['cancelNodeEnrollment']>(async () => undefined),
-    listFilesystemEntries: vi.fn<ApiClient['listFilesystemEntries']>().mockResolvedValue({ path: '/', parent: '/', requested_path: '/', fallback: false, items: [], total: 0, offset: 0, limit: 50 }),
+    listFilesystemEntries: vi.fn<ApiClient['listFilesystemEntries']>().mockResolvedValue({ root: '/', path: '/', parent: '/', requested_path: '/', fallback: false, items: [], total: 0, offset: 0, limit: 50 }),
     resolveFilesystemPath: vi.fn<ApiClient['resolveFilesystemPath']>().mockImplementation(async input => ({ path: input.path, parent: '/', kind: input.mode === 'output-file' ? 'file' : input.mode, exists: true, symlink: false })),
     enableCore: vi.fn<ApiClient['enableCore']>().mockResolvedValue(testRuntimeStatus),
     disableCore: vi.fn<ApiClient['disableCore']>().mockResolvedValue(testRuntimeStatus),
@@ -412,24 +405,37 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     stopRuntime: vi.fn<ApiClient['stopRuntime']>().mockResolvedValue({ desired_running: false, target_generation: 2, observation_state: 'stopped' }),
     restartRuntime: vi.fn<ApiClient['restartRuntime']>().mockResolvedValue(testRuntimeStatus),
     rollbackRuntime: vi.fn<ApiClient['rollbackRuntime']>(),
-    listSubscriptionChannels: vi.fn<ApiClient['listSubscriptionChannels']>().mockResolvedValue({ items: testSubscriptionChannelSummaries }),
-    setSubscriptionChannelOrder: vi.fn<ApiClient['setSubscriptionChannelOrder']>().mockResolvedValue(undefined),
-    getSubscriptionChannel: vi.fn<ApiClient['getSubscriptionChannel']>().mockResolvedValue(testSubscriptionChannels[0]),
-    createSubscriptionChannel: vi.fn<ApiClient['createSubscriptionChannel']>().mockResolvedValue(testSubscriptionChannels[0]),
-    updateSubscriptionChannel: vi.fn<ApiClient['updateSubscriptionChannel']>().mockResolvedValue(testSubscriptionChannels[0]),
-    deleteSubscriptionChannel: vi.fn<ApiClient['deleteSubscriptionChannel']>().mockResolvedValue(undefined),
-    previewSubscriptionChannel: vi.fn<ApiClient['previewSubscriptionChannel']>().mockResolvedValue({
-      user_id: 'user_1',
-      channel: testSubscriptionChannels[0],
-      node_publications: [],
-      result: {
-        format: 'sing-box',
-        media_type: 'application/json',
-        content: '',
-        node_count: 0,
-        diagnostics: [],
-      },
-    }),
+    getRules: vi.fn<ApiClient['getRules']>().mockResolvedValue(testRules),
+    saveRules: vi.fn<ApiClient['saveRules']>().mockImplementation(async input => ({
+      ...testRules, sets: input.sets.map((set, index) => ({ ...set, id: set.id || `rule_set_${index}` })),
+      updated_at: '2026-08-26T08:00:00.000000001Z',
+    })),
+    matchRule: vi.fn<ApiClient['matchRule']>().mockResolvedValue({ target: 'example.com', matches: [] }),
+    getRuleListEntries: vi.fn<ApiClient['getRuleListEntries']>().mockImplementation(async source => ({
+      source, fetched_at: '2026-08-26T07:00:00Z',
+      lines: [{ kind: 'domain_suffix', value: 'netflix.com' }, { kind: 'domain_suffix', value: 'nflxvideo.net' }],
+    })),
+    refreshRuleLists: vi.fn<ApiClient['refreshRuleLists']>().mockResolvedValue(testRules.lists),
+    getRouting: vi.fn<ApiClient['getRouting']>().mockResolvedValue(testRouting),
+    saveRouting: vi.fn<ApiClient['saveRouting']>().mockImplementation(async input => ({
+      ...input, updated_at: '2026-08-26T08:00:00.000000001Z',
+    })),
+    getNetwork: vi.fn<ApiClient['getNetwork']>().mockResolvedValue(testNetwork),
+    getNetworkPlaces: vi.fn<ApiClient['getNetworkPlaces']>().mockResolvedValue({ geo: {}, nodes: [], users: [] }),
+    getNetworkProbes: vi.fn<ApiClient['getNetworkProbes']>().mockResolvedValue({ items: [] }),
+    traceNetworkLink: vi.fn<ApiClient['traceNetworkLink']>().mockResolvedValue({ address: '', host: '', hops: [], node_id: '', reached: false }),
+    getNetworkProbeHistory: vi.fn<ApiClient['getNetworkProbeHistory']>().mockResolvedValue({ bucket_seconds: 300, items: [] }),
+    traceNetwork: vi.fn<ApiClient['traceNetwork']>().mockRejectedValue(new Error('not traced')),
+    updateNetworkInbound: vi.fn<ApiClient['updateNetworkInbound']>().mockImplementation(async (nodeID, input) => ({
+      node_id: nodeID, host: '', in_use: true, ...input,
+    })),
+    getSubscriptionProfile: vi.fn<ApiClient['getSubscriptionProfile']>().mockResolvedValue(testSubscriptionProfile),
+    saveSubscriptionProfile: vi.fn<ApiClient['saveSubscriptionProfile']>().mockImplementation(async input => ({
+      ...input, updated_at: '2026-08-26T08:00:00.000000001Z',
+    })),
+    previewSubscription: vi.fn<ApiClient['previewSubscription']>().mockImplementation(async client => ({
+      client, media_type: 'application/json', content: '{}', node_count: 0, diagnostics: [],
+    })),
     listSubscriptionNodes: vi.fn<ApiClient['listSubscriptionNodes']>().mockResolvedValue({ items: [], node_publications: [], diagnostics: [] }),
     setSubscriptionNodeOrder: vi.fn<ApiClient['setSubscriptionNodeOrder']>().mockResolvedValue({ items: [], node_publications: [], diagnostics: [] }),
     getSubscriptionNode: vi.fn<ApiClient['getSubscriptionNode']>(),
@@ -442,15 +448,6 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     deleteSubscriptionSource: vi.fn<ApiClient['deleteSubscriptionSource']>().mockResolvedValue(undefined),
     refreshSubscriptionSource: vi.fn<ApiClient['refreshSubscriptionSource']>().mockResolvedValue(testSubscriptionSources[0]),
     previewSubscriptionSource: vi.fn<ApiClient['previewSubscriptionSource']>().mockResolvedValue({ items: [] }),
-    listSubscriptionRuleSets: vi.fn<ApiClient['listSubscriptionRuleSets']>().mockResolvedValue({ items: testSubscriptionRuleSets }),
-    setSubscriptionRuleSetOrder: vi.fn<ApiClient['setSubscriptionRuleSetOrder']>().mockResolvedValue(undefined),
-    createSubscriptionRuleSet: vi.fn<ApiClient['createSubscriptionRuleSet']>().mockImplementation(async input => ({
-      ...input, icon: input.icon ?? 'layers', id: 'rule_set_new', channels: [], created_at: '2026-08-26T08:00:00Z', updated_at: '2026-08-26T08:00:00.000000001Z',
-    })),
-    updateSubscriptionRuleSet: vi.fn<ApiClient['updateSubscriptionRuleSet']>().mockImplementation(async (id, input) => ({
-      ...testSubscriptionRuleSets.find(set => set.id === id)!, ...input, updated_at: '2026-08-26T08:00:00.000000001Z',
-    })),
-    deleteSubscriptionRuleSet: vi.fn<ApiClient['deleteSubscriptionRuleSet']>().mockResolvedValue(undefined),
     listSubscriptionTokens: vi.fn<ApiClient['listSubscriptionTokens']>().mockResolvedValue({ items: testSubscriptionTokens }),
     setSubscriptionTokenOrder: vi.fn<ApiClient['setSubscriptionTokenOrder']>().mockResolvedValue(undefined),
     getSubscriptionTokenSecret: vi.fn<ApiClient['getSubscriptionTokenSecret']>().mockResolvedValue({ token: 'sample-subscription-token' }),
@@ -472,11 +469,6 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     readCoreLog: vi.fn<ApiClient['readCoreLog']>()
       .mockResolvedValue({ file: '2026-09-19-000.log', text: '', generation: 'test-generation', next_offset: 0, size: 0 }),
     streamCoreLog: vi.fn<ApiClient['streamCoreLog']>(async function* () {}),
-    listPanelLogs: vi.fn<ApiClient['listPanelLogs']>().mockResolvedValue({ items: [], total: 0 }),
-    getLogUsage: vi.fn<ApiClient['getLogUsage']>().mockResolvedValue({ entries: 0, bytes: 0 }),
-    clearPanelLogs: vi.fn<ApiClient['clearPanelLogs']>().mockResolvedValue({ deleted: 0, freed_bytes: 0 }),
-    clearCoreRuntimeHistory: vi.fn<ApiClient['clearCoreRuntimeHistory']>().mockResolvedValue({ deleted: 0 }),
-    listFleetRuntimeHistory: vi.fn<ApiClient['listFleetRuntimeHistory']>().mockResolvedValue({ items: [], total: 0 }),
     streamMetrics: vi.fn<ApiClient['streamMetrics']>(async function* (signal) {
       await new Promise<void>((resolve) => {
         if (signal?.aborted) resolve();
@@ -509,6 +501,9 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     getRecentMetrics: vi.fn<ApiClient['getRecentMetrics']>().mockResolvedValue({
       from: '2026-09-19T00:00:00Z', to: '2026-09-19T00:02:00Z', samples: [], idle: [],
     }),
+    getHostNetwork: vi.fn<ApiClient['getHostNetwork']>(),
+    previewHostNetwork: vi.fn<ApiClient['previewHostNetwork']>(),
+    changeHostNetwork: vi.fn<ApiClient['changeHostNetwork']>(),
     getNodeSettings: vi.fn<ApiClient['getNodeSettings']>().mockResolvedValue(testNodeSettings),
     saveNodeSettings: vi.fn<ApiClient['saveNodeSettings']>(async input => ({ ...input, revision: input.revision + 1 })),
     getSystemUpdate: vi.fn<ApiClient['getSystemUpdate']>().mockResolvedValue(testSystemUpdate),

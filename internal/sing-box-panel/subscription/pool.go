@@ -52,12 +52,12 @@ func inboundTag(originKey string) string {
 
 // SyncPool makes the pool what its inputs yield: every fleet node's
 // published inbounds and every node a source's filter keeps. A node keeps
-// its ID, display name, position, channel memberships and grants while its
+// its ID, display name, position, entries and rule targets while its
 // origin keeps it, even under a new name or address (see the store's
-// matchPoolNodes); nodes that are gone are deleted with their memberships
-// and grants, and new nodes are appended in origin order. A source whose content no longer reads and a fleet node with
+// matchPoolNodes); nodes that are gone are deleted, releasing what names
+// them, and new nodes are appended in origin order. A source whose content no longer reads and a fleet node with
 // neither a public host nor a public IP keep their nodes as they are, so a
-// node that briefly reports no public IP takes no node out of its channels.
+// node that briefly reports no public IP takes no node out of a subscription.
 // Synchronizations run one at a time, and one whose inputs are those the
 // last one synchronized from returns at once, without reading any source.
 func (application *Service) SyncPool(ctx context.Context) error {
@@ -82,6 +82,7 @@ func (application *Service) SyncPool(ctx context.Context) error {
 		err = application.database.SynchronizeSubscriptionPool(ctx, plan)
 		if err == nil {
 			application.syncedFingerprint = plan.Fingerprint
+			application.RequestNetworkSync()
 			return nil
 		}
 		if !errors.Is(err, store.ErrSubscriptionPoolInputsChanged) || attempt == 2 {
@@ -129,7 +130,7 @@ func (application *Service) planPool(inputs store.SubscriptionPoolInputs) (store
 			return store.SubscriptionPoolSynchronization{}, err
 		}
 		plan.Nodes = append(plan.Nodes, store.SubscriptionPoolNodeInput{
-			ID: poolNodeID(originInbound, inbound.NodeID, key), NodeID: inbound.NodeID, OriginKey: key,
+			InboundID: poolNodeID(originInbound, inbound.NodeID, key), NodeID: inbound.NodeID, OriginKey: key,
 			OriginName: inbound.Node.OriginName, DisplayName: inbound.NodeName + " · " + inbound.Node.OriginName,
 			Protocol: inbound.Node.Type, Outbound: outbound,
 		})
@@ -148,7 +149,7 @@ func (application *Service) planPool(inputs store.SubscriptionPoolInputs) (store
 				return store.SubscriptionPoolSynchronization{}, err
 			}
 			plan.Nodes = append(plan.Nodes, store.SubscriptionPoolNodeInput{
-				ID: poolNodeID(originSource, source.ID, item.OriginKey), SourceID: source.ID, OriginKey: item.OriginKey,
+				SourceID: source.ID, OriginKey: item.OriginKey,
 				OriginName: item.Name, DisplayName: item.Name, Protocol: item.Protocol, Outbound: outbound,
 			})
 		}
@@ -307,7 +308,7 @@ func (application *Service) SubscriptionNodes(ctx context.Context) (Subscription
 }
 
 func (application *Service) SubscriptionNode(ctx context.Context, id string) (SubscriptionNodeDetail, error) {
-	if !validPublicID(id) {
+	if !policyID(id) {
 		return SubscriptionNodeDetail{}, store.ErrSubscriptionNodeNotFound
 	}
 	node, err := application.database.SubscriptionPoolNode(ctx, id)
@@ -328,10 +329,10 @@ func subscriptionNodeDetail(node store.SubscriptionPoolNode) (SubscriptionNodeDe
 // UpdateSubscriptionNode changes a node's display name while its updated_at
 // is still expected. The name is unique in the pool, ignoring case.
 func (application *Service) UpdateSubscriptionNode(ctx context.Context, id, displayName string, expected time.Time) (SubscriptionNodeDetail, error) {
-	if !validPublicID(id) {
+	if !policyID(id) {
 		return SubscriptionNodeDetail{}, store.ErrSubscriptionNodeNotFound
 	}
-	// Channels cannot publish a name with a comma.
+	// Clients cannot take a name with a comma.
 	if err := store.ValidateNodeDisplayName(displayName); err != nil || strings.Contains(displayName, ",") {
 		return SubscriptionNodeDetail{}, ErrInvalidNodeDisplayName
 	}

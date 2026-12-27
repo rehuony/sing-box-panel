@@ -42,6 +42,23 @@
   --color-highlight-magenta: #b4237a;
   --color-highlight-yellow: #8a6a00;
 
+  /* The network map: its floor, land dots, the light around marks, which only a dark floor shows, links and labels. */
+  --color-map-floor: #e8e9ef;
+  --color-map-land: #70748c;
+  --color-map-lit: #e8e9ef;
+  --color-map-line: #3a3c52;
+  --color-map-label: #181822;
+  /* States on the map, told apart at a few pixels: failed and offline nodes, broken links, imported nodes, and a mark's shadow. */
+  --color-map-danger: oklch(46% 0.18 20);
+  --color-map-broken: oklch(59% 0.15 58);
+  --color-map-imported: #6b6e83;
+  --color-map-shadow: oklch(24% 0.015 280 / 16%);
+  --color-network-user: oklch(56% 0.16 255);
+  /* The topology's kinds of place besides the client, which takes the user colour: imported nodes, direct and reject. */
+  --color-node-imported: oklch(63% 0.12 80);
+  --color-node-direct: oklch(60% 0.13 158);
+  --color-node-reject: oklch(58% 0.16 18);
+
   /* States. */
   --color-success: oklch(59% 0.14 165);
   --color-success-soft: oklch(95% 0.03 165);
@@ -164,6 +181,19 @@
   --color-highlight-cyan: #8be9fd;
   --color-highlight-magenta: #f079bd;
   --color-highlight-yellow: #f1fa8c;
+  --color-map-floor: #111217;
+  --color-map-land: #9ea3be;
+  --color-map-lit: #b0b6dc;
+  --color-map-line: #b2b7d6;
+  --color-map-label: #ecedf6;
+  --color-map-danger: oklch(64% 0.19 20);
+  --color-map-broken: oklch(78% 0.14 72);
+  --color-map-imported: #9a9db3;
+  --color-map-shadow: #00000066;
+  --color-network-user: oklch(70% 0.15 255);
+  --color-node-imported: oklch(78% 0.11 82);
+  --color-node-direct: oklch(75% 0.12 158);
+  --color-node-reject: oklch(72% 0.14 18);
   --color-success: oklch(72% 0.14 165);
   --color-success-soft: oklch(27% 0.055 165);
   --color-success-text: oklch(83% 0.105 165);

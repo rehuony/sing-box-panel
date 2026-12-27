@@ -16,6 +16,7 @@ installer_component=""
 installer_binary_name=""
 installer_show_help=false
 installer_assume_yes=false
+installer_binary_only=false
 installer_architecture=""
 installer_binary_path=""
 installer_settings_path=""
@@ -27,6 +28,7 @@ installer_temporary_directory=""
 installer_usage() {
   cat <<'EOF'
 usage: installer.sh [--component panel|node] [--version vMAJOR.MINOR.PATCH] [--yes]
+                    [--binary-only]
 
 Install one component of a signed sing-box-panel Linux release for the
 current effective user:
@@ -36,6 +38,7 @@ current effective user:
 
 options:
   --component NAME   install panel or node; without it the installer asks
+  --binary-only      install the executable without touching the service
   --version VERSION  install one exact published release (for example v0.1.0)
   -y, --yes          replace an existing binary without prompting
   -h, --help         show this help
@@ -43,20 +46,19 @@ options:
 Without --version, the installer selects the latest stable GitHub Release.
 An explicit version must name a stable release, such as v1.2.3.
 
-The installer first reports which components are installed for this user and
-the state of their systemd services. It verifies the signed checksum manifest,
-installs the selected binary, and does not read, validate, or initialize
-settings or data. It does not install, start, stop, or restart a systemd
-service; the installed binary's systemd commands do that. scripts/cleanup.sh
-finds what earlier releases left behind and removes an installation.
+A root install on a host running systemd creates and starts the service.
+Use --binary-only to manage it yourself. Other installations only replace
+the executable. Configure host networking in the paired node's settings.
 EOF
 }
+
+installer_use_color() { [[ -t 2 && -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]]; }
 
 # installer_label prints a level label, colored on a terminal, padded so
 # every message starts in the same column.
 installer_label() {
   local level="$1" color="$2"
-  if [[ -t 2 && -z "${NO_COLOR:-}" && "${TERM:-}" != dumb ]]; then
+  if installer_use_color; then
     printf '\033[%sm%-7s\033[0m ' "${color}" "${level}" >&2
   else
     printf '%-7s ' "${level}" >&2
@@ -146,6 +148,7 @@ installer_parse_args() {
   installer_requested_component=""
   installer_show_help=false
   installer_assume_yes=false
+  installer_binary_only=false
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -167,6 +170,10 @@ installer_parse_args() {
       ;;
     -y | --yes)
       installer_assume_yes=true
+      shift
+      ;;
+    --binary-only)
+      installer_binary_only=true
       shift
       ;;
     -h | --help)
@@ -692,29 +699,43 @@ installer_print_next_steps() {
   local binary="${installer_binary_path}"
   local binary_directory="${binary%/*}"
   local scope="--scope=${installer_service_scope}"
+  local service_command=service commands
+  # Pinned older releases list systemd in completion. Even an unknown
+  # command can exit successfully with --help.
+  if commands="$("${binary}" __completeNoDesc "" 2>/dev/null)" &&
+    [[ "${commands}" =~ (^|[[:space:]])systemd([[:space:]]|$) ]]; then
+    service_command=systemd
+  fi
 
   installer_success "Installed ${installer_binary_name} ${version}"
   printf '\n  %-14s  %s\n' Binary "${binary}"
   printf '  %-14s  %s (default)\n' Settings "${installer_settings_path}"
   printf '  %-14s  %s (default)\n' 'Data directory' "${installer_default_data_dir}"
-  if [[ "${installer_component}" == panel ]]; then
-    printf '\nStart the panel in this terminal (creates missing settings and data):\n'
-    printf '  %q server start\n' "${binary}"
+  if [[ "${installer_service_scope}" == system && "${installer_binary_only}" == false && "${service_command}" == service ]] &&
+    systemctl --no-ask-password show --property=Version --value >/dev/null 2>&1; then
+    installer_info "Installing the system service as root"
+    if [[ "${service_installed}" == true ]]; then
+      "${binary}" service install --scope=system || return
+      "${binary}" service restart --scope=system || return
+    else
+      "${binary}" service install --scope=system --now || return
+    fi
   else
-    printf '\nStart the node and its console in this terminal (creates missing settings and prints the console password):\n'
-    printf '  %q server start\n' "${binary}"
-    printf '\nEnroll it from the console, or with the command its panel shows after adding it:\n'
+    if [[ "${service_installed}" == true ]]; then
+      printf '\nRefresh the unit and restart the service:\n'
+      printf '  %q %s install %s\n' "${binary}" "${service_command}" "${scope}"
+      printf '  %q %s restart %s\n' "${binary}" "${service_command}" "${scope}"
+    else
+      printf '\nStart in this terminal or install the service:\n'
+      printf '  %q server start\n' "${binary}"
+      printf '  %q %s install %s --now\n' "${binary}" "${service_command}" "${scope}"
+    fi
+  fi
+  if [[ "${installer_component}" == node ]]; then
+    printf '\nEnroll from the node console or run the command shown by the panel:\n'
     printf '  %q enroll --code <code>\n' "${binary}"
+    printf '  Manage host networking in the panel after enrollment.\n'
   fi
-  if [[ "${service_installed}" == true ]]; then
-    printf '\nThe %s service still runs the previous binary. Refresh its unit and restart it:\n' "${installer_service_scope}"
-  else
-    printf '\nTo run it as a systemd service instead (creates missing settings and service directories):\n'
-    printf '  %q systemd install %s --now\n' "${binary}" "${scope}"
-    printf '\nAfter a later binary upgrade, refresh the unit and restart the service:\n'
-  fi
-  printf '  %q systemd install %s\n' "${binary}" "${scope}"
-  printf '  %q systemd restart %s\n' "${binary}" "${scope}"
   printf '\nEnable shell completion:\n'
   printf '  %-5s %s\n' 'bash:' "source <(${installer_binary_name} completion bash)" \
     'fish:' "${installer_binary_name} completion fish | source" \

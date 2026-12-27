@@ -52,7 +52,7 @@ func NewRootCommand(deps Dependencies) *cobra.Command {
 		newServerCommand(deps, state),
 		newConfigCommand(state),
 		newSystemCommand(state, service),
-		newSystemdCommand(state, service),
+		newServiceCommand(state, service),
 		cliui.Completion(root),
 	)
 	return root
@@ -64,6 +64,7 @@ func newEnrollCommand(deps Dependencies, state *options, service systemdService)
 		Use:   "enroll",
 		Short: "Enroll this node with a panel using a one-time code",
 		Long: "Enroll this node with a panel using a one-time code. A running node switches to the new panel within a few seconds.\n\n" +
+			"Only enroll with a trusted panel. Its administrators can install executable cores and, on a system node, manage host networking.\n\n" +
 			"Missing settings are created first, with a generated console password.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

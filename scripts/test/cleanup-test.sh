@@ -87,11 +87,11 @@ test_check_reports_without_changes() {
   output="$(<"${test_root}/stdout")"
   for expected in /etc/systemd/system/sing-box-panel-update.path /usr/local/bin/sing-box-panel.previous \
     /var/lib/sing-box-panel/node-tls.pem "fields the current release rejects: nodes.endpoint nodes.trust" \
-    "rewrite it: sing-box-panel systemd install --scope=system" "enroll the node again" \
+    "Run sing-box-panel service install --scope=system" "enroll the node again" \
     "does not look like a panel data directory" "Remove what was left behind: cleanup.sh legacy"; do
     [[ "${output}" == *"${expected}"* ]] || fail "check did not report: ${expected}"
   done
-  [[ "${output}" != *"sing-box-node systemd install"* ]] || fail "a current unit was reported as outdated"
+  [[ "${output}" != *"sing-box-node service install"* ]] || fail "a current unit was reported as outdated"
   [[ ! -s "${test_root}/commands" ]] || fail "check ran host commands"
   pass
 }
@@ -122,7 +122,11 @@ test_legacy_keeps_the_installation() {
 test_purge_one_component() {
   local host="${test_root}/node-only"
   make_host "${host}"
+  mkdir -p "${host}/etc/sysctl.d"
+  echo 'net.core.default_qdisc = fq' >"${host}/etc/sysctl.d/90-sing-box-node.conf"
   run_cleanup "${host}" purge --component node --yes || fail "node purge failed: $(<"${test_root}/stderr")"
+  grep -q '90-sing-box-node.conf' "${test_root}/stdout" || fail "network settings were not reported"
+  assert_present "${host}/etc/sysctl.d/90-sing-box-node.conf" "host network settings"
   for path in etc/systemd/system/sing-box-node.service usr/local/bin/sing-box-node etc/sing-box-node var/lib/sing-box-node; do
     assert_absent "${host}/${path}" "the node"
   done
@@ -151,8 +155,25 @@ test_purge_everything() {
   grep -q 'systemctl disable --now sing-box-panel.service' "${test_root}/commands" || fail "the system service was not stopped"
   grep -q 'systemctl --user disable --now sing-box-panel.service' "${test_root}/commands" || fail "the user service was not stopped"
   grep -q 'systemctl daemon-reload' "${test_root}/commands" || fail "systemd was not reloaded"
-  grep -q 'userdel -- sing-box-panel' "${test_root}/commands" || fail "the service account was kept"
-  grep -q 'groupdel -- sing-box-panel' "${test_root}/commands" || fail "the service group was kept"
+  ! grep -Eq 'userdel|groupdel' "${test_root}/commands" || fail "cleanup modified a system identity"
+  pass
+}
+
+test_purge_preserves_network_baseline_when_reset_fails() {
+  local host="${test_root}/network"
+  make_host "${host}"
+  printf '{"managed":{"net.ipv4.tcp_mtu_probing":{"baseline":"0","value":"1"}}}\n' >"${host}/var/lib/sing-box-node/host-network.json"
+  if run_cleanup "${host}" purge --component node --yes; then
+    fail "purge ignored an unrestored host policy"
+  fi
+  assert_present "${host}/var/lib/sing-box-node/host-network.json" "rollback record"
+  assert_present "${host}/usr/local/bin/sing-box-node" "recovery command"
+  mv "${host}/etc/sing-box-node/setting.json" "${host}/setting.json.saved"
+  if run_cleanup "${host}" purge --component node --yes; then
+    fail "purge ignored a rollback record without matching settings"
+  fi
+  assert_present "${host}/var/lib/sing-box-node/host-network.json" "orphaned rollback record"
+  [[ ! -s "${test_root}/commands" ]] || fail "purge stopped services without matching settings"
   pass
 }
 
@@ -198,6 +219,7 @@ test_check_reports_without_changes
 test_legacy_keeps_the_installation
 test_purge_one_component
 test_purge_everything
+test_purge_preserves_network_baseline_when_reset_fails
 test_purge_keeping_data
 test_clean_host
 pass

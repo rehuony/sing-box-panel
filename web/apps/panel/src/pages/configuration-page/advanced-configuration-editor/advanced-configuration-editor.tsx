@@ -1,21 +1,20 @@
+import { Braces } from 'lucide-react';
 import { basicSetup } from 'codemirror';
 import { createPortal } from 'react-dom';
+import { search } from '@codemirror/search';
 import { json } from '@codemirror/lang-json';
 import { useTranslation } from 'react-i18next';
+import { indentUnit } from '@codemirror/language';
 import { isolateHistory } from '@codemirror/commands';
 import { EditorView, keymap } from '@codemirror/view';
-import { Button } from '@shared/components/ui/button';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { openSearchPanel, search } from '@codemirror/search';
-import { foldAll, indentUnit, unfoldAll } from '@codemirror/language';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
-import { Braces, FoldVertical, Search, UnfoldVertical } from 'lucide-react';
 
+import { IconAction } from '@/components/icon-action';
 import { ErrorNotice } from '@/components/error-notice';
-import { chineseEditorPhrases, editorTheme } from '@/components/code-editor';
+import { ToolbarActions } from '@/components/workspace-toolbar';
+import { chineseEditorPhrases, EditorSearchPanel, editorTheme, EditorTools, SearchPanelHost } from '@/components/code-editor';
 
-import { SearchPanelHost } from './search-panel-host';
-import { EditorSearchPanel } from './editor-search-panel';
 import { encodeCanonicalDraft, parseCanonicalDraft } from '../use-canonical-configuration';
 
 export interface AdvancedConfigurationEditorProps {
@@ -23,6 +22,7 @@ export interface AdvancedConfigurationEditorProps {
   error: unknown;
   disabled: boolean;
   onChange: (text: string) => void;
+  toolbarTarget?: HTMLElement | null;
 }
 
 function formatDocument(view: EditorView): boolean {
@@ -43,7 +43,9 @@ function formatDocument(view: EditorView): boolean {
   }
 }
 
-export function AdvancedConfigurationEditor({ disabled, text, error, onChange }: AdvancedConfigurationEditorProps) {
+export function AdvancedConfigurationEditor({
+  disabled, text, error, onChange, toolbarTarget,
+}: AdvancedConfigurationEditorProps) {
   const { t, i18n } = useTranslation();
   const hostRef = useRef<HTMLDivElement>(null);
   const [searchPanel, setSearchPanel] = useState<SearchPanelHost | null>(null);
@@ -110,24 +112,27 @@ export function AdvancedConfigurationEditor({ disabled, text, error, onChange }:
     }
   }, [text]);
 
-  function run(command: (view: EditorView) => boolean) {
-    if (editorRef.current) {
-      editorRef.current.focus();
-      command(editorRef.current);
-    }
-  }
-
   return (
-    <div className='relative flex h-full min-h-0 min-w-0 flex-col'>
-      <div className='floating-toolbar'>
-        <Button aria-label={t('configuration.advanced.search')} title={t('configuration.advanced.search')} onClick={() => run(openSearchPanel)} size='icon-xs' type='button' variant='ghost'><Search aria-hidden='true' /></Button>
-        <Button aria-label={t('configuration.advanced.format')} title={t('configuration.advanced.format')} disabled={disabled || error !== null} onClick={() => run(formatDocument)} size='icon-xs' type='button' variant='ghost'>
-          <Braces aria-hidden='true' />
-        </Button>
-        <Button aria-label={t('configuration.advanced.fold')} title={t('configuration.advanced.fold')} onClick={() => run(foldAll)} size='icon-xs' type='button' variant='ghost'><FoldVertical aria-hidden='true' /></Button>
-        <Button aria-label={t('configuration.advanced.unfold')} title={t('configuration.advanced.unfold')} onClick={() => run(unfoldAll)} size='icon-xs' type='button' variant='ghost'><UnfoldVertical aria-hidden='true' /></Button>
-      </div>
-      <div className='min-h-0 min-w-0 flex-1 overflow-hidden rounded-[var(--radius-control)]' ref={hostRef} />
+    <div className='flex h-full min-h-0 min-w-0 flex-col'>
+      <ToolbarActions target={toolbarTarget}>
+        <EditorTools editorRef={editorRef} searchLabel={t('configuration.advanced.search')}>
+          <IconAction
+            aria-keyshortcuts='Control+Shift+f Meta+Shift+f'
+            disabled={disabled || error !== null}
+            label={t('configuration.advanced.format')}
+            onClick={() => {
+              const view = editorRef.current;
+              if (!view) return;
+              view.focus();
+              formatDocument(view);
+            }}
+            variant='flat'
+          >
+            <Braces aria-hidden />
+          </IconAction>
+        </EditorTools>
+      </ToolbarActions>
+      <div className='min-h-0 min-w-0 flex-1 overflow-hidden' ref={hostRef} />
       {searchPanel && createPortal(<EditorSearchPanel host={searchPanel} />, searchPanel.dom)}
       {error === null ? null : <ErrorNotice id='configuration-json-error' error={error instanceof Error ? error.message : t('configuration.advanced.invalidJSON')} />}
     </div>

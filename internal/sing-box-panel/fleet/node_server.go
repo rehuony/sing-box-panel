@@ -81,7 +81,7 @@ func (server *nodeServer) Enroll(ctx context.Context, request *nodeapi.EnrollReq
 	if err != nil {
 		return nil, nodeapi.Errorf(nodeapi.CodeInternal, "read panel identity")
 	}
-	service.recordNodeEvent(store.LogLevelInfo, "node.enrolled", "Node enrolled", node.ID)
+	service.recordNodeEvent(telemetry.LogLevelInfo, "node.enrolled", "Node enrolled", node.ID)
 	return &nodeapi.EnrollResponse{NodeId: node.ID, PanelId: panelID}, nil
 }
 
@@ -139,6 +139,11 @@ func (server *nodeServer) Connect(stream *nodeapi.ConnectServer) error {
 	if !nodeapi.VerifyProof(node.PublicKey, panelID, node.ID, nonce, frame.GetProof()) {
 		return nodeapi.Errorf(nodeapi.CodeUnauthenticated, "session proof is invalid")
 	}
+	if hello.GetCheckOnly() {
+		return stream.Send(&nodeapi.ConnectResponse{Frame: &nodeapi.ConnectResponse_Welcome{
+			Welcome: &nodeapi.Welcome{Protocol: &nodeapi.ProtocolVersion{Major: nodeapi.ProtocolMajor, Minor: nodeapi.ProtocolMinor}},
+		}})
+	}
 	sessionID, err := database.NewID(service.random, "session")
 	if err != nil {
 		return nodeapi.Errorf(nodeapi.CodeInternal, "generate session")
@@ -174,7 +179,7 @@ func (server *nodeServer) Connect(stream *nodeapi.ConnectServer) error {
 			// The loop has ended, so no late sample brings the node back.
 			service.records.ForgetNode(node.ID)
 		}
-		service.recordNodeEvent(store.LogLevelInfo, "node.disconnected", "Node disconnected", node.ID)
+		service.recordNodeEvent(telemetry.LogLevelInfo, "node.disconnected", "Node disconnected", node.ID)
 	}()
 	service.sessions.replace(node.ID, current)
 	defer service.sessions.remove(node.ID, current)
@@ -201,7 +206,7 @@ func (server *nodeServer) Connect(stream *nodeapi.ConnectServer) error {
 		return err
 	}
 	service.syncMetricsInterval(node.ID)
-	service.recordNodeEvent(store.LogLevelInfo, "node.connected", "Node connected", node.ID)
+	service.recordNodeEvent(telemetry.LogLevelInfo, "node.connected", "Node connected", node.ID)
 
 	validation := time.NewTicker(validationInterval)
 	defer validation.Stop()
@@ -362,12 +367,12 @@ func boundedText(value string, maximum int) bool {
 	return true
 }
 
-func (service *Service) recordNodeEvent(level store.LogLevel, code, message, nodeID string) {
+func (service *Service) recordNodeEvent(level telemetry.LogLevel, code, message, nodeID string) {
 	if service.records == nil {
 		return
 	}
 	service.records.RecordEvent(telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: level, Code: code, Message: message,
+		Level: level, Code: code, Message: message,
 		Metadata: telemetry.LogMetadata(map[string]any{"node_id": nodeID}),
 	})
 }
@@ -388,7 +393,7 @@ func (server *nodeServer) FetchArtifact(request *nodeapi.FetchArtifactRequest, s
 		return nodeapi.Errorf(nodeapi.CodeNotFound, "the artifact is no longer cached")
 	}
 	if err != nil {
-		service.recordNodeEvent(store.LogLevelError, "core.artifact.open_failed", "Cached core archive could not be opened", nodeID)
+		service.recordNodeEvent(telemetry.LogLevelError, "core.artifact.open_failed", "Cached core archive could not be opened", nodeID)
 		return nodeapi.Errorf(nodeapi.CodeInternal, "open cached artifact")
 	}
 	defer file.Close()

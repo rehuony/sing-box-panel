@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useQueryClient } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -14,6 +14,29 @@ import { useCurrentNode } from '@/stores/current-node.store';
 import { createMockApiClient, testFleetStatus, testMetrics, testNode } from '@/tests/api/mock-api-client';
 
 describe('node workspace', () => {
+  it('offers the way back to the fleet only after confirming the node is missing', async () => {
+    const client = createMockApiClient();
+    client.getFleetStatus.mockRejectedValueOnce(new Error('unreachable')).mockResolvedValue({ items: [] });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(
+        <ApiClientProvider client={client}>
+          <MemoryRouter initialEntries={[`/nodes/${testNode.id}`]}>
+            <Routes><Route element={<NodeWorkspace />} path='/nodes/:nodeId' /></Routes>
+          </MemoryRouter>
+        </ApiClientProvider>,
+      );
+      expect(await screen.findByText('unreachable')).toBeVisible();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(await screen.findByRole('link', { name: 'All nodes' })).toHaveAttribute('href', '/nodes');
+      expect(screen.getByText('This node does not exist')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('re-renders its view when the node changes, not when it only reports again', async () => {
     let cache: QueryClient | undefined;
     let renders = 0;

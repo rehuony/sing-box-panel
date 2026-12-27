@@ -17,8 +17,8 @@ lists each package's responsibility and the dependency direction.
 
 | Service | Runs on | Responsibilities | Never does |
 | --- | --- | --- | --- |
-| Panel (`sing-box-panel`) | One host | Web UI and management API; node registry, enrollment and sessions; each node's editable configuration and revisions; the core version catalog and artifact cache; the node release of its own version that nodes update from; the subscription node pool, sources, rule sets, channels, keys, templates, rendering and `/sub` delivery; aggregated metrics, traffic, runtime history and panel logs; backups and restores of its settings and databases | Run sing-box, read node hosts' files, fetch anything on a node's behalf except core artifacts and its node release |
-| Node (`sing-box-node`) | Every proxy host | One sing-box runtime: verified core installs, configuration check and activation, process supervision and recovery, rollback bundles; host metrics, public IP, read-only filesystem browsing, core logs and traffic counters; reports its host, configuration and runtime state; carries out panel commands; a password-protected console for its enrollment and read-only readings | Accept connections from its panel, serve the panel's Web UI, hold subscription data or the panel's administrator credentials |
+| Panel (`sing-box-panel`) | One host | Web UI and management API; node registry, enrollment and sessions; each node's editable configuration and revisions; the core version catalog and artifact cache; the node release of its own version that nodes update from; the subscription node pool, sources, the rules and their remote lists, the subscription configuration, keys, rendering and `/sub` delivery; aggregated metrics, traffic and runtime history; backups and restores of its settings and databases | Run sing-box, read node hosts' files, fetch anything on a node's behalf except core artifacts and its node release |
+| Node (`sing-box-node`) | Every proxy host | One sing-box runtime: verified core installs, configuration check and activation, process supervision and recovery, rollback bundles; host metrics, public IP, resource browsing, optional TUN and kernel policy, core logs and traffic counters; reports its host, configuration and runtime state; carries out panel commands; a password-protected console for its enrollment and read-only readings | Accept connections from its panel, serve the panel's Web UI, hold subscription data or the panel's administrator credentials |
 
 The panel host runs no sing-box. A panel host that should also carry proxy
 traffic runs a node that connects to the panel over loopback, so every host is
@@ -28,7 +28,7 @@ managed through the same path.
 
 ```text
    Browser (panel Web UI)                 Subscription clients
-          │ HTTPS /api/v1                       │ HTTPS /sub/{token}/{channel}
+          │ HTTPS /api/v1                       │ HTTPS /sub/{token}
           ▼                                     ▼
  ┌──────────────────────────── panel ────────────────────────────┐
  │ httpapi · fleet · nodeconfig · corecache · subscription ·     │
@@ -98,12 +98,12 @@ Frames are `oneof` envelopes:
 | Direction | Frames |
 | --- | --- |
 | Panel → node | `Challenge`, `Welcome`, `Command { request_id, deadline, body }`, `Cancel { request_id }`, `TelemetryControl`, `CoreLogPolicy` |
-| Node → panel | `Hello`, `Proof`, `Result { request_id, outcome or problem }`, `Event` (state report, runtime transition, metrics sample with traffic counters) |
+| Node → panel | `Hello`, `Proof`, `Result { request_id, outcome or problem }`, `Event` (state report, runtime transition, metrics sample with traffic counters, probe report) |
 
 The command bodies are typed: check configuration; enable and disable a core;
 check a startup artifact; start, stop, restart and roll back;
 install, remove and list cores; print an installed core's configuration schema;
-read the runtime status; browse and resolve filesystem paths; list, read, delete
+read runtime and host network status, preview and apply host changes, confirm or revert a TUN trial, browse and resolve resource paths, list, read, delete
 and clear core log files; and update the node to the panel's release. A command that uses the configuration carries the node's saved
 revision: its ID, file revision, SHA-256 and bytes. The panel follows a core log
 by reading it again each second, once for all the streams that follow the file,
@@ -111,18 +111,30 @@ so the protocol has no follow command.
 
 Panel and node are released together. Within `v1` new commands and fields come
 with a new minor protocol version, the field numbers and names of a removed
-command stay reserved, and `Hello` carries the minor version. The panel accepts a
-node with the same major version and records its build version and minor
-version. Each command belongs to the minor version that added it, and the
+command stay reserved, and `Hello` carries the minor version. The panel and
+node must share a protocol major version. Their application releases can
+span major versions during an update. The panel records the node's build
+version and protocol minor version. Each command belongs to the minor version that added it, and the
 panel refuses to send a command to a node whose session names an older minor
 version, answering `node_upgrade_required` without contacting the node. The
-contract is at minor version 3. Minor version 1 adds the release endpoint,
+contract is at minor version 6. Minor version 1 adds the release endpoint,
 `UpdateNode` and the state report's last update attempt; minor version 2 adds
 `GetCoreSchema`, which runs the installed core's `sing-box schema` for a core of a
 line that has it and returns its output, at most 3 MiB; and minor version 3 adds
 the core log retention, in `Welcome` and as `CoreLogPolicy`, which the panel
-sends only to nodes of that minor version. Every other command is in minor
-version 0.
+sends only to nodes of that minor version; minor version 4 adds `ProbeReport`,
+in which a node reports every 30 seconds how it reached the network exits of its
+applied configuration, the outbounds tagged `sbp:` and the exit's ID; and minor
+version 5 adds `TraceRoute`, which traces the way to a host hop by hop, and
+the traffic counters' `links`, what the core moved to each network exit.
+Minor version 6 adds `GetHostNetwork`, `PreviewHostNetwork`, `ApplyHostNetwork`
+and `ResolveHostNetwork`, the host report, the filesystem root and a
+`check_only` connection proof that leaves the active session in place.
+The panel requires minor version 6 for `BrowseFilesystem` and
+`ResolveFilesystemPath` because earlier nodes lack the resource directory boundary. A node
+stores the confirmed policy and rollback state. The panel caches reported
+state and never queues a host change for an offline node.
+Every other command is in minor version 0.
 A breaking change moves to a new package.
 
 The release endpoint authenticates on its own, apart from the session, so the
@@ -163,7 +175,7 @@ too, while the node runs.
 **Boundaries.**
 
 - A node accepts no connection from its panel. Its control surfaces are the sing-box Clash API, on loopback only, and its password-protected console on the address its settings name.
-- A node validates every command itself. Filesystem browsing stays read-only and non-recursive; artifacts must match the digest the panel supplies; configurations pass `sing-box check` with the exact selected core before activation.
+- A node validates every command itself. Filesystem browsing is read-only and confined to `runtime/resources/`. Host network writes use fixed fields and a node-issued plan. Artifacts must match the digest the panel supplies; configurations pass `sing-box check` with the exact selected core before activation.
 - The panel sends a node only that node's configuration, artifacts and grants. Subscription tokens, source contents, administrator credentials and other nodes' data never leave the panel.
 - The panel stores node public keys, never node private keys. A compromised node cannot impersonate another node or read panel data.
 
@@ -182,8 +194,8 @@ too, while the node runs.
 | Host facts, metrics, public IP, filesystem | Node, live | The panel keeps bounded metrics history |
 | Traffic counters | Node, cumulative across core restarts in a durable checkpoint | The panel computes each node's deltas, its periods from its own reset day, and its usage against its own quota |
 | Core log files | Node, bounded and sanitized by the retention the panel's settings set | The panel relays reads on demand and keeps no copy |
-| Panel log and operation outcomes | Panel, in its own `logs.db`, kept until cleared | Node events are recorded with their node ID |
-| Subscriptions: node pool and its order, sources, rule sets and their order, channels, keys, templates | Panel | — |
+| Panel events and operation outcomes | The panel's service output, not stored | Events about a node carry its node ID |
+| Subscriptions: node pool and its order, sources, the rules and their downloaded lists, the subscription configuration, keys | Panel | — |
 | Panel settings, administrator credentials and sessions | Panel | — |
 | Node settings: panel URL, data directory and identity key; console settings and password hash | Node | — |
 
@@ -191,11 +203,14 @@ The panel's configuration for a node is authoritative. The first state report
 of each session carries the configuration of the bundle the node runs, if any;
 while the node's editable file is still the empty document it was created with,
 that report seeds it, so a node enrolled again keeps its configuration. The seed
-keeps the revision ID the node reports unless the panel already uses that ID,
+leaves out what the node network added and keeps the revision ID the node
+reports unless the panel already uses that ID or the network added something,
 so the node's inbounds stay published without a restart. After that, changes
 flow only from the panel, and the node records each revision under the panel's
-ID even when its document matches the one it runs. "Unapplied changes" means the panel's saved revision or selected core
-differs from what the node reports as applied.
+ID even when its document matches the one it runs. The panel sends the saved
+revision with the node network's part, a revision of its own derived from both.
+"Unapplied changes" means that revision or the selected core differs from what
+the node reports as applied.
 
 Both services use SQLite through `modernc.org/sqlite`, each with its own
 numbered migrations from a shared baseline format; neither converts a database
@@ -268,8 +283,8 @@ names only when its bytes match the digest the node reported. A published
 endpoint uses the node's public host override or, without one, the public IP the
 node reports; a node with neither, or whose revision cannot be published,
 publishes nothing and is named in a diagnostic while the other nodes publish.
-Each inbound's pool ID and default display name include its node, and channel
-membership refers to these stable IDs. The subscription traffic
+Each inbound's pool ID and default display name include its node, and the
+routing refers to nodes by these stable IDs. The subscription traffic
 header sums the usage and the quotas of the nodes a subscription carries. Third-party sources belong to the panel and depend on no node.
 
 ## Management API and Web UI
@@ -279,8 +294,8 @@ each node's resources under that node.
 
 | Scope | Resources |
 | --- | --- |
-| Fleet | `/fleet/status` (the nodes with their metrics, filtered by state, tag and text, and paged) and `/fleet/stream` (the same nodes, then their changes), `/fleet/commands` (start, stop, restart, install a core version or update on listed nodes or every node with a tag, streaming each node's outcome) and `/fleet/commands/{commandId}` (following one again), `/fleet/runtime/history` (every node's runtime transitions), `/nodes` (list with each node's reported state, tags, whether an update is available and its last update attempt, a new node's enrollment code, rename, delete) and `/nodes/{nodeId}/enrollment` (a new code for an enrolled node, and canceling an unused code), fleet traffic status with each node's usage and quota, core catalog and artifact cache, `/system/update` (the panel's version, the newest release, a check and the panel's own update), subscriptions, panel settings, backups and restores, the panel log, restarting the panel, authentication |
-| One node | `/nodes/{nodeId}/…`: status, cores, configuration file and check, runtime controls, rollback, filesystem, core logs, metrics and their stream and history, dashboard stream, settings (public host, traffic quota and period, tags), update to the panel's release, traffic periods and runtime history |
+| Fleet | `/fleet/status` (the nodes with their metrics, filtered by state, tag and text, and paged) and `/fleet/stream` (the same nodes, then their changes), `/fleet/commands` (start, stop, restart, install a core version or update on listed nodes or every node with a tag, streaming each node's outcome) and `/fleet/commands/{commandId}` (following one again), `/nodes` (list with each node's reported state, tags, whether an update is available and its last update attempt, a new node's enrollment code, rename, delete) and `/nodes/{nodeId}/enrollment` (a new code for an enrolled node, and canceling an unused code), fleet traffic status with each node's usage and quota, core catalog and artifact cache, `/system/update` (the panel's version, the newest release, a check and the panel's own update), subscriptions, panel settings, backups and restores, restarting the panel, authentication |
+| One node | `/nodes/{nodeId}/…`: status, cores, configuration file and check, runtime controls, rollback, resource paths, [host network](host-network.md#panel-api), core logs, metrics and their stream and history, dashboard stream, settings (public host, traffic quota and period, tags), update to the panel's release, traffic periods and runtime history |
 
 A fleet command runs the single-node operation on each selected node, at most
 four at once, records each as its own operation and streams each node's outcome
@@ -355,8 +370,8 @@ internal/
     nodeconfig/          per-node editable file, revisions, check and apply through fleet
     corecache/           upstream catalog discovery, artifact cache and distribution
     schema/              configuration schemas: the reviewed 1.13 schema and preparation of the ones cores print
-    subscription/        node pool, sources and parsers, inbound conversion, rule sets, channels, keys, templates, renderers
-    telemetry/           metrics, traffic, runtime history and the panel log
+    subscription/        node pool, sources and parsers, inbound conversion, rules and lists, configuration, keys, renderers
+    telemetry/           metrics, traffic, runtime history and panel events
     backup/              backups of the settings file and databases, and staged restores
     auth/ settings/
     systemd/             the panel's unit templates and settings-file state for the shared lifecycle
@@ -370,7 +385,8 @@ internal/
     artifacts/           verified core installs
     runtime/             process supervision, intents, recovery, Clash API monitor
     corelogs/            bounded native process output
-    host/                host metrics, public IP, read-only filesystem
+    host/                host metrics, public IP, resource paths
+    hostnetwork/         TUN overlay, route ownership, local kernel policy, trials and recovery
     service/             the node's use cases: installs, checks, activation, supervision, recovery, traffic counters, core logs, filesystem
     store/               node SQLite: revisions, bundles, intents, recovery, traffic checkpoint, command results
     systemd/             the node's unit templates and settings-file state for the shared lifecycle
@@ -384,8 +400,8 @@ internal/
   database/              SQLite opening, pragmas, migrations and data-directory locks shared by both stores; snapshots for backups
   logredact/             log redaction applied by both services
   webauth/               password hashing, login limits, origin and CSRF checks of both management APIs
-  systemd/               one service's systemd lifecycle: units, dedicated account, status, control
-  cliui/                 what both command lines share: output, errors, help, server output and the systemd commands
+  systemd/               one service's systemd lifecycle: units, system installation migration, status and control
+  cliui/                 what both command lines share: output, errors, help, server output and the `service` commands
   pathguard/             symlink-safe containment and shared-directory checks for service directories
 
   Shared domain: both services use these and never import a service
@@ -409,11 +425,11 @@ imports and may use any package.
 ## Packaging
 
 - One module and one release build both binaries for `linux/amd64` and `linux/arm64`; the signed `SHA256SUMS` covers both.
-- The installer takes `--component panel|node`, or asks which when neither is given, reports what is already installed, and installs only that binary.
-- Each service has its own systemd unit and dedicated account, installed by its own binary's `systemd` commands over one shared lifecycle. The node unit carries the privileges sing-box needs; the panel unit drops them because it runs no sing-box.
-- A node reports its build version in each session; the panel records it and returns it with the node in the management API, with whether it differs from the panel's release.
+- The [installer](../scripts/README.md#release-installer) handles one component per run. On a systemd host it installs and starts the system service as root unless `--binary-only` is selected. Host networking stays off until configured in the panel.
+- Each service has its own systemd unit, managed by `service` commands over a shared lifecycle. Both system units run as root. The panel has no capabilities and only the node can manage host networking. See [systemd permissions](systemd.md#system-service).
+- A node reports its build version in each session. The panel records it and flags an update only when both builds are releases and the panel's version is newer. This includes major version changes. Protocol compatibility is checked separately.
 - Both binaries embed the release key and update themselves only to a signed release newer than the running version. The panel updates from the latest stable GitHub release, from its settings or with `sing-box-panel update`; an enrolled node updates to the panel's own release, from the panel or with `sing-box-node update`, and never contacts GitHub, so both run one version; a node without a panel updates from the latest stable GitHub release with `sing-box-node update`.
-- How a binary is replaced depends on how it runs. A process that may write its executable, a user service or one in the foreground, verifies and installs the release itself; a user service then restarts its unit, and a foreground process keeps running the old version until it is restarted. A system service runs as its dedicated account with a read-only system, so it stages the verified release in `updates/VERSION/` of its data directory, writes `updates/request` naming the version and stops with exit status 75, which its unit restarts on. Before the service starts, the unit's install step runs as root: it copies the staged files beside the executable before reading them, verifies them with the installed binary's key, refuses anything older than or equal to the installed version, installs and writes `updates/result`, which the service reads when it starts and reports. Updates go one way: the replaced binary is not kept, and nothing is left beside the executable. The panel's update waits while nodes are being updated, and node updates wait while the panel updates itself. See the [systemd packaging guide](systemd.md#updates).
+- How a binary is replaced depends on how it runs. A process that may write its executable, a user service or one in the foreground, verifies and installs the release itself; a user service then restarts its unit, and a foreground process keeps running the old version until it is restarted. A system service has a read-only executable directory, so it stages the verified release in `updates/VERSION/` of its data directory, writes `updates/request` naming the version and stops with exit status 75, which its unit restarts on. Before the service starts, the unit's install step runs as root: it copies the staged files beside the executable before reading them, verifies them with the installed binary's key, refuses anything older than or equal to the installed version, installs and writes `updates/result`, which the service reads when it starts and reports. Updates go one way: the replaced binary is not kept, and nothing is left beside the executable. The panel's update waits while nodes are being updated, and node updates wait while the panel updates itself. See the [systemd packaging guide](systemd.md#updates).
 
 ## Preserved guarantees
 

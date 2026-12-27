@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,17 +49,37 @@ func ConsoleFrom(ctx context.Context) *Console {
 // Style is how the output colors text.
 func (output *Console) Style() Style { return output.style }
 
-// Event prints one log entry: its time, its level colored by severity and
-// its message.
-func (output *Console) Event(at time.Time, level, code, message string) {
+// Event prints one log entry: its time, its level colored by severity, its
+// message and what metadata, a JSON object or nothing, records about it as
+// key=value pairs in key order.
+func (output *Console) Event(at time.Time, level, code, message string, metadata json.RawMessage) {
+	var fields map[string]any
+	_ = json.Unmarshal(metadata, &fields)
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	if output.structured {
-		_ = json.NewEncoder(output.writer).Encode(map[string]any{"time": at, "level": level, "code": code, "message": message})
+		document := map[string]any{"time": at, "level": level, "code": code, "message": message}
+		if len(fields) > 0 {
+			document["metadata"] = fields
+		}
+		_ = json.NewEncoder(output.writer).Encode(document)
 		return
 	}
+	line := message
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		value := fmt.Sprint(fields[key])
+		if _, nested := fields[key].(string); !nested {
+			if encoded, err := json.Marshal(fields[key]); err == nil {
+				value = string(encoded)
+			}
+		}
+		if value == "" || strings.ContainsAny(value, " \t\"=") {
+			value = fmt.Sprintf("%q", value)
+		}
+		line += "  " + key + "=" + value
+	}
 	label := output.style.Level(level, fmt.Sprintf("%-5s", strings.ToUpper(level)))
-	_, _ = fmt.Fprintf(output.writer, "%s  %s  %s\n", at.Local().Format("15:04:05"), label, message)
+	_, _ = fmt.Fprintf(output.writer, "%s  %s  %s\n", at.Local().Format("15:04:05"), label, line)
 }
 
 // Ready announces a running server: title, aligned fields and a note as

@@ -128,7 +128,7 @@ func TestHelpSectionOrder(t *testing.T) {
 		{name: "group help command", args: []string{"help", "server"}, usage: "server [flags] [command]", inherited: true, subcommands: true},
 		{name: "completion group", args: []string{"completion", "--help"}, usage: "completion [flags] [command]", inherited: true, subcommands: true},
 		{name: "system group", args: []string{"system", "--help"}, usage: "system [flags] [command]", inherited: true, subcommands: true},
-		{name: "systemd group", args: []string{"systemd", "--help"}, usage: "systemd [flags] [command]", inherited: true, subcommands: true},
+		{name: "service group", args: []string{"service", "--help"}, usage: "service [flags] [command]", inherited: true, subcommands: true},
 		{name: "config group", args: []string{"config", "--help"}, usage: "config [flags] [command]", inherited: true, subcommands: true},
 		{name: "config set", args: []string{"config", "set", "--help"}, usage: "config set [FIELD VALUE] [flags]", inherited: true, examples: true},
 		{name: "config verify", args: []string{"config", "verify", "--help"}, usage: "config verify [flags]", inherited: true, examples: true},
@@ -307,7 +307,7 @@ func TestVersionOutputFormats(t *testing.T) {
 			}
 			want := "sing-box-panel " + info.Version + "\n"
 			if format != "text" {
-				want = `{"version":"v1.2.3-rc.1+build.5","commit":"abc","date":"2026-08-26","protocol":"1.3"}` + "\n"
+				want = `{"version":"v1.2.3-rc.1+build.5","commit":"abc","date":"2026-08-26","protocol":"1.6"}` + "\n"
 			}
 			if stdout.String() != want {
 				t.Fatalf("stdout = %q, want %q", stdout.String(), want)
@@ -373,7 +373,7 @@ var visibleLeafCapabilities = []string{
 	"config init", "config show", "config get", "config set", "config verify",
 	"node add", "node list", "node enroll", "node rename", "node remove",
 	"system backup", "system df", "system prune", "system restore",
-	"systemd install", "systemd uninstall", "systemd status", "systemd start", "systemd stop", "systemd restart", "systemd logs",
+	"service install", "service uninstall", "service status", "service start", "service stop", "service restart",
 	"completion bash", "completion zsh", "completion fish",
 }
 

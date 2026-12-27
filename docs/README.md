@@ -11,7 +11,8 @@ Schema and packaging contracts remain beside their owning components.
 | Panel settings, services, installation maintenance and shell completion | [CLI reference](cli.md) |
 | Install, import and select a version; inspect release-line support and migration rules | [Core versions](core-versions.md) |
 | Edit and validate configuration; operate, recover and observe the runtime | [Configuration and runtime](configuration-and-runtime.md) |
-| Publish subscriptions, manage access, and inspect logs, metrics and traffic | [Subscriptions and observability](subscriptions-and-observability.md) |
+| Route host traffic, tune the kernel or recover locally | [Host networking](host-network.md) |
+| Publish subscriptions, route the node network, manage access, and inspect logs, metrics and traffic | [Subscriptions and observability](subscriptions-and-observability.md) |
 
 ## Developing and releasing
 

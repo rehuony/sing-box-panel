@@ -33,6 +33,8 @@ type session struct {
 	// then does the session accept commands.
 	ready     chan struct{}
 	readyOnce sync.Once
+	// Serialize runtime changes with the status check before an automatic restart.
+	runtimeMu sync.Mutex
 	// telemetryMu orders Welcome and the control frames after it;
 	// metricsInterval and coreLogPolicy are what the node was last told,
 	// starting with what Welcome names.

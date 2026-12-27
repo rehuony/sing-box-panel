@@ -11,23 +11,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
 )
 
 func TestObservabilityHTTPReadsOnlyPersistedEvidence(t *testing.T) {
 	handler, database := newCoreHTTPFixture(t)
-	entry, err := handler.services.Telemetry.RecordLog(context.Background(), telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelWarn, Code: "runtime.sample",
-		Message: "token=must-not-leak", Metadata: json.RawMessage(`{"authorization":"Bearer secret"}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	nodeID := testutil.CreateNode(t, database, "edge")
 	nodePath := "/api/v1/nodes/" + nodeID
 	now := time.Now().UTC().Truncate(time.Second)
@@ -48,33 +39,6 @@ func TestObservabilityHTTPReadsOnlyPersistedEvidence(t *testing.T) {
 	record(thisMonth, 42, 17)
 	periodID := "traffic_" + thisMonth.Format("20060102") + "_" + thisMonth.AddDate(0, 1, 0).Format("20060102")
 	olderPeriodID := "traffic_" + lastMonth.Format("20060102") + "_" + thisMonth.Format("20060102")
-
-	logs := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/logs?source=panel&level=warn&limit=1", "", "")
-	if logs.Code != http.StatusOK || !strings.Contains(logs.Body.String(), entry.ID) {
-		t.Fatalf("logs status=%d body=%s", logs.Code, logs.Body.String())
-	}
-	if strings.Contains(logs.Body.String(), "must-not-leak") || strings.Contains(logs.Body.String(), "Bearer secret") {
-		t.Fatalf("logs leaked credentials: %s", logs.Body.String())
-	}
-	shownLog := authenticatedRequest(t, handler, http.MethodGet, "/api/v1/logs/"+entry.ID, "", "")
-	if shownLog.Code != http.StatusOK || !strings.Contains(shownLog.Body.String(), `"code":"runtime.sample"`) {
-		t.Fatalf("log status=%d body=%s", shownLog.Code, shownLog.Body.String())
-	}
-	deletedLog := authenticatedRequest(t, handler, http.MethodDelete, "/api/v1/logs/"+entry.ID, "", "")
-	if deletedLog.Code != http.StatusOK || !strings.Contains(deletedLog.Body.String(), `"deleted":true`) {
-		t.Fatalf("delete log status=%d body=%s", deletedLog.Code, deletedLog.Body.String())
-	}
-	if _, err := handler.services.Telemetry.RecordLog(context.Background(), telemetry.LogRecordRequest{
-		Source: store.LogSourcePanel, Level: store.LogLevelInfo, Code: "retention.sample",
-		Message: "safe metadata", Metadata: json.RawMessage(`{}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	clearBefore := url.QueryEscape(time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
-	clearedLogs := authenticatedRequest(t, handler, http.MethodDelete, "/api/v1/logs?source=panel&before="+clearBefore, "", "")
-	if clearedLogs.Code != http.StatusOK || !strings.Contains(clearedLogs.Body.String(), `"deleted":1`) {
-		t.Fatalf("clear logs status=%d body=%s", clearedLogs.Code, clearedLogs.Body.String())
-	}
 
 	// A node that never reported state has no live evidence, only its
 	// recorded traffic; the fleet's status sums every node.
@@ -167,9 +131,6 @@ func TestObservabilityHTTPIsAuthenticatedAndStrict(t *testing.T) {
 		target string
 		code   string
 	}{
-		{target: "/api/v1/logs?since=not-a-time", code: "time_invalid"},
-		{target: "/api/v1/logs?after_time=2026-08-26T00%3A00%3A00Z", code: "log_cursor_invalid"},
-		{target: "/api/v1/logs?source=other", code: "log_filter_invalid"},
 		{target: nodePath + "/traffic/periods?from=2026-08-27T00%3A00%3A00Z&to=2026-08-26T00%3A00%3A00Z", code: "traffic_range_invalid"},
 		{target: nodePath + "/traffic/periods?before_time=2026-08-27T00%3A00%3A00Z", code: "traffic_cursor_invalid"},
 		{target: nodePath + "/metrics?latest=true", code: "query_invalid"},
@@ -182,101 +143,8 @@ func TestObservabilityHTTPIsAuthenticatedAndStrict(t *testing.T) {
 	}
 	method := authenticatedRequest(t, handler, http.MethodPost, nodePath+"/metrics", "", "")
 	assertCoreHTTPProblem(t, method, http.StatusMethodNotAllowed, "method_not_allowed")
-	// A literal path keeps its methods: deleting it is not deleting a log entry by that ID.
-	literal := authenticatedRequest(t, handler, http.MethodDelete, "/api/v1/logs/panel", "", "")
-	assertCoreHTTPProblem(t, literal, http.StatusMethodNotAllowed, "method_not_allowed")
 	missing := authenticatedRequest(t, handler, http.MethodGet, nodePath+"/traffic/periods/missing", "", "")
 	assertCoreHTTPProblem(t, missing, http.StatusNotFound, "traffic_period_not_found")
-}
-
-func TestDurableLogSSEStreamsSanitizedEntriesAndReconnectCursor(t *testing.T) {
-	handler, _ := newCoreHTTPFixture(t)
-	entry, err := handler.services.Telemetry.RecordLog(context.Background(), telemetry.LogRecordRequest{
-		Source: store.LogSourceSecurity, Level: store.LogLevelWarn, Code: "auth.sample",
-		Message: "token=must-not-stream", Metadata: json.RawMessage(`{"password":"secret","request_id":"request_1"}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	request := httptest.NewRequest(
-		http.MethodGet,
-		"/api/v1/logs/stream?since="+url.QueryEscape(entry.Time.Add(-time.Second).Format(time.RFC3339Nano))+"&limit=10",
-		nil,
-	).WithContext(ctx)
-	testutil.Authorize(t, handler, request)
-	response := newFlushRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		handler.ServeHTTP(response, request)
-	}()
-	select {
-	case <-response.flushed:
-		cancel()
-	case <-time.After(2 * time.Second):
-		cancel()
-		t.Fatal("log SSE did not flush its initial event")
-	}
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("log SSE did not stop after request cancellation")
-	}
-
-	body := response.Body.String()
-	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/event-stream; charset=utf-8" ||
-		!strings.Contains(body, "id: "+logEventID(entry)) || !strings.Contains(body, "event: log") ||
-		!strings.Contains(body, `"request_id":"request_1"`) {
-		t.Fatalf("SSE status=%d headers=%v body=%s", response.Code, response.Header(), body)
-	}
-	if strings.Contains(body, "must-not-stream") || strings.Contains(body, `"password":"secret"`) {
-		t.Fatalf("SSE leaked sanitized values: %s", body)
-	}
-	cursor, err := parseLogEventID(logEventID(entry))
-	if err != nil || cursor.ID != entry.ID || !cursor.Time.Equal(entry.Time) {
-		t.Fatalf("reconnect cursor = %+v, error = %v", cursor, err)
-	}
-}
-
-// The durable log stream delivers an entry the panel records within one read
-// gap, and one that another process records by its safety read.
-func TestDurableLogStreamWakesForRecordedEntries(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		handler, database := newCoreHTTPFixture(t)
-		ctx, cancel := context.WithCancel(context.Background())
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/logs/stream", nil).WithContext(ctx)
-		testutil.Authorize(t, handler, request)
-		response := &streamRecorder{header: http.Header{}}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			handler.ServeHTTP(response, request)
-		}()
-		defer func() { cancel(); <-done }()
-		synctest.Wait()
-		record := func(records *telemetry.Service) store.LogEntry {
-			t.Helper()
-			entry, err := records.RecordLog(ctx, telemetry.LogRecordRequest{Source: store.LogSourcePanel, Level: store.LogLevelInfo, Code: "test.recorded", Message: "Recorded"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return entry
-		}
-		local := record(handler.services.Telemetry)
-		time.Sleep(logStreamReadGap)
-		synctest.Wait()
-		if !strings.Contains(response.String(), local.ID) {
-			t.Fatalf("an entry the panel recorded was not streamed within one read gap: %s", response.String())
-		}
-		other := record(telemetry.New(database, nil, telemetry.Options{}))
-		time.Sleep(logStreamSafetyPoll)
-		synctest.Wait()
-		if !strings.Contains(response.String(), other.ID) {
-			t.Fatalf("an entry another process recorded was not streamed by the safety read: %s", response.String())
-		}
-	})
 }
 
 // streamRecorder is a response that a test reads while a handler streams it.
