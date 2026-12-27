@@ -35,15 +35,9 @@ func (manager *Manager[T]) resolveInstall(scope Scope, request InstallRequest) (
 	return request, nil
 }
 
-func (manager *Manager[T]) preflightCommands(ctx context.Context, scope Scope, install bool) error {
-	names := []string{"systemctl"}
-	if install && scope == ScopeSystem {
-		names = append(names, "systemd-sysusers", "systemd-tmpfiles", "chown", "getent")
-	}
-	for _, name := range names {
-		if _, err := manager.lookPath(name); err != nil {
-			return fmt.Errorf("required command %s is unavailable: %w", name, err)
-		}
+func (manager *Manager[T]) preflightCommands(ctx context.Context, scope Scope) error {
+	if _, err := manager.lookPath("systemctl"); err != nil {
+		return fmt.Errorf("required command systemctl is unavailable: %w", err)
 	}
 	return manager.runSystemctl(ctx, scope, "show", "--property=Version", "--value")
 }
@@ -124,14 +118,11 @@ func (manager *Manager[T]) prepareInstalledResources(ctx context.Context, scope 
 	if err != nil {
 		return nil, err
 	}
-	installed, err := manager.installFiles(scope, unit, request.DataDir)
-	if err != nil {
-		return nil, err
-	}
+	installed := []managedFile{{path: manager.unitPath(scope), data: unit}}
 	if err := preflightInstall(installed, false, ""); err != nil {
 		return nil, err
 	}
-	if err := manager.preflightCommands(ctx, scope, true); err != nil {
+	if err := manager.preflightCommands(ctx, scope); err != nil {
 		return nil, err
 	}
 	initial, err := manager.prepareResources(ctx, request)
@@ -139,7 +130,7 @@ func (manager *Manager[T]) prepareInstalledResources(ctx context.Context, scope 
 		return initial, err
 	}
 	if scope == ScopeSystem {
-		return initial, manager.prepareSystemOwnership(ctx, request.StatePath, request.DataDir)
+		return initial, manager.protectSystemFiles(request.StatePath, request.DataDir)
 	}
 	return initial, nil
 }
@@ -184,10 +175,7 @@ func (manager *Manager[T]) prepareDataMove(ctx context.Context, scope Scope, act
 	if err != nil {
 		return err
 	}
-	oldFiles, err := manager.installFiles(scope, oldUnit, current)
-	if err != nil {
-		return err
-	}
+	oldFiles := []managedFile{{path: manager.unitPath(scope), data: oldUnit}}
 	if err := preflightInstall(oldFiles, false, ""); err != nil {
 		return fmt.Errorf("data migration cannot rewrite customized service files; stop the service and reinstall it explicitly: %w", err)
 	}

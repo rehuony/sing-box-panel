@@ -232,8 +232,11 @@ func (service *Service) Browse(ctx context.Context, nodeID string, query PathQue
 		return PathPage{}, err
 	}
 	browse := outcome.GetBrowse()
+	if browse.GetRoot() == "" {
+		return PathPage{}, errUnexpectedResult
+	}
 	page := PathPage{
-		Path: browse.GetPath(), Parent: browse.GetParent(), RequestedPath: browse.GetRequestedPath(), Fallback: browse.GetFallback(),
+		Root: browse.GetRoot(), Path: browse.GetPath(), Parent: browse.GetParent(), RequestedPath: browse.GetRequestedPath(), Fallback: browse.GetFallback(),
 		Total: int(browse.GetTotal()), Offset: int(browse.GetOffset()), Limit: int(browse.GetLimit()),
 		Items: make([]PathEntry, 0, len(browse.GetItems())),
 	}

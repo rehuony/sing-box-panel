@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 )
 
 // The node measures how it reaches its network exits: every round it opens a
@@ -135,13 +136,13 @@ func measure(ctx context.Context, target probeTarget) *nodeapi.ProbeResult {
 	result := &nodeapi.ProbeResult{ExitId: target.exitID, Sent: probeAttempts}
 	// The name is resolved once, so the times hold only the connections.
 	resolving, cancel := context.WithTimeout(ctx, probeTimeout)
-	addresses, err := net.DefaultResolver.LookupNetIP(resolving, "ip", target.host)
+	dialer := hostnetwork.DirectDialer(probeTimeout)
+	addresses, err := dialer.Resolver.LookupNetIP(resolving, "ip", target.host)
 	cancel()
 	if err != nil || len(addresses) == 0 {
 		return result
 	}
 	address := net.JoinHostPort(addresses[0].Unmap().String(), strconv.Itoa(int(target.port)))
-	dialer := net.Dialer{Timeout: probeTimeout}
 	var times []time.Duration
 	for attempt := range probeAttempts {
 		if attempt > 0 && !sleep(ctx, probeSpacing) {

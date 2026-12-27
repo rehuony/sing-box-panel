@@ -205,7 +205,7 @@ func updateFailure(err error) nodeapi.ResultOutcome {
 // version the panel must send. It returns the release's version; the caller
 // verifies the files with its own key.
 func FetchRelease(ctx context.Context, enrollment settings.Enrollment, build buildinfo.Info, want, dir string) (string, error) {
-	client, err := nodeapi.NewClient(enrollment.URL)
+	client, err := panelClient(enrollment.URL)
 	if err != nil {
 		return "", err
 	}

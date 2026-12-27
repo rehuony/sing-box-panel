@@ -33,7 +33,6 @@ export function invalidSettingsField(
     }
   }
   if (s.base_path && (!/^\/[\w./~-]+$/.test(s.base_path) || s.base_path.endsWith('/') || s.base_path.includes('//') || s.base_path.split('/').some(part => part === '.' || part === '..'))) return 'base-path';
-  if (!s.data_dir.startsWith('/') || s.data_dir.includes('\0')) return 'data-dir';
   if (email !== undefined && (!/^[^\s@]+@[^\s@]+$/.test(email.trim()) || new TextEncoder().encode(email.trim()).length > 254)) return 'admin-email';
   if (passwordError(password)) return 'new-password';
   if (!/^#[\dA-F]{6}$/i.test(p.appearance.color)) return 'accent-color';

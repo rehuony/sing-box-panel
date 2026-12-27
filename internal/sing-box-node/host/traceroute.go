@@ -5,9 +5,10 @@ package host
 import (
 	"context"
 	"errors"
-	"net"
 	"net/netip"
 	"time"
+
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 )
 
 // A trace sends traceAttempts datagrams with each time to live up to
@@ -48,7 +49,7 @@ type Route struct {
 // TraceRoute resolves host once and traces the way to it.
 func TraceRoute(ctx context.Context, host string) (Route, error) {
 	resolving, cancel := context.WithTimeout(ctx, 3*time.Second)
-	addresses, err := net.DefaultResolver.LookupNetIP(resolving, "ip", host)
+	addresses, err := hostnetwork.DirectDialer(3*time.Second).Resolver.LookupNetIP(resolving, "ip", host)
 	cancel()
 	if err != nil || len(addresses) == 0 {
 		return Route{}, ErrTraceHost

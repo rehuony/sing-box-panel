@@ -55,7 +55,9 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
         basicSetup, indentUnit.of('  '), editorTheme,
         optionsRef.current.of([]),
         EditorView.updateListener.of(update => {
-          if (update.docChanged) latestRef.current.onChange?.(update.state.doc.toString());
+          if (update.transactions.some(tr => tr.docChanged && !tr.annotation(Transaction.remote))) {
+            latestRef.current.onChange?.(update.state.doc.toString());
+          }
         }),
       ],
     });
@@ -85,7 +87,7 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
     if (view && view.state.doc.toString() !== value) {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
-        annotations: Transaction.addToHistory.of(false),
+        annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
       });
     }
   }, [value]);

@@ -402,3 +402,19 @@ func mustJSON(t *testing.T, value any) string {
 	}
 	return string(data)
 }
+
+func TestHostNetworkDoesNotQueueOfflineWrites(t *testing.T) {
+	router, handler, _, id, _ := fleetRoutesFixture(t)
+	path := "/api/v1/nodes/" + id + "/host-network"
+	serveConformingRequest(t, router, handler, http.MethodGet, path, "", http.StatusServiceUnavailable, true, nil)
+	for _, route := range []string{"preview", "apply", "confirm", "cancel"} {
+		body := `{"plan_id":"1234567890abcdef1234567890abcdef"}`
+		if route == "preview" {
+			body = `{"kernel":{"mtu_probing":0,"tcp_wmem_max":33554432,"additional":{"net.core.somaxconn":"8192"}}}`
+		}
+		result := serveConformingRequest(t, router, handler, http.MethodPost, path+"/"+route, body, http.StatusServiceUnavailable, true, nil)
+		if !strings.Contains(result.Body.String(), "node_offline") {
+			t.Fatal(result.Body.String())
+		}
+	}
+}

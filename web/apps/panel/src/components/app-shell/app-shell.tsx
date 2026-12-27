@@ -9,6 +9,7 @@ import { queries } from '@/api/queries';
 import { fleetWords } from '@/utils/fleet-summary';
 import { useBackdrop } from '@/components/backdrop';
 import { preloadPage } from '@/routes/page-loaders';
+import { workspacePath } from '@/utils/shell-windows';
 import { useApiClient } from '@/api/api-client-context';
 import { useFleetView } from '@/stores/fleet-view.store';
 import { LoadingState } from '@/components/loading-state';
@@ -92,6 +93,7 @@ export function AppShell() {
   const { session } = useAuthSession();
   const shell = useShellScope();
   const location = useLocation();
+  const workspace = workspacePath(location.pathname);
   const mainRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -100,7 +102,7 @@ export function AppShell() {
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     mainRef.current?.focus({ preventScroll: true });
-  }, [location.pathname]);
+  }, [workspace]);
 
   if (session === null) return null;
 

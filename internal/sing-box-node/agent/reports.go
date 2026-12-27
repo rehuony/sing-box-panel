@@ -220,8 +220,9 @@ func (reporter *reporter) stateReport(ctx context.Context) (*nodeapi.StateReport
 	}
 	hostname, _ := os.Hostname()
 	report := &nodeapi.StateReport{
-		Host:    &nodeapi.Host{Hostname: hostname, Platform: platform(), PublicIp: reporter.node.CachedPublicIP(ctx)},
-		Runtime: runtimeOutcome(status).GetStatus(),
+		HostNetwork: reporter.node.HostNetworkStatus(),
+		Host:        &nodeapi.Host{Hostname: hostname, Platform: platform(), PublicIp: reporter.node.CachedPublicIP(ctx)},
+		Runtime:     runtimeOutcome(status).GetStatus(),
 	}
 	if reporter.updates != nil {
 		report.LastUpdate = reporter.updates.report()

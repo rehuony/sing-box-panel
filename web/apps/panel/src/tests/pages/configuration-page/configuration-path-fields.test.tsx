@@ -24,6 +24,10 @@ describe('configuration path presentation', () => {
     const missing: string[] = [];
     const unexpected: string[] = [];
     const modes = new Set<string>();
+    const nonBrowsable = new Set([
+      'process_path', 'process_path_regex', 'tcp_multi_path', 'netns',
+      'executable_path', 'wrapper_path', 'protect_path', 'pid_file',
+    ]);
     function visit(value: unknown, location: string) {
       if (Array.isArray(value)) {
         value.forEach((child, index) => visit(child, `${location}/${index}`));
@@ -32,14 +36,12 @@ describe('configuration path presentation', () => {
         for (const [key, child] of Object.entries(schema.properties ?? {})) {
           if (typeof child !== 'object') continue;
           const mode = readConfigurationPathMode(child);
-          // These names unambiguously refer to real filesystem resources in
-          // the test schemas. Ambiguous `path` is checked separately below.
-          if ((key.endsWith('_path') && key !== 'tcp_multi_path') || key.endsWith('_directory')
-            || ['external_ui', 'directory', 'mesh_psk_file', 'dhcp_lease_files', 'pid_file'].includes(key)) {
+          // Matchers and settings blocked by the node never select resources.
+          if (key.endsWith('_url') || nonBrowsable.has(key)) {
+            if (mode) unexpected.push(`${location}/${key}`);
+          } else if (key.endsWith('_path') || key.endsWith('_directory')
+            || ['external_ui', 'directory', 'mesh_psk_file', 'dhcp_lease_files'].includes(key)) {
             if (!mode) missing.push(`${location}/${key}`);
-          }
-          if ((key.endsWith('_url') || key === 'process_path_regex' || key === 'netns' || key === 'tcp_multi_path') && mode) {
-            unexpected.push(`${location}/${key}`);
           }
           if (mode) modes.add(mode);
         }
@@ -51,7 +53,7 @@ describe('configuration path presentation', () => {
     visit(presentation, '');
     expect(missing).toEqual([]);
     expect(unexpected).toEqual([]);
-    expect([...modes].sort()).toEqual(['directory', 'file', 'output-file', 'socket']);
+    expect([...modes].sort()).toEqual(['directory', 'file', 'output-file']);
     expect(JSON.stringify(root)).toBe(original);
 
     const definitions = presentation.$defs as Record<string, RJSFSchema>;
@@ -69,7 +71,7 @@ describe('configuration path presentation', () => {
       expect(readConfigurationPathMode(schemaProperties(transport, presentation, { type }).path)).toBeUndefined();
     }
     if (definitions.NetworkNamespace) {
-      expect(readConfigurationPathMode(schemaProperties(definitions.NetworkNamespace, presentation, { type: 'default' }).path)).toBe('file');
+      expect(readConfigurationPathMode(schemaProperties(definitions.NetworkNamespace, presentation, { type: 'default' }).path)).toBeUndefined();
       expect(readConfigurationPathMode(schemaProperties(definitions.Service, presentation, { type: 'api' }).dashboard)).toBe('directory');
     }
   });

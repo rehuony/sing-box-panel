@@ -19,7 +19,7 @@ func (services *runtimeServices) checkConfigurationForIntent(ctx context.Context
 	if err != nil {
 		return store.RuntimeIntent{}, err
 	}
-	checkErr := services.manager.Check(ctx, material.Bundle)
+	checkErr := services.checkBundle(ctx, material.Bundle, services.tunEnabled())
 	if ctx.Err() != nil {
 		return store.RuntimeIntent{}, ctx.Err()
 	}

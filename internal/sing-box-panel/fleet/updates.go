@@ -55,8 +55,8 @@ func (failure *NodeUpdateFailure) Error() string {
 	return "the node's update to " + failure.Version + " failed: " + failure.Code
 }
 
-// commandMinor is the lowest protocol minor version that has each command;
-// commands it does not name are in minor version 0.
+// commandMinor is the lowest protocol minor version that supports the
+// command's current behavior. Other commands work from minor version 0.
 func commandMinor(body nodeapi.CommandBody) uint32 {
 	switch body.(type) {
 	case *nodeapi.Command_UpdateNode:
@@ -65,6 +65,11 @@ func commandMinor(body nodeapi.CommandBody) uint32 {
 		return 2
 	case *nodeapi.Command_TraceRoute:
 		return 5
+	case *nodeapi.Command_BrowseFilesystem, *nodeapi.Command_ResolveFilesystemPath:
+		// Earlier nodes resolve paths against the entire host filesystem.
+		return 6
+	case *nodeapi.Command_GetHostNetwork, *nodeapi.Command_PreviewHostNetwork, *nodeapi.Command_ApplyHostNetwork, *nodeapi.Command_ResolveHostNetwork:
+		return 6
 	}
 	return 0
 }
@@ -126,6 +131,7 @@ func (service *Service) UpdateNode(ctx context.Context, nodeID string) (result N
 }
 
 func (service *Service) updateNode(ctx context.Context, nodeID string) (NodeUpdate, error) {
+	defer service.lockRuntime(nodeID)()
 	if service.releases == nil {
 		return NodeUpdate{}, releases.ErrUnavailable
 	}

@@ -7,6 +7,7 @@ export const filesystem = {
     'output-file': 'Select output file path',
     'socket': 'Select Unix socket',
   },
+  resources: 'Resources',
   location: 'Location',
   editPath: 'Edit path',
   cancelEditing: 'Cancel path editing',
@@ -26,8 +27,8 @@ export const filesystem = {
   confirm: 'Confirm',
   errors: {
     filesystem_failed: 'Could not browse this path. Try refreshing or enter another directory.',
-    filesystem_invalid: 'Check the path and file name.',
-    filesystem_forbidden: 'The panel process does not have permission to access this path.',
+    filesystem_invalid: 'Choose a path within runtime/resources on the node. Parent segments and links are unavailable.',
+    filesystem_forbidden: 'The node does not have permission to access this path.',
     filesystem_not_found: 'The path or symbolic link target no longer exists. Refresh and select again.',
     filesystem_type_mismatch: 'This field requires a different type of file or directory.',
     filesystem_directory_too_large: 'This directory has more than 20,000 entries. Enter a subdirectory path directly.',

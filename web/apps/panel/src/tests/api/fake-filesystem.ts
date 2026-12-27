@@ -46,7 +46,7 @@ export function createFakeFilesystemApi() {
       const limit = query.limit ?? 50;
       const offset = Math.min(query.offset ?? 0, Math.max(0, Math.ceil(items.length / limit) - 1) * limit);
       return {
-        path: directory, parent: parent(directory), requested_path: requested, fallback,
+        root: '/', path: directory, parent: parent(directory), requested_path: requested, fallback,
         items: items.slice(offset, offset + limit), total: items.length, offset, limit,
       };
     },

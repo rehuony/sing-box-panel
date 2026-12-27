@@ -257,10 +257,12 @@ test_binary_only_installation() (
   printf 'not a SQLite database\n' >"${fixture_dir}/data/panel.db"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1" == __completeNoDesc ]]; then echo service; exit 0; fi' \
     '[[ "$*" == "--format json version" ]] || exit 91' \
     'printf '\''{"version":"v1.2.3"}\n'\''' >"${assets}/sing-box-panel-linux-amd64"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1" == __completeNoDesc ]]; then echo service; exit 0; fi' \
     '[[ "$*" == "--format json version" ]] || exit 91' \
     'printf '\''{"version":"v1.2.3","protocol":"1.0"}\n'\''' >"${assets}/sing-box-node-linux-amd64"
   : >"${assets}/SHA256SUMS"
@@ -298,7 +300,7 @@ test_binary_only_installation() (
   [[ ! -e "${fixture_dir}/bin/sing-box-node" ]] || fail "the node was installed with the panel"
   [[ "$(<"${fixture_dir}/config/setting.json")" == '{ invalid JSON' ]] || fail "settings changed"
   [[ "$(<"${fixture_dir}/data/panel.db")" == 'not a SQLite database' ]] || fail "data changed"
-  for expected in "${fixture_dir}/bin/sing-box-panel" "${fixture_dir}/config/setting.json" "${fixture_dir}/data" 'eval "$(sing-box-panel completion zsh)"' 'INFO ' 'OK ' 'node   not installed'; do
+  for expected in "${fixture_dir}/bin/sing-box-panel" "${fixture_dir}/config/setting.json" "${fixture_dir}/data" 'eval "$(sing-box-panel completion zsh)"' 'INFO ' 'OK ' 'node   not installed' 'service install --scope=user --now'; do
     [[ "${output}" == *"${expected}"* ]] || fail "summary omitted ${expected}"
   done
   [[ "${output}" != *$'\033'* ]] || fail "redirected output contains ANSI codes"
@@ -307,7 +309,7 @@ test_binary_only_installation() (
   # The installed panel is reported before the node is installed beside it.
   output="$(installer_main --component node --version v1.2.3 2>&1)" || fail "node install failed"
   [[ -x "${fixture_dir}/bin/sing-box-node" ]] || fail "node binary not installed"
-  for expected in 'panel  v1.2.3' 'node   not installed' 'server start' 'enroll --code <code>' 'systemd install --scope=user --now' "${fixture_dir}/config/setting.json"; do
+  for expected in 'panel  v1.2.3' 'node   not installed' 'server start' 'enroll --code <code>' 'service install --scope=user --now' "${fixture_dir}/config/setting.json"; do
     [[ "${output}" == *"${expected}"* ]] || fail "node summary omitted ${expected}"
   done
 
@@ -325,14 +327,20 @@ test_binary_only_installation() (
 # report their version with version --json.
 test_installed_version_flags() (
   local fixture_dir="${test_root}/installed-version"
+  local output
   mkdir -p -- "${fixture_dir}"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1" == __completeNoDesc ]]; then echo systemd; exit 0; fi' \
     '[[ "$*" == "--output json version" ]] || exit 91' \
     'printf '\''{"version":"v0.5.5","protocol":"1.2"}\n'\''' >"${fixture_dir}/output-flag"
   chmod 0755 "${fixture_dir}/output-flag"
   assert_equal "v0.5.5" "$(installer_installed_version panel "${fixture_dir}/output-flag")" "panel version through --output"
   assert_equal "v0.5.5" "$(installer_installed_version node "${fixture_dir}/output-flag")" "node version through --output"
+  installer_resolve_layout panel 1000 "${fixture_dir}"
+  installer_binary_path="${fixture_dir}/output-flag"
+  output="$(installer_print_next_steps v0.5.5 true 2>&1)"
+  [[ "${output}" == *"systemd restart --scope="* ]] || fail "pinned releases need a command they can run"
   # shellcheck disable=SC2016
   printf '%s\n' '#!/usr/bin/env bash' \
     '[[ "$*" == "version --json" ]] || exit 91' \
@@ -376,96 +384,31 @@ test_leftover_detection() {
   pass
 }
 
-# Use files for both the running kernel and the persistent configuration.
-# No test should need privileges or invoke the host's sysctl.
-# shellcheck disable=SC2034
-test_network_tuning() (
-  local host="${test_root}/network" answer_from_tty="" output file
-  mkdir -p "${host}"
-  file="${host}/sysctl.d/90-sing-box-node.conf"
+test_system_install() (
+  local fixture_dir="${test_root}/service" output
+  mkdir -p "${fixture_dir}"
+  installer_resolve_layout node 0 "${fixture_dir}"
   installer_component=node
-  installer_service_scope=system
-  installer_has_tty() { return 0; }
-  installer_read_tty() { printf -v "$1" '%s' "${answer_from_tty}"; }
-  sysctl() {
-    local assignment key
-    if [[ "$1" == -n ]]; then
-      cat "${host}/$2"
-      return
-    fi
-    [[ "$1 $2" == '-q -w' ]] || fail "unexpected sysctl invocation: $*"
-    assignment="$3"
-    key="${assignment%%=*}"
-    [[ "${key}" != "${fail_on:-}" ]] || return 1
-    printf '%s\n' "${assignment#*=}" >"${host}/${key}"
-    printf '%s\n' "${assignment}" >>"${host}/writes"
-  }
-  echo cubic >"${host}/net.ipv4.tcp_congestion_control"
-  echo 'reno cubic bbr' >"${host}/net.ipv4.tcp_available_congestion_control"
-  echo fq_codel >"${host}/net.core.default_qdisc"
-  printf '4096\t87380\t6291456\n' >"${host}/net.ipv4.tcp_rmem"
-  echo '4096 16384 67108864' >"${host}/net.ipv4.tcp_wmem"
-  echo 212992 >"${host}/net.core.rmem_max"
-  echo 67108864 >"${host}/net.core.wmem_max"
-  echo 0 >"${host}/net.ipv4.tcp_mtu_probing"
-
+  installer_binary_path="${fixture_dir}/sing-box-node"
+  cat >"${installer_binary_path}" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == __completeNoDesc ]]; then echo service; exit 0; fi
+printf 'ran %s\n' "$*"
+EOF
+  chmod 0755 "${installer_binary_path}"
+  systemctl() { [[ "$*" == "--no-ask-password show --property=Version --value" ]]; }
   installer_parse_args --component node
-  output="$(installer_tune_network "${file}" 2>&1)"
-  [[ "${output}" == *'Current'*'Proposed'*'[y/N]'* && "${output}" != *$'\033'* ]] || fail "missing or colored plain text preview"
-  answer_from_tty=y
-  installer_parse_args --component node --yes
-  installer_tune_network "${file}"
-  installer_parse_args --component node --no-tune-network
-  installer_tune_network "${file}"
-  installer_parse_args --component node
-  installer_service_scope=user
-  installer_tune_network "${file}"
-  installer_service_scope=system
-  installer_component=panel
-  installer_tune_network "${file}"
-  installer_component=node
-  [[ ! -e "${host}/writes" && ! -e "${file}" ]] || fail "network settings changed without consent"
-
-  # A late error must not leave live or boot-time changes behind.
-  fail_on=net.core.rmem_max
-  expect_failure installer_tune_network "${file}"
-  [[ -s "${host}/writes" && ! -e "${file}" ]] || fail "failed tuning did not roll back"
-  assert_equal cubic "$(<"${host}/net.ipv4.tcp_congestion_control")" "restored congestion control"
-  assert_equal fq_codel "$(<"${host}/net.core.default_qdisc")" "restored default queue"
-  assert_equal '4096 87380 6291456' "$(<"${host}/net.ipv4.tcp_rmem")" "restored TCP limits"
-
-  unset fail_on
-  installer_tune_network "${file}" 2>"${host}/output"
-  [[ "$(<"${host}/net.ipv4.tcp_congestion_control")" == bbr ]] || fail "BBR not applied"
-  assert_equal '4096 87380 33554432' "$(<"${host}/net.ipv4.tcp_rmem")" "preserved TCP minimum and default"
-  assert_equal 16777216 "$(<"${host}/net.core.rmem_max")" "socket limit"
-  assert_equal 1 "$(<"${host}/net.ipv4.tcp_mtu_probing")" "black hole detection"
-  output="$(<"${file}")"
-  [[ "${output}" == *'net.ipv4.tcp_rmem = 4096 87380 33554432'* && "${output}" != *wmem* ]] || fail "wrong persistent settings"
-
-  echo 'admin edits' >"${file}"
-  : >"${host}/writes"
-  echo cubic >"${host}/net.ipv4.tcp_congestion_control"
-  installer_parse_args --component node --yes --tune-network
-  installer_tune_network "${file}" 2>/dev/null
-  [[ ! -s "${host}/writes" && "$(<"${file}")" == 'admin edits' ]] || fail "existing configuration replaced"
-
-  installer_has_tty() { return 1; }
-  file="${host}/new.conf"
-  installer_parse_args --component node
-  installer_tune_network "${file}"
-  [[ ! -e "${file}" && ! -s "${host}/writes" ]] || fail "unattended install tuned the kernel"
-  echo 'reno cubic' >"${host}/net.ipv4.tcp_available_congestion_control"
-  echo 2 >"${host}/net.ipv4.tcp_mtu_probing"
-  echo 212992 >"${host}/net.core.rmem_max"
-  installer_parse_args --component node --yes --tune-network
-  installer_tune_network "${file}" 2>"${host}/output"
-  assert_equal 'net.core.rmem_max=16777216' "$(<"${host}/writes")" "explicit tuning with BBR unavailable and MTU probing active"
-  [[ "$(<"${host}/output")" == *'unsupported'* ]] || fail "unsupported algorithm not reported"
+  output="$(installer_print_next_steps v1.2.3 false 2>&1)"
+  [[ "${output}" == *"ran service install --scope=system --now"* ]] || fail "new install did not start the service"
+  output="$(installer_print_next_steps v1.2.3 true 2>&1)"
+  [[ "${output}" == *"ran service install --scope=system"*"ran service restart --scope=system"* ]] || fail "existing service was not refreshed"
+  installer_parse_args --binary-only
+  output="$(installer_print_next_steps v1.2.3 false 2>&1)"
+  [[ "${output}" != *"ran service"* ]] || fail "binary-only install touched a service"
 )
 
 test_entrypoints
-test_network_tuning
+test_system_install
 pass
 test_leftover_detection
 test_arguments_and_versions

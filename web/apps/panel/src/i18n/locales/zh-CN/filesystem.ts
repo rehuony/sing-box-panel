@@ -7,6 +7,7 @@ export const filesystem = {
     'output-file': '选择输出文件路径',
     'socket': '选择 Unix 套接字',
   },
+  resources: '资源目录',
   location: '当前位置',
   editPath: '编辑路径',
   cancelEditing: '取消路径编辑',
@@ -26,8 +27,8 @@ export const filesystem = {
   confirm: '确认',
   errors: {
     filesystem_failed: '无法浏览此路径，请刷新重试或前往其他目录。',
-    filesystem_invalid: '请检查路径和文件名。',
-    filesystem_forbidden: '面板进程没有访问此路径的权限。',
+    filesystem_invalid: '请选择节点 runtime/resources 目录内的路径，不能使用 .. 或链接。',
+    filesystem_forbidden: '节点没有访问此路径的权限。',
     filesystem_not_found: '路径或符号链接目标已不存在，请刷新后重新选择。',
     filesystem_type_mismatch: '目标类型不符合此字段要求，请选择对应的文件或目录。',
     filesystem_directory_too_large: '此目录超过 20,000 个目录项，请直接输入子目录路径。',

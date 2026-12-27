@@ -13,6 +13,7 @@ import type { FilesystemEntry, FilesystemMode } from '@/api/api-client';
 import { ApiRequestError } from '@/api/api-client';
 import { RegionState } from '@/components/region-state';
 import { SearchField } from '@/components/search-field';
+import { describeProblem } from '@/components/error-notice';
 import { ListPagination } from '@/components/list-pagination';
 
 import { useServerPathPicker } from './use-server-path-picker';
@@ -37,15 +38,20 @@ export function ServerPathPicker({ initialValue, mode, open, onSelect }: {
   const { data, pending, checking, error, query } = picker;
   const blocked = pending || checking;
   const currentPath = (pending ? query.path : data?.path) ?? query.path ?? initialValue;
-  const pathWithoutTrailingSlash = currentPath.replace(/\/+$/, '');
-  const parentPath = data?.path === currentPath
-    ? data.parent
-    : currentPath.startsWith('/') ? pathWithoutTrailingSlash.slice(0, pathWithoutTrailingSlash.lastIndexOf('/')) || '/' : undefined;
-  const parts = currentPath.split('/').filter(Boolean);
-  const breadcrumbs = [{ name: '/', path: '/' }, ...parts.map((name, index) => ({ name, path: `/${parts.slice(0, index + 1).join('/')}` }))];
   const errorCode = error instanceof ApiRequestError ? error.code : 'filesystem_failed';
+  const root = picker.root ?? '/';
+  const outside = errorCode === 'filesystem_invalid' && !data;
+  const prefix = root === '/' ? '' : root;
+  const parts = currentPath.slice(prefix.length).split('/').filter(Boolean);
+  const breadcrumbs = outside
+    ? [{ name: t('filesystem.resources'), path: '' }, { name: currentPath, path: currentPath }]
+    : [
+        { name: prefix ? t('filesystem.resources') : '/', path: root },
+        ...parts.map((name, index) => ({ name, path: `${prefix}/${parts.slice(0, index + 1).join('/')}` })),
+      ];
+  const parentPath = data?.path === currentPath ? data.parent : breadcrumbs.at(-2)?.path;
   const errorKey = `filesystem.errors.${errorCode}`;
-  const errorMessage = t(errorKey, { defaultValue: t('filesystem.errors.filesystem_failed') });
+  const errorMessage = t(errorKey, { defaultValue: describeProblem(errorCode, t('filesystem.errors.filesystem_failed')) });
 
   useEffect(() => {
     if (editingLocation) {

@@ -1,3 +1,5 @@
+import { matchPath } from 'react-router-dom';
+
 import type { PagePath } from '@/routes/page-loaders';
 
 import { nodePath, nodeTabs } from './node-path';
@@ -48,6 +50,13 @@ export function panelWindowPath(window: PanelWindow): string {
   return `/${window}`;
 }
 
+export const panelSettingsRoute = '/settings/:section?';
+
+/** Settings sections belong to one window and share its draft and focus. */
+export function workspacePath(pathname: string): string {
+  return matchPath(panelSettingsRoute, pathname) ? '/settings' : pathname;
+}
+
 export function nodeWindowPath(nodeID: string, window: NodeWindow): string {
   return nodePath(nodeID, window === 'overview' ? undefined : window);
 }
@@ -62,7 +71,7 @@ function decode(segment: string): string {
 
 /** The scope and window a path opens. */
 export function scopeOf(pathname: string): ShellScope {
-  const [first, second, third, ...rest] = pathname.split('/').filter(Boolean);
+  const [first, second, third, ...rest] = workspacePath(pathname).split('/').filter(Boolean);
   if (first === 'nodes' && second !== undefined) {
     const nodeId = decode(second);
     if (rest.length > 0) return { kind: 'node', nodeId, window: null };

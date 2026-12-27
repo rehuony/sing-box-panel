@@ -151,9 +151,10 @@ validator only matches values to schema branches. The panel answers
 editor tab disabled; any other failure shows a notice with a retry, and the
 Advanced JSON editor stays available either way. The configuration version
 selector lists compatible installed core versions, prefers the enabled version,
-and otherwise selects the highest installed exact version. Without an installed
-core, Advanced JSON editing and saving remain available while structured editing
-and validation direct the operator to version management. The form library is
+and otherwise selects the highest installed exact version. If no core is installed
+or the list cannot be read, the same selector stays disabled, Advanced JSON
+opens for editing and saving, and validation is disabled. A failed read retries
+while the page is visible. Recovery leaves the JSON draft open. The form library is
 imported from its `lib/` modules, because its package entry also loads a test
 registry that needs the Ajv validator.
 
@@ -325,7 +326,7 @@ The shell is one scrolling content region with a status line below it. The
 status line leads back to the fleet (`fleet` in panel windows; in a node's
 windows the previous node, the nodes home and the next node), lists the scope's
 windows as numbered tabs (`1 nodes` to
-`4 settings`, or a node's `1 overview` to `5 settings`), shows the fleet
+`5 settings`, or a node's `1 overview` to `5 settings`), shows the fleet
 readout and the panel's update, and carries the theme cycle, language menu,
 the panel's restart and sign-out; below 640px it is a tab bar along the window's foot with a more
 menu. Window names are command words in every language; their tooltips and
@@ -415,7 +416,7 @@ Workspace tables for versions and keys use the data table pattern and table meas
 
 ## Pages and navigation
 
-The navigation entries, nodes, rules, subscriptions and settings, and a node's
+The navigation entries, nodes, rules, network, subscriptions and settings, and a node's
 five tabs host every view; details
 use local tabs and dialogs instead of separate pages. Fleet nodes' inbounds and
 sources feed one [node pool](../docs/subscriptions-and-observability.md#subscription-node-pool),
@@ -428,9 +429,25 @@ charts and overlays, with semantic status colors kept independent.
 Management tabs use URL fragments inside a node: `#cores-installed` /
 `#cores-catalog`, `#configuration-visual` / `#configuration-advanced` (visual
 sections append `/route`, `/inbounds`, etc.). Direct links, reloads and browser history restore the selected
-tab. Tab switches preserve query parameters and route state. The nodes window's
+tab. If visual editing is unavailable, configuration replaces the current
+fragment with `#configuration-advanced` and keeps the JSON draft open during
+retries. Tab switches preserve query parameters and route state. The nodes window's
 tabs use `#nodes-own` and `#nodes-imported`, and the subscriptions window's
 `#subscription-keys` and `#subscription-profile`.
+
+Panel settings use `/settings/appearance`, `/settings/service`, `/settings/account`,
+`/settings/retention`, `/settings/backup` and `/settings/updates`. Opening `/settings`
+selects the first section. Old `#panel-…` bookmarks resolve to their section's
+path without adding a history entry. The rail and compact picker both navigate
+within one workspace. Back and Forward preserve the shared draft, while a reload
+restores the section and reads the saved settings.
+
+Node settings use `#node-general`, `#node-inbound` (when available),
+`#node-host-network` and `#node-profile`. The [host network](../docs/host-network.md)
+view edits network settings one per line and previews the changes separately
+from a timed TUN trial. Polling preserves the draft. A successful apply replaces
+it with the node's verified readings. Offline reports are read-only. Rules and
+topology changes name affected TUN hosts before saving.
 
 ## Core log
 

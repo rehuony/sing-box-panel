@@ -70,7 +70,7 @@ func TestManagerStartsOnlyVerifiedAppliedBundle(t *testing.T) {
 		if command.Path != fixture.bundle.BinaryPath || !reflect.DeepEqual(command.Args, wantArguments[index]) {
 			t.Fatalf("command[%d] = %q %q, want %q %q", index, command.Path, command.Args, fixture.bundle.BinaryPath, wantArguments[index])
 		}
-		if command.Dir != fixture.runtimeDir || !reflect.DeepEqual(command.Env, append(append([]string(nil), fixedCommandEnvironment...), singbox.RuntimeCompatibilityEnvironment("1.13.19")...)) {
+		if command.Dir != filepath.Join(fixture.runtimeDir, "resources") || !reflect.DeepEqual(command.Env, append(append([]string(nil), fixedCommandEnvironment...), singbox.RuntimeCompatibilityEnvironment("1.13.19")...)) {
 			t.Fatalf("command[%d] dir/env = %q/%q", index, command.Dir, command.Env)
 		}
 	}
@@ -153,8 +153,8 @@ func TestManagerCheckCreatesPrivateRuntimeDirectoryBeforeExecution(t *testing.T)
 		t.Fatalf("runtime directory mode = %v, want private directory", info.Mode())
 	}
 	for _, command := range executor.Commands() {
-		if command.Dir != fixture.runtimeDir {
-			t.Fatalf("command directory = %q, want %q", command.Dir, fixture.runtimeDir)
+		if command.Dir != filepath.Join(fixture.runtimeDir, "resources") {
+			t.Fatalf("command directory = %q, want %q", command.Dir, filepath.Join(fixture.runtimeDir, "resources"))
 		}
 	}
 	closeManager(t, manager)

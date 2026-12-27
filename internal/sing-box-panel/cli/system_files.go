@@ -315,21 +315,13 @@ func cleanupText(result installation.CleanupResult, cleanupErr error, style cliu
 	fields := []cliui.Field{{Label: "Files", Value: fmt.Sprintf("%d removed, %d remaining, %d retained",
 		len(result.Removed), len(result.Remaining), len(result.Retained))}}
 	var notes []string
-	if account := result.ServiceAccount; account != nil {
-		fields = append(fields, cliui.Field{Label: "Service user", Value: style.Label(account.User)},
-			cliui.Field{Label: "Service group", Value: style.Label(account.Group)})
-		if account.Note != "" {
-			notes = append(notes, style.Hint("Note:", account.Note))
-		}
-	}
 	if cleanupErr == nil && len(result.Removed) == 0 {
 		notes = append(notes, "No removable resources remain for this instance.")
 	}
 	return cliui.Section(heading, cliui.Fields(fields...), style.Tree(entries), cliui.Lines(notes...))
 }
 
-// writeCleanupWarnings reports the warnings of a cleanup that the error and
-// the account summary do not already state.
+// writeCleanupWarnings omits diagnostics already reported by the final error.
 func writeCleanupWarnings(writer io.Writer, format cliui.Format, result installation.CleanupResult, cleanupErr error) error {
 	if format != cliui.Text {
 		return nil
@@ -339,9 +331,6 @@ func writeCleanupWarnings(writer io.Writer, format cliui.Format, result installa
 		for _, line := range cliui.DiagnosticLines([]string{cleanupErr.Error()}) {
 			excluded[line] = true
 		}
-	}
-	if result.ServiceAccount != nil {
-		excluded[accountCleanupSummary(*result.ServiceAccount)] = true
 	}
 	var warnings []string
 	for _, line := range cliui.DiagnosticLines(result.Warnings) {

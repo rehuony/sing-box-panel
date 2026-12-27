@@ -67,6 +67,7 @@ describe('panel commands', () => {
   it('names the scope and window of a path', () => {
     expect(scopeOf('/nodes')).toEqual({ kind: 'fleet', window: 'nodes' });
     expect(scopeOf('/settings')).toEqual({ kind: 'fleet', window: 'settings' });
+    expect(scopeOf('/settings/service')).toEqual({ kind: 'fleet', window: 'settings' });
     expect(scopeOf('/missing')).toEqual({ kind: 'fleet', window: null });
     expect(scopeOf('/nodes/node%20a')).toEqual({ kind: 'node', nodeId: 'node a', window: 'overview' });
     expect(scopeOf('/nodes/a/configuration')).toEqual({ kind: 'node', nodeId: 'a', window: 'configuration' });

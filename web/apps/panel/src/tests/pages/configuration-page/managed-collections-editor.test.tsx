@@ -187,16 +187,20 @@ describe('managedCollectionsEditor', () => {
     });
     expect(screen.getByLabelText('Canonical draft')).toHaveTextContent('"tag":"inbound-1"');
   });
-  it('uses only protocol types from the exact reviewed schema', async () => {
+  it('offers only schema protocols available outside managed host routing', async () => {
     const user = userEvent.setup();
-    render(<Harness initial={{ inbounds: [] }} />);
+    const initial = { inbounds: [{ type: 'tun', tag: 'old-tun' }] };
+    render(<Harness initial={initial} />);
 
     await user.click(screen.getByRole('tab', { name: /Inbounds/ }));
     await user.click(screen.getByRole('button', { name: 'Add inbound' }));
     await user.click(screen.getByRole('button', { name: 'Choose protocol' }));
 
     expect(await screen.findByRole('option', { name: 'anytls' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'selector' })).not.toBeInTheDocument();
+    for (const name of ['selector', 'tun', 'tproxy', 'redirect']) {
+      expect(screen.queryByRole('option', { name })).not.toBeInTheDocument();
+    }
+    expect(JSON.parse(screen.getByLabelText('Canonical draft').textContent ?? '{}')).toEqual(initial);
   });
 
   it('filters protocols and completes the highlighted choice with the keyboard', async () => {

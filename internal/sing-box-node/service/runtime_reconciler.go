@@ -64,6 +64,21 @@ func (reconciler *runtimeReconciler) reconcile(ctx context.Context) {
 		return
 	}
 	live := reconciler.services.manager.ObserveLiveIdentity()
+	s := reconciler.services
+	if s.network != nil {
+		if s.network.Pending() && (s.commands.panel == nil || s.network.Due(s.commands.panel.NetworkOwner()) || s.tunEnabled() && (!live.Running || !s.network.Active())) {
+			if err := s.revertTrial(ctx, true); err != nil {
+				reconciler.recordReconcileError(err)
+			}
+			return
+		}
+		if !live.Running {
+			if err := s.network.Cleanup(ctx); err != nil {
+				reconciler.recordReconcileError(err)
+				return
+			}
+		}
+	}
 	if live.Running {
 		if err := reconciler.observeRunningIncarnation(ctx, live); err != nil {
 			reconciler.recordReconcileError(err)

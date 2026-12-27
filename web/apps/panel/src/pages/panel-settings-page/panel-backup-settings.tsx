@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { dateTimeFormat } from '@shared/lib/format-time';
 import { formatBytes } from '@shared/lib/telemetry-format';
 import { toast } from '@shared/components/ui/toast-manager';
+import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Empty, EmptyMedia, EmptyTitle } from '@shared/components/ui/empty';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@shared/components/ui/table';
 import { Archive, DatabaseBackup, Download, History, Lock, MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
@@ -24,12 +26,12 @@ import type { PanelBackupInfo } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { IconAction } from '@/components/icon-action';
-import { StripAction } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
+import { RegionError } from '@/components/region-state';
 import { toastFailure } from '@/components/error-notice';
 import { LoadingState } from '@/components/loading-state';
 import { SettingsCard } from '@/components/settings-field';
-import { RegionError, RegionState } from '@/components/region-state';
+import { CardToolbar, StripAction } from '@/components/title-strip';
 
 import { contentsLabel, downloadBackup } from './panel-backup';
 import { CreateBackupDialog, RestoreBackupDialog } from './panel-backup-dialogs';
@@ -68,17 +70,23 @@ export function PanelBackupSettings({ children, picker }: { children: ReactNode;
     }
   }
 
-  const state = 'min-h-40';
   let list: ReactNode;
   if (backups.isPending) {
-    list = <LoadingState className={state} fullScreen={false} label={t('panelSettings.backupLoading')} />;
+    list = <LoadingState fullScreen={false} label={t('panelSettings.backupLoading')} />;
   } else if (backups.error) {
-    list = <RegionError className={state} error={backups.error} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
+    list = <RegionError error={backups.error} reload={() => void backups.refetch()} title={t('panelSettings.backupLoadFailed')} />;
   } else if (items.length === 0) {
-    list = <RegionState className={state} icon={Archive} title={t('panelSettings.backupNone')} />;
+    list = (
+      <Empty className='grid grid-rows-[1fr_auto_1fr] justify-items-center gap-3' role='status'>
+        <EmptyMedia aria-hidden='true' className='row-start-2 mb-0 size-10 border text-muted-foreground' variant='icon'>
+          <Archive />
+        </EmptyMedia>
+        <EmptyTitle className='row-start-3 self-start text-muted-foreground'>{t('panelSettings.backupNone')}</EmptyTitle>
+      </Empty>
+    );
   } else {
     list = (
-      <Table aria-labelledby='panel-backups'>
+      <Table aria-labelledby='panel-backups' className='@max-2xl/field-group:table-auto'>
         <TableHeader className='@max-2xl/field-group:sr-only'>
           <TableRow>
             <TableHead className='w-50'>{t('panelSettings.backupTime')}</TableHead>
@@ -162,19 +170,26 @@ export function PanelBackupSettings({ children, picker }: { children: ReactNode;
       title={t('panelSettings.backup')}
     >
       {children}
-      <div className='flex min-h-11 items-center gap-3 ps-4 pe-2'>
-        <h3 className='text-sm font-medium' id='panel-backups'>{t('panelSettings.backupLocal')}</h3>
-        <output aria-labelledby='panel-backups' className='flex min-w-0 flex-1 items-baseline gap-2 truncate font-[family-name:var(--font-data)] text-compact text-muted-foreground tabular-nums'>
-          <span>{backups.data ? t('panelSettings.backupCount', { count: items.length }) : '—'}</span>
-          {items.length > 0 && <span>{`· ${formatBytes(total, locale)}`}</span>}
+      <CardToolbar className='flex-nowrap gap-3 bg-muted/50 pe-2 @max-sm/field-group:gap-2 @max-sm/field-group:ps-3'>
+        <h3 className='shrink-0 text-sm font-medium' id='panel-backups'>{t('panelSettings.backupLocal')}</h3>
+        <output aria-labelledby='panel-backups' className='min-w-0 flex-1 truncate font-[family-name:var(--font-data)] text-compact text-muted-foreground tabular-nums'>
+          <span className='@max-sm/field-group:sr-only'>{backups.data ? t('panelSettings.backupCount', { count: items.length }) : '—'}</span>
+          <span aria-hidden='true' className='hidden @max-sm/field-group:inline'>{backups.data ? items.length : '—'}</span>
+          {items.length > 0 && <span>{` · ${formatBytes(total, locale)}`}</span>}
         </output>
         <StripAction
           icon={<DatabaseBackup aria-hidden='true' data-icon='inline-start' />}
           label={t('panelSettings.backupNow')}
           onClick={() => setCreating(true)}
         />
-      </div>
-      {list}
+      </CardToolbar>
+      <ScrollArea
+        className='min-h-40 flex-1 [contain:size]'
+        contentClassName='flex flex-col'
+        viewportProps={{ 'aria-labelledby': 'panel-backups', 'role': 'region' }}
+      >
+        {list}
+      </ScrollArea>
       <CreateBackupDialog onOpenChange={setCreating} open={creating} />
       <RestoreBackupDialog
         initial={restoring?.backup ?? null}

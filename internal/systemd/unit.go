@@ -60,10 +60,14 @@ func (manager *Manager[T]) Render(scope Scope, executablePath, statePath, dataDi
 		}
 		quotedWritable = append(quotedWritable, quoted)
 	}
-	// A template that confines the file system names the writable paths
-	// exactly once; one without ProtectSystem may leave them out.
+	// Only the data and settings paths are dynamic. Preserve a separate
+	// optional ReadWritePaths=-... line for the node's kernel settings.
 	if hasDirective(result, "ProtectSystem=") || hasDirective(result, "ReadWritePaths=") {
-		result, err = replaceDirective(result, "ReadWritePaths=", "ReadWritePaths="+strings.Join(quotedWritable, " "))
+		prefix := "ReadWritePaths=/"
+		if scope == ScopeUser {
+			prefix = "ReadWritePaths=%"
+		}
+		result, err = replaceDirective(result, prefix, "ReadWritePaths="+strings.Join(quotedWritable, " "))
 		if err != nil {
 			return nil, err
 		}
@@ -130,6 +134,11 @@ func (manager *Manager[T]) unitOutdated(scope Scope) bool {
 	if err != nil || !bytes.Contains(unit, []byte(manager.managedMark())) {
 		return false
 	}
+	if scope == ScopeSystem {
+		if user, ok := effectiveDirective(string(unit), "User"); ok && user != "root" {
+			return true
+		}
+	}
 	command, ok := effectiveExecStart(string(unit))
 	if !ok {
 		return false
@@ -176,9 +185,9 @@ func (manager *Manager[T]) unitOutdated(scope Scope) bool {
 // installed release.
 func (manager *Manager[T]) refreshCommand(scope Scope) string {
 	if scope == ScopeSystem {
-		return "sudo " + manager.definition.Name + " systemd install --scope=system"
+		return "sudo " + manager.definition.Name + " service install --scope=system"
 	}
-	return manager.definition.Name + " systemd install --scope=user"
+	return manager.definition.Name + " service install --scope=user"
 }
 
 func hasDirective(source []byte, prefix string) bool {

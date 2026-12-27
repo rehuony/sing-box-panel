@@ -40,6 +40,16 @@ export const queries = {
   }),
   // Kept between visits so the settings window opens on what was last read while it reads again.
   nodeSettings: (client: ApiClient) => queryOptions({ queryKey: ['nodeSettings', client.nodeID], queryFn: ({ signal }) => client.getNodeSettings(signal), staleTime: 0, refetchOnWindowFocus: false }),
+  hostNetwork: (client: ApiClient) => queryOptions({
+    queryKey: ['hostNetwork', client.nodeID], queryFn: ({ signal }) => client.getHostNetwork(signal),
+    staleTime: 0, retry: false, refetchInterval: ({ state }) => {
+      if (!state.data) return false;
+      if (state.data.pending) return 3000;
+      if (state.error || !state.data.online) return 5000;
+      return 15_000;
+    },
+  }),
+  systemStatus: (client: ApiClient) => queryOptions({ queryKey: ['systemStatus'], queryFn: ({ signal }) => client.getSystemStatus(signal), staleTime: 0 }),
   systemUpdate: (client: ApiClient) => queryOptions({ queryKey: ['systemUpdate'], queryFn: ({ signal }) => client.getSystemUpdate(signal), staleTime: 0 }),
   panelBackups: (client: ApiClient) => queryOptions({ queryKey: ['panelBackups'], queryFn: ({ signal }) => client.listPanelBackups(signal), staleTime: 0 }),
   // Node-scoped reads carry the node in their key, so nodes never share data.

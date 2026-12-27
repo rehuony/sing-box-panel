@@ -67,7 +67,7 @@ func NewRootCommand(deps Dependencies) *cobra.Command {
 		newConfigCommand(state),
 		newNodeCommand(state),
 		newSystemCommand(state, service, deps.Build),
-		newSystemdCommand(state, service),
+		newServiceCommand(state, service),
 		cliui.Completion(root),
 	)
 	return root

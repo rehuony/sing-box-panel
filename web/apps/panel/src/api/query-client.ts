@@ -28,11 +28,11 @@ export function retryableRead(error: unknown): boolean {
 }
 
 type QueryRoot
-  = | 'catalog' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'installed' | 'nodes' | 'nodeSettings'
+  = | 'catalog' | 'coreLogFiles' | 'fleetNodes' | 'fleetStatus' | 'hostNetwork' | 'installed' | 'nodes' | 'nodeSettings'
     | 'network' | 'panelBackups' | 'preview' | 'profile' | 'routing' | 'rules' | 'runtime' | 'schema' | 'settings' | 'sources' | 'systemUpdate' | 'tokens';
 
 // What a node runs decides which nodes run an older configuration than the panel sends.
-const runtimeChange: readonly QueryRoot[] = ['runtime', 'nodes', 'installed', 'network', 'routing', 'preview'];
+const runtimeChange: readonly QueryRoot[] = ['runtime', 'hostNetwork', 'nodes', 'installed', 'network', 'routing', 'preview'];
 const coreArtifactChange: readonly QueryRoot[] = ['installed', 'schema'];
 // A pool node that goes takes its rule targets and its entry with it.
 const sourceChange: readonly QueryRoot[] = ['sources', 'nodes', 'rules', 'profile', 'preview', 'network', 'routing'];
@@ -72,6 +72,7 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
   savePanelSettings: ['nodes', 'settings'],
   renameNode: fleetChange,
   deleteNode: fleetChange,
+  changeHostNetwork: ['hostNetwork', 'fleetStatus', 'runtime'],
   saveNodeSettings: ['nodeSettings', 'fleetStatus', 'nodes', 'network', 'routing', 'preview'],
   // A node's own configuration carries the network's part in the revision it runs.
   saveConfigurationFile: ['network'],
@@ -86,7 +87,7 @@ const invalidations: Partial<Record<keyof ApiClient, readonly QueryRoot[]>> = {
 // A fleet batch runs the single-node commands, so it changes what they change.
 const fleetCommandChange: readonly QueryRoot[] = [...runtimeChange, ...coreArtifactChange, ...releaseChange];
 // Of those, what one node owns, keyed by the node after the root.
-const nodeScoped: readonly QueryRoot[] = ['installed', 'runtime'];
+const nodeScoped: readonly QueryRoot[] = ['hostNetwork', 'installed', 'runtime'];
 
 /**
  * A fleet batch streams its results, so this boundary cannot see it end. Its

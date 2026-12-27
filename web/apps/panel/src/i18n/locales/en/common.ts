@@ -41,6 +41,7 @@ export const common = {
   remove: 'Remove',
   requestFailed: 'The request failed before the panel returned a response.',
   requestFailedTitle: 'Request failed',
+  requestTimedOut: 'The panel took too long to respond. Try again in a moment.',
   unsaved: {
     title: 'Discard unsaved changes?',
     description: 'Your changes will be lost if you leave this page.',

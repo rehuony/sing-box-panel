@@ -45,7 +45,8 @@ umask 077
 openssl genpkey -algorithm ED25519 -out "${test_root}/private.pem"
 go tool sign-release public-key --private-key "${test_root}/private.pem" >"${test_root}/public-key"
 public_key="$(<"${test_root}/public-key")"
-version=v0.0.1-smoke
+# Exercise a major upgrade from the v0 probe in smoke-release.sh.
+version=v1.0.0-smoke
 ldflags="-s -w -X=github.com/rehuony/sing-box-panel/internal/buildinfo.version=${version} -X=github.com/rehuony/sing-box-panel/internal/buildinfo.commit=${source_commit} -X=github.com/rehuony/sing-box-panel/internal/buildinfo.date=${source_date} -X=github.com/rehuony/sing-box-panel/internal/selfupdate.embeddedPublicKey=${public_key}"
 # Resolve cache paths before GOENV=off hides persistent Go settings.
 go_path="$(go env GOPATH)"

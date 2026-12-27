@@ -91,7 +91,7 @@ func TestUserInstallAndUninstallUseAuditedArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !uninstalled.ConfigRetained || !uninstalled.DataRetained || uninstalled.AccountRetained {
+	if !uninstalled.ConfigRetained || !uninstalled.DataRetained {
 		t.Fatalf("Uninstall() = %+v", uninstalled)
 	}
 	wantCalls = []recordedCommand{
@@ -186,24 +186,11 @@ func TestSystemInstallRequiresRootAndConventionalLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Scope != systemd.ScopeSystem || result.Started || len(result.InstalledPaths) != 3 {
+	if result.Scope != systemd.ScopeSystem || result.Started || len(result.InstalledPaths) != 1 {
 		t.Fatalf("Install() = %+v", result)
 	}
 	wantCalls := []recordedCommand{
 		{name: "systemctl", args: []string{"--no-ask-password", "show", "--property=Version", "--value"}},
-		{name: "getent", args: []string{"passwd"}},
-		{name: "getent", args: []string{"group"}},
-		{name: "getent", args: []string{"passwd", Name}},
-		{name: "getent", args: []string{"group", Name}},
-		{name: "getent", args: []string{"passwd"}},
-		{name: "getent", args: []string{"group"}},
-		{name: "getent", args: []string{"passwd", Name}},
-		{name: "getent", args: []string{"group", Name}},
-		{name: "systemd-sysusers", args: []string{fixture.layout.SystemSysusersPath}},
-		{name: "systemd-tmpfiles", args: []string{"--create", fixture.layout.SystemTmpfilesPath}},
-		{name: "chown", args: []string{Name + ":" + Name, filepath.Dir(fixture.settings)}},
-		{name: "chown", args: []string{Name + ":" + Name, fixture.settings}},
-		{name: "chown", args: []string{"--recursive", "--no-dereference", Name + ":" + Name, fixture.data}},
 		{name: "systemctl", args: []string{"--no-ask-password", "daemon-reload"}},
 		{name: "systemctl", args: []string{"--no-ask-password", "enable", UnitName}},
 	}

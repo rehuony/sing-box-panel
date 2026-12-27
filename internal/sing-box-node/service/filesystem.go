@@ -12,11 +12,11 @@ import (
 
 // Core path selection uses the same working directory as runtime.Manager.
 func (application *Node) ListFilesystemEntries(ctx context.Context, query host.PathQuery) (host.PathPage, error) {
-	return host.ListPaths(ctx, filepath.Join(application.dataDir, "runtime"), query)
+	return host.ListPaths(ctx, filepath.Join(application.dataDir, "runtime", "resources"), query)
 }
 
 func (application *Node) ResolveFilesystemPath(ctx context.Context, path string, mode host.PathMode) (host.PathSelection, error) {
-	return host.ResolvePath(ctx, filepath.Join(application.dataDir, "runtime"), path, mode)
+	return host.ResolvePath(ctx, filepath.Join(application.dataDir, "runtime", "resources"), path, mode)
 }
 
 // Path selection and core log types the management API exchanges with the node.

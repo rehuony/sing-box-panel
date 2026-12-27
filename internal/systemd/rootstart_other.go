@@ -6,3 +6,5 @@ package systemd
 
 // CheckRootStart has no file owners to compare where systemd is unsupported.
 func CheckRootStart(string, ...string) error { return nil }
+
+func takeOwnership(string, int, bool, bool) error { return ErrUnsupportedOS }

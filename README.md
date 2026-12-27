@@ -70,6 +70,9 @@ server.
 - **Node network.** One routing, drawn and edited as a topology, sends each
   rule set from the client through fleet nodes, imported nodes and policy
   groups, over direct links between nodes, on a map of where they are.
+- **Host networking.** Route local programs through a node's applied rules
+  with a reversible TUN trial, or edit [Linux network settings](docs/host-network.md#kernel-settings)
+  per host and review the changes before applying them.
 - **Live operations.** Live traffic and connections, per-node quotas and
   periods, a runtime timeline and each node's core log, and batch start, stop,
   restart and update from the panel or its command line.
@@ -87,11 +90,12 @@ password once.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rehuony/sing-box-panel/main/scripts/installer.sh | sudo bash -s -- --component panel
-sudo sing-box-panel systemd install --scope=system --now
 ```
 
 The [installer](scripts/README.md#release-installer) verifies the release
-signature and the binary's checksum before installing the selected component.
+signature and the binary's checksum. On a Linux host with systemd, a root
+installation enables and starts the service. Use `--binary-only` to skip service
+setup. For existing services see [upgrading](docs/systemd.md#upgrading-an-existing-installation).
 
 **2. Publish it over HTTPS.** The panel listens on `127.0.0.1:3000`. Put a
 reverse proxy with a trusted certificate in front of it on the same host, as in
@@ -100,7 +104,7 @@ public origin so nodes on other hosts can reach it:
 
 ```sh
 sudo sing-box-panel config set server.external_origin https://panel.example.com
-sudo sing-box-panel systemd restart
+sudo sing-box-panel service restart
 ```
 
 **3. Add a node.** Choose *Add node* in the panel and copy its command. On the
@@ -108,18 +112,17 @@ node's host:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rehuony/sing-box-panel/main/scripts/installer.sh | sudo bash -s -- --component node
-sudo sing-box-node systemd install --scope=system --now
 sudo sing-box-node enroll --code sbp2....
 ```
 
-When run as root, the node installer offers a preview of optional
-[host network settings](docs/systemd.md#node-host-network-settings).
-Press Enter to leave the host unchanged or answer `y` to apply the changes
-to all services on that host and save them for future boots.
+Only enroll with a trusted panel. Administrators can install executable cores
+and manage host networking. Both system services run as root under separate
+[systemd restrictions](docs/systemd.md#system-service).
 
 **4. Run sing-box.** In the node's *cores* window install a sing-box version,
 write its configuration in *configuration*, and start it from the node's title
-strip.
+strip. To route the host's own traffic or change kernel settings, open
+[Settings → Host network](docs/host-network.md). Both features are opt-in.
 
 **5. Publish subscriptions** from *subscriptions*; see
 [Subscriptions and observability](docs/subscriptions-and-observability.md).
@@ -128,11 +131,15 @@ strip.
 a shell, first on the panel's host and then on each node's:
 
 ```sh
-sudo sing-box-panel update && sudo sing-box-panel systemd restart
+sudo sing-box-panel update && sudo sing-box-panel service restart
 sudo sing-box-node update --restart
 ```
 
-Nodes always follow the release of the running panel.
+Updates can cross major versions. Check the [release notes](https://github.com/rehuony/sing-box-panel/releases)
+for breaking changes and any steps to take first. The panel fetches the latest
+stable release. Each enrolled node updates to the version its panel runs.
+When you update from the Web UI, systemd restarts the updated service
+automatically. Updating a node briefly interrupts its traffic.
 
 [Getting started](docs/getting-started.md) covers each step, a regular user's
 installation and running from a source build.
@@ -150,12 +157,12 @@ curl -fsSL https://raw.githubusercontent.com/rehuony/sing-box-panel/main/scripts
 # Remove only what earlier releases and interrupted updates left behind
 curl -fsSL https://raw.githubusercontent.com/rehuony/sing-box-panel/main/scripts/cleanup.sh | sudo bash -s -- legacy
 
-# Stop and remove the services, binaries, settings, data and service accounts
+# Stop and remove the services, binaries, settings and data
 curl -fsSL https://raw.githubusercontent.com/rehuony/sing-box-panel/main/scripts/cleanup.sh | sudo bash -s -- purge
 ```
 
 Add `--component panel` or `--component node` to act on one, `--keep-data` to
-keep settings, data and service accounts through a purge, and `--yes` to skip
+keep settings and data through a purge, and `--yes` to skip
 the confirmation.
 See [scripts](scripts/README.md#cleanup) for what it finds.
 
@@ -180,6 +187,7 @@ interfaces; plain `make` lists every target. See
 | --- | --- |
 | Install, run and update the panel and nodes | [Getting started](docs/getting-started.md) |
 | Use the commands, their output and shell completion | [CLI reference](docs/cli.md) |
+| Route host traffic and tune the kernel | [Host networking](docs/host-network.md) |
 | Run the services under systemd | [systemd packaging](docs/systemd.md) |
 | Install core versions and their release-line capabilities | [Core versions](docs/core-versions.md) |
 | Edit, check, apply and restart configuration | [Configuration and runtime](docs/configuration-and-runtime.md) |

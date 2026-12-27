@@ -275,6 +275,41 @@ describe('application routes', () => {
     }
   });
 
+  it('carries the draft across settings paths and returns to the first invalid field', async () => {
+    const user = userEvent.setup();
+    renderRoutes('/settings?keep=1#panel-service');
+    const route = screen.getByLabelText('Current route');
+    const origin = await screen.findByRole('textbox', { name: 'Access origin' });
+    await waitFor(() => expect(route).toHaveTextContent('/settings/service?keep=1'));
+    await user.clear(origin);
+    await user.type(origin, 'invalid');
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    expect(route).toHaveTextContent('/settings/appearance?keep=1');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    const invalid = await screen.findByRole('textbox', { name: 'Access origin' });
+    expect(route).toHaveTextContent('/settings/service?keep=1');
+    expect(invalid).toHaveValue('invalid');
+    expect(invalid).toHaveFocus();
+  });
+
+  it('opens version updates directly from the status line without submitting the settings form', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    renderRoutes('/settings#panel-interface', client);
+    await user.click(await screen.findByRole('button', { name: 'Blue' }));
+    await user.click(screen.getByRole('link', { name: 'The panel can update to v1.1.0' }));
+    expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/settings\/updates$/);
+    const version = await screen.findByRole('textbox', { name: 'Latest release' });
+    expect(version).toHaveAttribute('readonly');
+    expect(version).toHaveValue('v1.1.0');
+    await user.click(screen.getByRole('button', { name: 'Update to v1.1.0' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('v1.1.0');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
+    expect(client.savePanelSettings).not.toHaveBeenCalled();
+    expect(client.startSystemUpdate).not.toHaveBeenCalled();
+  });
+
   it('opens windows and nodes from the command line', async () => {
     const user = userEvent.setup();
     renderRoutes('/nodes');
@@ -283,7 +318,9 @@ describe('application routes', () => {
     const line = screen.getByRole('combobox', { name: 'Command' });
     expect(line).toHaveFocus();
     await user.type(line, '5{Enter}');
-    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/settings$/));
+    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/settings\/appearance$/));
+    expect(screen.getByRole('link', { name: '5: Settings' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('heading', { name: 'Appearance' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Command' })).not.toBeInTheDocument();
 
     await user.keyboard('{Control>}k{/Control}');

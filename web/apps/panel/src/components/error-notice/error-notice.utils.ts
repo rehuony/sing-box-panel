@@ -13,6 +13,7 @@ export function describeProblem(code: string | undefined, detail: string): strin
 
 export function describeRequestError(error: unknown): string {
   if (typeof error === 'string') return error;
+  if (error instanceof DOMException && error.name === 'TimeoutError') return i18n.t('common.requestTimedOut');
   if (error instanceof ApiRequestError) {
     if (error.code === 'configuration_not_saved') return i18n.t('cores.error.configurationNotSaved');
     if (error.code === 'subscription_token_secret_unavailable') return i18n.t('subscriptions.keys.secretUnavailable');

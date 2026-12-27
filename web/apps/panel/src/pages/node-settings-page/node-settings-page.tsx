@@ -7,8 +7,8 @@ import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
 import { formatDateTime } from '@shared/lib/format-time';
 import { toast } from '@shared/components/ui/toast-manager';
-import { Network, Server, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { EthernetPort, Network, Server, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 import {
   AlertDialog,
@@ -41,6 +41,7 @@ import { useEnrollmentDialog } from '@/stores/enrollment-dialog.store';
 import { useUnsavedChangesContext } from '@/stores/unsaved-changes.store';
 import { SettingsCard, SettingsCardState, SettingsField } from '@/components/settings-field';
 
+import { HostNetworkCard } from './host-network-card';
 import { NodeNetworkCard } from './node-network-card';
 
 interface Draft {
@@ -371,6 +372,7 @@ export function NodeSettingsPage() {
   const items = [
     { id: 'general', title: t('node.settings.title'), icon: SlidersHorizontal },
     ...(inbound ? [{ id: 'inbound', title: t('network.inbound.title'), icon: Network }] : []),
+    { id: 'host-network', title: t('node.host.title'), icon: EthernetPort },
     { id: 'profile', title: t('node.profile.title'), icon: Server },
   ];
   const [section, select] = useHashTab('node-', items.map(item => item.id), 'general');
@@ -432,6 +434,9 @@ export function NodeSettingsPage() {
               <NodeNetworkCard inbound={inbound} key={`${inbound.port}:${inbound.server_name}`} picker={picker} />
             </div>
           )}
+          <div className='grid min-h-0 grid-rows-1' hidden={section !== 'host-network'}>
+            <HostNetworkCard key={node.id} node={node} picker={picker} visible={section === 'host-network'} />
+          </div>
           {section === 'profile' && <ProfileCard node={node} picker={picker} />}
         </div>
       </div>

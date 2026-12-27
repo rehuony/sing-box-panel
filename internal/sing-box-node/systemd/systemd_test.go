@@ -18,7 +18,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/systemd"
 )
 
-func TestUnitsGiveOnlyTheSystemServiceReadAccessAndHostCounters(t *testing.T) {
+func TestOnlySystemUnitGrantsHostNetworkAccess(t *testing.T) {
 	manager, err := New(systemd.Options{Layout: systemd.Layout{UserUnitPath: "/nonexistent/" + UnitName}})
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +31,9 @@ func TestUnitsGiveOnlyTheSystemServiceReadAccessAndHostCounters(t *testing.T) {
 		`ExecStart="/usr/local/bin/sing-box-node" server start --config "/etc/sing-box-node/setting.json"`,
 		`ReadWritePaths="/var/lib/sing-box-node" "/etc/sing-box-node"`,
 		"Environment=SING_BOX_NODE_SUPERVISOR=systemd",
-		"User=sing-box-node",
-		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH",
-		"AmbientCapabilities=CAP_DAC_READ_SEARCH",
+		"User=root", "Group=root", "DeviceAllow=/dev/net/tun rw", "BindPaths=-/dev/net/tun", "ProtectKernelTunables=true",
+		"CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW",
+		"AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW",
 		"NoNewPrivileges=true",
 		"ProtectSystem=strict",
 		"ProtectProc=invisible",
@@ -64,26 +64,13 @@ func TestUnitsGiveOnlyTheSystemServiceReadAccessAndHostCounters(t *testing.T) {
 }
 
 type recordingRunner struct {
-	calls         [][]string
-	passwd, group string
-	unitPath      string
+	calls    [][]string
+	unitPath string
 }
 
 func (runner *recordingRunner) Run(_ context.Context, name string, args ...string) (systemd.CommandResult, error) {
 	runner.calls = append(runner.calls, append([]string{name}, args...))
 	switch name {
-	case "getent":
-		entry := runner.group
-		if args[0] == "passwd" {
-			entry = runner.passwd
-		}
-		if len(args) == 1 {
-			entry = map[string]string{"passwd": "root:x:0:0:root:/root:/bin/sh\n", "group": "root:x:0:\n"}[args[0]] + entry
-		}
-		return systemd.CommandResult{Stdout: []byte(entry)}, nil
-	case "systemd-sysusers":
-		runner.passwd = "sing-box-node:x:991:992:Sing-Box Node service account:/var/lib/sing-box-node:/usr/sbin/nologin\n"
-		runner.group = "sing-box-node:x:992:\n"
 	case "systemctl":
 		if slices.Contains(args, "--property=LoadState") {
 			return systemd.CommandResult{Stdout: []byte("LoadState=loaded\nActiveState=active\nSubState=running\nUnitFileState=enabled\nMainPID=12\nFragmentPath=" + runner.unitPath + "\nDropInPaths=\nNeedDaemonReload=no\n")}, nil
@@ -131,7 +118,7 @@ func newSystemFixture(t *testing.T) systemFixture {
 	return fixture
 }
 
-func TestSystemInstallCreatesSettingsStartsTheNodeAndGivesItsAccountTheFiles(t *testing.T) {
+func TestSystemInstallInitializesNodeWithoutManagingAccounts(t *testing.T) {
 	fixture := newSystemFixture(t)
 	manager, runner, layout := fixture.manager, fixture.runner, fixture.layout
 	executable, settingsPath, dataDir := fixture.executable, fixture.settingsPath, fixture.dataDir
@@ -157,8 +144,6 @@ func TestSystemInstallCreatesSettingsStartsTheNodeAndGivesItsAccountTheFiles(t *
 		t.Fatalf("settings data_dir = %q, %v", configured, err)
 	}
 	want := [][]string{
-		{"chown", "--recursive", "--no-dereference", "sing-box-node:sing-box-node", dataDir},
-		{"chown", "sing-box-node:sing-box-node", settingsPath},
 		{"systemctl", "--no-ask-password", "enable", "--now", UnitName},
 		{"systemctl", "--no-ask-password", "disable", "--now", Name + "-update.path"},
 		{"systemctl", "--no-ask-password", "stop", Name + "-update.service"},
@@ -182,6 +167,11 @@ func TestSystemInstallCreatesSettingsStartsTheNodeAndGivesItsAccountTheFiles(t *
 	for _, unit := range retiredUnits {
 		if _, err := os.Lstat(filepath.Join(unitDir, unit)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the retired %s remains: %v", unit, err)
+		}
+	}
+	for _, call := range runner.calls {
+		if call[0] != "systemctl" {
+			t.Fatalf("unexpected install action %v", call)
 		}
 	}
 	for _, call := range want {
@@ -211,7 +201,7 @@ func TestUnitOfAnEarlierReleaseIsRefusedUntilInstallationRewritesIt(t *testing.T
 		t.Fatalf("status = %+v, %v", status, err)
 	}
 	_, err := fixture.manager.Control(t.Context(), systemd.ScopeSystem, systemd.ActionStart)
-	if !errors.Is(err, systemd.ErrConflict) || !strings.Contains(err.Error(), "Next: sudo sing-box-node systemd install --scope=system") {
+	if !errors.Is(err, systemd.ErrConflict) || !strings.Contains(err.Error(), "Next: sudo sing-box-node service install --scope=system") {
 		t.Fatalf("start of an outdated unit = %v", err)
 	}
 	if slices.ContainsFunc(fixture.runner.calls, func(call []string) bool { return slices.Contains(call, "start") }) {

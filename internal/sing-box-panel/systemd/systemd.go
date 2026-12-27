@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	// Name names the panel's unit, system account, executable and data
+	// Name names the panel's unit, executable and data
 	// directory.
 	Name     = "sing-box-panel"
 	UnitName = Name + ".service"
@@ -37,10 +37,6 @@ var (
 	systemUnitTemplate []byte
 	//go:embed templates/user/sing-box-panel.service
 	userUnitTemplate []byte
-	//go:embed templates/sysusers.d/sing-box-panel.conf
-	sysusersTemplate []byte
-	//go:embed templates/tmpfiles.d/sing-box-panel.conf
-	tmpfilesTemplate []byte
 )
 
 // retiredUnits are the root update helper's path unit and service, which
@@ -56,7 +52,7 @@ type Manager = systemd.Manager[settings.Settings]
 func Definition() systemd.Definition[settings.Settings] {
 	return systemd.Definition[settings.Settings]{
 		Name: Name, AccountDescription: "Sing-Box Panel service account",
-		SystemUnit: systemUnitTemplate, UserUnit: userUnitTemplate, Sysusers: sysusersTemplate, Tmpfiles: tmpfilesTemplate,
+		SystemUnit: systemUnitTemplate, UserUnit: userUnitTemplate,
 		SystemStatePath: SystemSettingsPath, StateFlag: "--config", StateShortFlag: "-c", StateLabel: "settings", StateFile: true,
 		Arguments:         func(settingsPath string) string { return "server start --config " + settingsPath },
 		State:             panelState{},
@@ -212,29 +208,6 @@ func (panelState) Owned(settingsPath string) []systemd.OwnedPath {
 		owned = append(owned, systemd.OwnedPath{Path: settingsPath + suffix, Mode: 0o600, Optional: true})
 	}
 	return owned
-}
-
-func (panelState) Retained(settingsPath string) ([]string, error) {
-	if err := preflightSettingsPaths(settingsPath); err != nil {
-		return nil, err
-	}
-	paths := []string{filepath.Dir(settingsPath)}
-	configured, err := settings.ConfiguredDataDir(settingsPath)
-	if err == nil {
-		paths = append(paths, configured)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	location, err := settings.ReadDataLocation(settingsPath)
-	if err == nil {
-		paths = append(paths, location.DataDir)
-		if location.Move != nil {
-			paths = append(paths, location.Move.Target)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return paths, nil
 }
 
 func (panelState) Lock(ctx context.Context, settingsPath string) (io.Closer, error) {

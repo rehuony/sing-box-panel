@@ -241,10 +241,15 @@ runs four stages:
    assertions. Each smoke job installs its own Go, Node.js and pinned pnpm
    prerequisites before building the probe's Web distribution.
 4. `draft` obtains `contents: write` only after both smoke jobs pass. It creates
-   a Draft Release targeted at the frozen commit, whose notes open with what
-   `scripts/release-notes.sh` prints for the signed assets: each asset with what
-   it is, its size and SHA-256, the install and update commands, and how to
-   verify by hand; GitHub appends the changes it generates. It uploads the six
+   a Draft Release targeted at the frozen commit. When supplied, the
+   `breaking_changes` input appears first under **Breaking changes**.
+   For the transition to root system services, include the [one-time unit
+   refresh](systemd.md#upgrading-an-existing-installation), the `service` CLI
+   rename, resource directory boundary and [host network](host-network.md)
+   recovery procedure. State which versions need each step.
+   `scripts/release-notes.sh` lists the signed assets, their sizes and SHA-256
+   digests, install and update commands, and verification instructions.
+   GitHub appends the changes it generates. The workflow uploads the six
    exact assets, downloads them into an empty directory, and re-verifies the
    asset set, bytes, checksums, signature, version, source commit, and embedded
    public key. The run's summary lists those checks with the same notes.
@@ -262,10 +267,13 @@ For every release:
 
 1. Merge the release source into the default branch and wait for all required
    CI checks to pass.
-2. Dispatch `Release Build` with the next stable version.
+2. Dispatch `Release Build` with the next stable version. For any breaking
+   change, fill in `breaking_changes` with the affected versions, impact and
+   steps to take before updating. Leave it empty for a routine update.
+   The updater accepts newer releases across major versions.
 3. Wait for build, signing, and both native smoke jobs to succeed.
 4. Open the generated Draft Release and review its version, target commit,
-   asset notes, generated changes, and six assets.
+   breaking changes, asset notes, generated changes, and six assets.
 5. Publish the draft once. Only a published, non-prerelease GitHub Release is
    visible to `sing-box-panel update`, the panel's update check and
    `sing-box-node update` on a node without a panel. One release carries both

@@ -35,7 +35,7 @@ const (
 // ErrInstallStepMissing records a staged release that was still requested
 // when the service started again: its unit has no install step, as a unit
 // an earlier release wrote does not.
-var ErrInstallStepMissing = errors.New("the service's unit did not install the staged release; rewrite the unit with systemd install")
+var ErrInstallStepMissing = errors.New("the service unit did not install the staged release. Run 'service install' to refresh the unit")
 
 // Delivery is how a verified release reached the running service.
 type Delivery string

@@ -18,12 +18,14 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/buildinfo"
 	"github.com/rehuony/sing-box-panel/internal/database"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
+	releasecontract "github.com/rehuony/sing-box-panel/internal/release"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/corecache"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/nodeconfig"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/releases"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/settings"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
+	"golang.org/x/mod/semver"
 )
 
 // EnrollmentLifetime is how long an enrollment code stays usable.
@@ -48,6 +50,7 @@ var (
 
 // Node is one node as the management API shows it.
 type Node struct {
+	HostTun      bool       `json:"host_tun,omitempty"`
 	ID           string     `json:"id"`
 	Name         string     `json:"name"`
 	State        string     `json:"state"`
@@ -64,8 +67,7 @@ type Node struct {
 	ReportedAt *time.Time     `json:"reported_at"`
 	PublicIP   string         `json:"public_ip"`
 	Runtime    *RuntimeStatus `json:"runtime,omitempty"`
-	// UpdateAvailable reports a node whose version differs from the node
-	// release the panel distributes.
+	// UpdateAvailable reports whether the panel distributes a newer release.
 	UpdateAvailable bool `json:"update_available"`
 	// LastUpdate is the node's last update attempt as it reported it.
 	LastUpdate *UpdateAttempt `json:"last_update"`
@@ -344,8 +346,10 @@ func nodeView(record store.Node, reported *NodeState, release string) Node {
 		runtime := runtimeStatusView(reported.Report.GetRuntime())
 		view.ReportedAt, view.PublicIP, view.Runtime = &reported.ReportedAt, reported.Report.GetHost().GetPublicIp(), &runtime
 		view.LastUpdate = updateAttemptView(reported.Report.GetLastUpdate())
+		view.HostTun = reported.Report.GetHostNetwork().GetTunEnabled()
 	}
-	view.UpdateAvailable = release != "" && record.BuildVersion != "" && record.BuildVersion != release
+	view.UpdateAvailable = release != "" && releasecontract.ValidateVersion(record.BuildVersion) == nil &&
+		semver.Compare(release, record.BuildVersion) > 0
 	return view
 }
 

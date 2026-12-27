@@ -10,10 +10,12 @@ import type { RuleLine, Rules } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { analyse } from '@/utils/rule-overlaps';
+import { affectedHosts } from '@/utils/host-routing';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { HostRouteDialog } from '@/components/host-route-dialog';
 import { DEFAULT_RULE_SET_ICON } from '@/constants/rule-set-icons';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { listsOf, ownOf, useRuleSetMatches } from '@/hooks/use-rule-set-matches';
@@ -26,9 +28,9 @@ import { RuleFind } from './rule-find';
 import { RuleSetPane } from './rule-set-pane';
 import { RuleSetRail } from './rule-set-rail';
 import { entryKey } from './rule-entry-filter';
-import { useRulesDraft } from './use-rules-draft';
 import { RuleImportDialog } from './rule-import-dialog';
 import { RuleLibraryDialog } from './rule-library-dialog';
+import { sameLines, useRulesDraft } from './use-rules-draft';
 
 const card = 'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]';
 
@@ -65,9 +67,13 @@ export function RulesPage() {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const visible = usePageVisible();
+  const [hosts, setHosts] = useState<string[]>([]);
   // The lists' download state changes on its own; the sets are read again while in view.
   const rules = useQuery({ ...queries.rules(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
   const draft = useRulesDraft(rules.data);
+  const fleet = useQuery(queries.fleetStatus(client));
+  const routedHosts = fleet.data?.items.filter(({ node }) => node.host_tun) ?? [];
+  const routing = useQuery({ ...queries.routing(client), enabled: visible && routedHosts.length > 0 });
   const statuses = useMemo(() => new Map((rules.data?.lists ?? []).map(list => [list.source, list])), [rules.data]);
   const { loading, matches } = useRuleSetMatches(draft.sets, statuses, visible);
   const [selected, setSelected] = useState<string | null>(null);
@@ -188,6 +194,20 @@ export function RulesPage() {
       }
       names.add(name);
     }
+    if (fleet.data && routedHosts.length && rules.data) {
+      const current = new Map(draft.sets.map(each => [each.id, each.lines]));
+      const changed = new Set(rules.data.sets.filter(each => !sameLines(each.lines, current.get(each.id) ?? []))
+        .map(each => each.id));
+      const units = routing.data?.tables.filter(table =>
+        table.lines.some(line => line.sets.some(id => changed.has(id))));
+      const affected = routing.data && units
+        ? affectedHosts(fleet.data, units.map(table => table.unit), [routing.data])
+        : routedHosts.map(({ node }) => node.name);
+      if (changed.size && affected.length) {
+        setHosts(affected);
+        return;
+      }
+    }
     draft.save();
   }
 
@@ -293,6 +313,7 @@ export function RulesPage() {
             />
           )
         : null}
+      {hosts.length > 0 && <HostRouteDialog apply={draft.save} close={() => setHosts([])} names={hosts} />}
     </section>
   );
 }

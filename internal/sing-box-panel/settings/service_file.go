@@ -47,16 +47,14 @@ func applyPanelValues(value *Settings, panel storedPanelSettings) {
 
 // encodeSettings retains a relative data_dir instead of rewriting it as the
 // absolute runtime location when unrelated Web preferences are saved.
-func encodeSettings(value Settings, before []byte, preserveDataDir bool) ([]byte, error) {
+func encodeSettings(value Settings, before []byte) ([]byte, error) {
 	var location struct {
 		DataDir string `json:"data_dir"`
 	}
 	if err := json.Unmarshal(before, &location); err != nil {
 		return nil, err
 	}
-	if preserveDataDir {
-		value.DataDir = location.DataDir
-	}
+	value.DataDir = location.DataDir
 	raw, err := json.MarshalIndent(value, "", "  ")
 	return append(raw, '\n'), err
 }

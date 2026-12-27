@@ -9,7 +9,12 @@ export function useServerPathPicker(
 ) {
   const api = useApiClient();
   const [query, setQuery] = useState<FilesystemQuery>({ path: initialValue || undefined, limit: 10, offset: 0 });
-  const [result, setResult] = useState<{ query: FilesystemQuery; data?: FilesystemPage; error?: unknown }>();
+  const [result, setResult] = useState<{
+    query: FilesystemQuery;
+    data?: FilesystemPage;
+    root?: string;
+    error?: unknown;
+  }>();
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState<{ query: FilesystemQuery; entry: FilesystemEntry }>();
   const [selectionError, setSelectionError] = useState<unknown>();
@@ -24,7 +29,8 @@ export function useServerPathPicker(
       setSelectionError(undefined);
       setResult({ query, data });
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setResult({ query, error });
+      if (controller.signal.aborted) return;
+      setResult(previous => ({ query, error, root: previous?.data?.root ?? previous?.root }));
     });
     return () => controller.abort();
   }, [api, open, query]);
@@ -85,7 +91,7 @@ export function useServerPathPicker(
   }
 
   return {
-    query, setQuery, data, pending, search, setSearch,
+    query, setQuery, data, root: data?.root ?? result?.root, pending, search, setSearch,
     checking, selectedEntry, selectedPath, select,
     error: result?.error ?? selectionError, navigate, confirm,
   };

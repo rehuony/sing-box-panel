@@ -12,7 +12,7 @@ sing-box-panel
 ├─ init | version | update
 ├─ system df | prune | backup | restore
 ├─ server start | stop | status
-├─ systemd install | uninstall | status | start | stop | restart
+├─ service install | uninstall | status | start | stop | restart
 ├─ config init | show | get | set | verify
 ├─ node add | list | enroll | rename | remove
 └─ completion bash | zsh | fish
@@ -23,20 +23,21 @@ The node binary has its own tree, described under [Nodes](#nodes):
 ```text
 sing-box-node
 ├─ version | enroll | update
-├─ system df | prune
+├─ system df | prune | reset-network
 ├─ server start | stop | status
-├─ systemd install | uninstall | status | start | stop | restart
+├─ service install | uninstall | status | start | stop | restart
 ├─ config init | show | get | set | verify
 └─ completion bash | zsh | fish
 ```
 
 Both binaries share their global flags, output formats, text layout, error
-codes and exit codes, and the `server stop|status`, `systemd` and `version`
+codes and exit codes, and the `server stop|status`, `service` and `version`
 commands behave the same in each.
 
 Every command is at most two words deep; each group adds one verb.
 `server start` runs the panel in the current terminal. Background
-operation belongs to the `systemd` service commands.
+operation uses the `service` commands to manage systemd units.
+Use `service` in scripts as well. The old command name has no alias.
 
 Core versions, configuration, subscriptions, core logs and telemetry are managed in
 the Web UI, per node where they belong to one; automation can use the
@@ -70,7 +71,7 @@ commands that need settings load the default path: root uses
 `/etc/sing-box-panel/setting.json`; ordinary users use
 `$XDG_CONFIG_HOME/sing-box-panel/setting.json`, or
 `~/.config/sing-box-panel/setting.json` when XDG is unset. An explicit path
-overrides that default; commands never silently load another file. `server start` and `systemd install`
+overrides that default; commands never silently load another file. `server start` and `service install`
 create defaults at the selected path when it is missing. `config init` creates
 only default settings explicitly. `config set --file`
 can also create a selected file from validated input. Other commands that require settings
@@ -79,18 +80,19 @@ Repeated flags use the last supplied value.
 
 Selecting a settings path does not load it. Help (including bare command groups),
 `version`, shell completion, and `update` do not read
-panel settings or open its database. `systemd uninstall`, `start`, `stop`
+panel settings or open its database. `service uninstall`, `start`, `stop`
 and `restart` operate on the selected service scope without loading the
 CLI settings file. Start/restart can read the installed unit's own settings to
-prepare a requested data relocation or restore missing resources. System uninstall
-also reads that installation's data locations to protect retained data before
-removing its dedicated account; `--keep-user` preserves the account and ownership.
+prepare a requested data relocation or restore missing resources. System
+services run as root with separate systemd restrictions. The node releases
+managed networking before removing its system unit. Settings, data and
+OS accounts are retained.
 See [service lifecycle and permissions](systemd.md).
-`systemd status` also works with unavailable settings; its
+`service status` also works with unavailable settings; its
 optional location report marks unreadable files or invalid `data_dir` fields as
 unavailable without hiding systemd's status.
 
-`system df`, `system prune`, `server status/stop`, and `systemd install` without
+`system df`, `system prune`, `server status/stop`, and `service install` without
 `--now` read only `data_dir` to locate the
 instance. When settings exist, these commands reject empty, wrongly typed, or ambiguous paths and
 malformed JSON; unrelated runtime fields such as `traffic.sample_retention_days`
@@ -106,7 +108,7 @@ Database identity restricts storage operations, but does not prevent confirmed
 full-directory cleanup.
 
 `config verify`, the `node` commands, `system backup`, `system restore`,
-`server start`, and `systemd install --now` require the complete
+`server start`, and `service install --now` require the complete
 valid panel settings. Startup checks the runtime environment and database;
 `config verify` reads the settings file alone. `server start` first creates default
 settings if the selected file is absent, including parent directories, the default data directory,
@@ -333,7 +335,7 @@ the data directory and the console password's Argon2id hash:
 | `data_dir` | Data directory, relative to the settings file when relative | `/var/lib/sing-box-node` for root, `$XDG_DATA_HOME/sing-box-node` otherwise |
 | `auth.password_hash` | Console password hash; set it with `config set auth.password` | Hash of a generated password |
 
-`enroll`, `server start` and `systemd install` create missing settings with a
+`enroll`, `server start` and `service install` create missing settings with a
 generated console password, which they print once. `config` mirrors the
 panel's [settings commands](#panel-settings): `init [--force]`, `show`,
 `get FIELD`, `set FIELD VALUE`, `set FIELD --stdin`, `set --file FILE|-` and
@@ -351,11 +353,11 @@ sing-box-node config set server.external_origin https://node.example.com
 `sing-box-node enroll` generates the node's Ed25519 key and saves it with the
 enrollment in `enrollment.json` (mode 0600) in the data directory. A running
 node switches to a new enrollment within a few seconds; otherwise `enroll`
-names the command that starts it, `systemd start` when an installed service
+names the command that starts it, `service start` when an installed service
 uses these settings. The node keeps `node.db`, its installed cores in
-`artifacts/`, disposable configurations in `runtime/` and its core logs in
+`artifacts/`, disposable configurations in `runtime/configs/` and its core logs in
 `logs/core/` in the same data directory, and runs the managed sing-box with
-`runtime/` as its working directory. A node shows `online` while it holds a
+`runtime/resources/` as its working directory. It stores host policy and rollback state in `host-network.json`. A node shows `online` while it holds a
 session and `offline` otherwise. Removing a node, or enrolling it again, ends
 its current session.
 
@@ -368,14 +370,16 @@ commands and reconnects with backoff; an unenrolled node waits to be enrolled
 from its console or with `enroll`. Once ready it prints the console URL and the
 settings and data paths. `server status` and `server stop [--timeout]` reach a
 manually started node through its data directory, as the panel's do; a
-systemd-managed node directs `stop` to `systemd stop`. Only one node runs per
+systemd-managed node directs `stop` to `service stop`. Only one node runs per
 data directory.
 
-Run as root, `server start` refuses settings or a data directory that another
-account owns, such as the system service's, before touching them: it names the
-owning account and the command to use, `sudo sing-box-node systemd start`. The
-service runs as that account, and a root process would leave files it cannot
-use. `sing-box-panel server start` refuses the same way.
+When running as root, `server start` refuses settings or data owned by
+another account and paths with unsafe parents. Migrate an older installation
+with [service install](systemd.md#upgrading-an-existing-installation).
+
+To disable TUN and release managed kernel settings locally, stop the system
+node and run `sudo sing-box-node system reset-network`. This command works
+without the panel. See [Host networking](host-network.md#local-recovery).
 
 The node runs its cores from `artifacts/`, so every directory above it must
 belong to root or to the account running the node and be writable only by its
@@ -387,7 +391,7 @@ the executable, the settings file, every entry in the data directory with its
 size and the files of a service whose unit names these settings; its `Service`
 row says whether that service is installed, uses other settings or cannot be
 inspected. `--format json` returns the same report. `system prune` shows that
-tree as a preview; `--yes` stops the node, uninstalls that service (`--keep-user` keeps the system account), then
+tree as a preview; `--yes` stops the node, uninstalls that service, then
 deletes the settings file and the whole data directory. Roots, homes, shared
 system directories, linked data directories and one holding the running
 executable are refused; the executable is kept. This cannot be undone.
@@ -416,21 +420,19 @@ sudo sing-box-node update --restart
 install step, which systemd runs as root before it starts the node; see
 [systemd packaging](systemd.md#updates).
 
-`sing-box-node systemd` manages the node's own service, with the same commands
-and flags as the panel's (`--scope`, `--force`, `--now`, `--keep-user`,
-`--lines`, `--since`) and output. The settings
+`sing-box-node service` manages the node's own service, with the same commands,
+flags (`--scope`, `--force`, `--now`) and output as the panel. The settings
 file is the node's state, as for the panel: system scope uses
-`/etc/sing-box-node/setting.json` and `/var/lib/sing-box-node` with the
-dedicated `sing-box-node` account, and user scope the selected `--config`.
+`/etc/sing-box-node/setting.json` and `/var/lib/sing-box-node` as root. User scope uses the selected `--config`.
 Installing creates missing settings and prints the console password; with
 `--now` the node starts at once and waits to be enrolled. `status` reports the
 settings path written in the unit file and the data directory it selects.
 
 ```sh
-sudo sing-box-node systemd install --scope=system --now
+sudo sing-box-node service install --scope=system --now
 sudo sing-box-node enroll --code sbp2....
-sudo sing-box-node systemd status
-sudo sing-box-node systemd uninstall --scope=system   # keeps the settings and data
+sudo sing-box-node service status
+sudo sing-box-node service uninstall --scope=system   # keeps the settings and data
 ```
 
 ## Foreground panel control
@@ -463,7 +465,7 @@ and the data-directory lease has been released. It does not signal a stored
 process ID. A timeout ends the caller's wait without force-killing the panel;
 check `server status` or wait again with `server stop`. Stopping an already
 stopped panel succeeds. A systemd-managed panel directs manual stop callers
-to `systemd stop` instead.
+to `service stop` instead.
 
 Status and stop require readable settings with a valid `data_dir`, so an
 unrelated invalid runtime setting cannot prevent stopping the panel. Startup
@@ -474,7 +476,7 @@ stop/status still find the original instance. The private
 path limit. A stale socket is replaced only after acquiring the runtime lease;
 regular files and symlinks at that path are never replaced.
 
-For unattended/background operation, use `systemd install` and `systemd start`.
+For unattended/background operation, use `service install` and `service start`.
 The installed unit invokes the same foreground `server start` entry point;
 systemd owns its background lifecycle and restart policy.
 The unit sets a panel-specific supervisor marker; an invocation environment
@@ -556,8 +558,8 @@ root uses `/var/lib/sing-box-panel-state/cleanup-history.json`; other users use
 `$XDG_STATE_HOME/sing-box-panel/cleanup-history.json` (default
 `~/.local/state/sing-box-panel/cleanup-history.json`). Its directory is 0700 and
 file 0600. Writers lock the directory. Records contain normalized instance paths,
-deduplicated data/service roots, scope, time, outcome/counts and service-account
-cleanup outcomes, never tokens or
+deduplicated data/service roots, scope, time and outcome counts. Records from older releases may also include
+service account cleanup outcomes. Records contain no tokens or
 configuration contents. Corrupt, linked or unwritable history blocks destruction;
 a failure to update the final outcome is reported as an incomplete operation.
 Data roots containing the history directory are rejected. This protection also
@@ -650,30 +652,20 @@ stop aborts data cleanup; unrelated instances are never stopped to clear a lock.
 
 The executable and files outside the selected data directory remain outside the
 cleanup scope, except for the selected settings and matching managed service.
-Uninstalling a matching managed system service also cleans up its dedicated
-account under the [systemd lifecycle rules](systemd.md); unrelated
 OS accounts and journal records are retained. The conventional
 `sing-box-panel` settings directory is removed only if empty; shared parent
 directories are never recursively removed.
 
 Execution results preserve `removed` and `retained` arrays and add `remaining`
 and `warnings`. Remaining means a deletion target still exists; retained means
-policy intentionally preserves it. When a system service is uninstalled,
-`service_account` records `user`, `group` and an optional `note` in JSON and cleanup
-history; text output reports the same outcome. Each identity is `removed`,
-`absent`, `retained`, or `unknown`. Retained or unverified identities produce a
-warning and a nonzero incomplete-cleanup exit status, even if file cleanup
-succeeds. This optional history field is additive; existing records without it
-remain readable and do not imply any account state. A final read-only inventory uses both current
+policy intentionally preserves it. Historical `service_account` data from older
+releases remains readable. A final read-only inventory uses both current
 and pre-cleanup paths, even after configuration has been removed. Each command
 writes one complete result to stdout; diagnostics go to stderr. Deleted paths remain visible in results.
 On interruption, text says `Cleanup interrupted; confirmed results only`, and the
-command returns its error. Text begins with removal, remaining and retention counts
-and separate service user/group outcomes, followed by the file tree. Warnings and
-the terminal error appear in separate stderr blocks without repeating the same
-cause or account summary. JSON/JSONL retain the complete `warnings` array.
-`systemd uninstall` likewise separates its result summary, account outcomes and
-removed-path tree from the error details.
+command returns its error. Text lists removal, remaining and retention counts
+followed by the file tree. Warnings and the terminal error appear separately
+on stderr. JSON/JSONL retain the complete `warnings` array.
 The service may already be stopped or uninstalled and
 some files removed when a later operation fails. When settings are inside a
 subdirectory, other contents of that branch are removed before the database and
@@ -681,18 +673,18 @@ settings. A failure in those contents preserves the settings and database so the
 operator can fix the cause and retry. This is not a transactional rollback;
 failures during final removal can still leave partial results.
 Cleanup is irreversible; a new
-instance can be created with `systemd install --now`, `server start`, or `init` afterward. Scope is limited to the selected
+instance can be created with `service install --now`, `server start`, or `init` afterward. Scope is limited to the selected
 settings and data directory, not every instance on the host.
 
 ## System service status
 
-`systemd status` combines systemd's view of the unit with two facts read from
+`service status` combines systemd's view of the unit with two facts read from
 disk, each labeled with its source. It does not inspect the running process,
 so it never claims which settings that process started with:
 
 ```sh
-sing-box-panel systemd status --scope=user
-sing-box-panel systemd status --scope=system --format json
+sing-box-panel service status --scope=user
+sing-box-panel service status --scope=system --format json
 ```
 
 The `service` object carries systemd's own answers: load, active, sub, and
@@ -713,8 +705,8 @@ the current command, reported separately; `unit_file.matches_cli_settings`
 compares the two when both are known. `live_settings_state` is always
 `unknown`. `service.unit_outdated` is true when the managed unit file runs a
 command line this release does not write, as a unit an earlier release
-installed may; text output then warns and names `systemd install`, which
-rewrites it, and `systemd start` and `restart` refuse such a unit.
+installed may; text output then warns and names `service install`, which
+rewrites it, and `service start` and `restart` refuse such a unit.
 
 `settings_file` (`source: "settings file on disk"`) reads the file at
 `unit_file.settings_path` as it exists now. `state: loaded` means its location

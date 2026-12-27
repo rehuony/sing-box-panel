@@ -66,7 +66,7 @@ export const configuration = {
   error: {
     notSaved: '配置未能保存',
     unavailable: '配置不可用',
-    versionsUnavailable: '无法获取已安装版本',
+    versionsUnavailable: '暂不可用',
   },
   loading: '正在载入配置…',
   managed: {

@@ -100,7 +100,7 @@ func (manager *Manager) command(bundle AppliedBundle, arguments ...string) Comma
 	return Command{
 		Path:   bundle.BinaryPath,
 		Args:   append([]string(nil), arguments...),
-		Dir:    manager.options.RuntimeDir,
+		Dir:    manager.workingDir(),
 		Env:    append(append([]string(nil), fixedCommandEnvironment...), singbox.RuntimeCompatibilityEnvironment(bundle.ExactVersion.String())...),
 		Stdout: manager.options.Stdout,
 		Stderr: manager.options.Stderr,

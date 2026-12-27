@@ -28,11 +28,10 @@ paths:
     get:
       operationId: listFilesystemEntries
       description: >-
-        Read-only browsing within the node process filesystem namespace and OS permissions.
-        Relative paths use data_dir/runtime. An existing file opens its parent;
+        Browse only the private core resources directory. Nodes before protocol 1.6 return 409.
+        Relative paths use data_dir/runtime/resources. An existing file opens its parent;
         missing paths ascend to the nearest existing directory with fallback=true.
-        Permission errors do not ascend. Symlinks and dot components retain their
-        selected spelling and are resolved by the OS, without lexical path cleaning.
+        Permission errors do not ascend. Parent traversal, symlinks and hard-linked files cannot be selected.
         No file content is read. Hidden names are excluded by default. Directories
         precede other entries, then names sort by UTF-8 bytes. A scan is limited
         to 20000 entries; larger directories return filesystem_directory_too_large.
@@ -40,7 +39,7 @@ paths:
       parameters:
         - name: path
           in: query
-          description: Initial file or directory path; defaults to data_dir/runtime.
+          description: Initial file or directory path; defaults to data_dir/runtime/resources.
           schema: {type: string, minLength: 1, maxLength: 4096}
         - name: search
           in: query
@@ -69,6 +68,8 @@ paths:
           $ref: '#/components/responses/Problem'
         "404":
           $ref: '#/components/responses/Problem'
+        "409":
+          $ref: '#/components/responses/Problem'
         "422":
           $ref: '#/components/responses/Problem'
         "500":
@@ -84,10 +85,9 @@ paths:
       operationId: resolveFilesystemPath
       description: >-
         Check existence and target type immediately before selecting an absolute path.
-        Relative paths use data_dir/runtime. output-file accepts an existing regular
-        file or a missing file with an existing directory parent. Broken links are
-        rejected. Links are followed for type checks but their paths are preserved.
-        Dot components are resolved by the OS without lexical path cleaning.
+        Nodes before protocol 1.6 return 409.
+        Relative paths use data_dir/runtime/resources. output-file accepts an existing regular
+        file or a missing file with an existing directory parent. Parent traversal, symlinks and hard-linked files are rejected.
         Does not create files, read content, check content validity or guarantee
         availability or write permission at core startup. Responses are no-store.
       parameters:
@@ -112,6 +112,8 @@ paths:
         "403":
           $ref: '#/components/responses/Problem'
         "404":
+          $ref: '#/components/responses/Problem'
+        "409":
           $ref: '#/components/responses/Problem'
         "422":
           $ref: '#/components/responses/Problem'
@@ -2113,6 +2115,133 @@ paths:
           $ref: "#/components/responses/TrafficStatus"
         default:
           $ref: "#/components/responses/Problem"
+  /nodes/{nodeId}/host-network:
+    parameters:
+      - $ref: '#/components/parameters/NodeID'
+    get:
+      operationId: getHostNetwork
+      description: Read the node directly or its last reported state when disconnected. Offline operations are never queued.
+      responses:
+        "200":
+          description: Current host networking and the requested plan, if any.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostNetwork'
+        "409":
+          $ref: '#/components/responses/Problem'
+        "503":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /nodes/{nodeId}/host-network/preview:
+    parameters:
+      - $ref: '#/components/parameters/NodeID'
+    post:
+      operationId: previewHostNetwork
+      description: Prepare one bound plan without writing any host settings. A kernel policy replaces all managed fields.
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HostNetworkPreview'
+      responses:
+        "200":
+          description: Current host networking and the requested plan, if any.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostNetwork'
+        "409":
+          $ref: '#/components/responses/Problem'
+        "503":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /nodes/{nodeId}/host-network/apply:
+    parameters:
+      - $ref: '#/components/parameters/NodeID'
+    post:
+      operationId: applyHostNetwork
+      description: Apply a live plan on its originating node. A running TUN change starts a local 60-second trial.
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HostNetworkReference'
+      responses:
+        "200":
+          description: Current host networking and the requested plan, if any.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostNetwork'
+        "409":
+          $ref: '#/components/responses/Problem'
+        "503":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /nodes/{nodeId}/host-network/confirm:
+    parameters:
+      - $ref: '#/components/parameters/NodeID'
+    post:
+      operationId: confirmHostNetwork
+      description: Keep a pending TUN change before the local deadline.
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HostNetworkReference'
+      responses:
+        "200":
+          description: Current host networking and the requested plan, if any.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostNetwork'
+        "409":
+          $ref: '#/components/responses/Problem'
+        "503":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /nodes/{nodeId}/host-network/cancel:
+    parameters:
+      - $ref: '#/components/parameters/NodeID'
+    post:
+      operationId: cancelHostNetwork
+      description: Immediately restore the last confirmed TUN setting.
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HostNetworkReference'
+      responses:
+        "200":
+          description: Current host networking and the requested plan, if any.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostNetwork'
+        "409":
+          $ref: '#/components/responses/Problem'
+        "503":
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /nodes/{nodeId}/settings:
     parameters:
       - $ref: '#/components/parameters/NodeID'
@@ -2591,8 +2720,9 @@ components:
     FilesystemPage:
       type: object
       additionalProperties: false
-      required: [path, parent, requested_path, fallback, items, total, offset, limit]
+      required: [root, path, parent, requested_path, fallback, items, total, offset, limit]
       properties:
+        root: {type: string, description: Resource directory above which navigation is not permitted.}
         path: {type: string}
         parent: {type: string}
         requested_path: {type: string}
@@ -2745,9 +2875,12 @@ components:
         runtime:
           $ref: "#/components/schemas/RuntimeStatus"
           description: The runtime state the node last reported; absent before its first report.
+        host_tun:
+          type: boolean
+          description: Host traffic follows this node's routes when its core runs.
         update_available:
           type: boolean
-          description: The node's version differs from the panel's release; always false on a panel that is not a release build.
+          description: True when the panel distributes a newer release than the node runs, including across major versions. False for development builds of either service.
         last_update:
           description: The node's last update attempt as it last reported it; after its system unit's install step the node reports it once it runs again.
           oneOf:
@@ -3138,7 +3271,7 @@ components:
       properties:
         data_dir:
           type: string
-          description: Absolute data directory. Takes effect after restarting the service.
+          description: Local data directory. Return it unchanged when saving. Relocation is local-only.
         base_path:
           type: string
         catalog_refresh_interval_hours:
@@ -4402,6 +4535,91 @@ components:
         quota_exceeded:
           type: boolean
           description: Recorded upload and download together reached the node's quota.
+    HostNetworkPreview:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [tun]
+          properties:
+            tun: {type: boolean}
+        - type: object
+          additionalProperties: false
+          required: [kernel]
+          properties:
+            kernel: {$ref: "#/components/schemas/KernelPolicy"}
+    KernelPolicy:
+      type: object
+      additionalProperties: false
+      description: Omit a field to release it. Sizes are in bytes. TCP settings change only the maximum.
+      properties:
+        congestion_control: {type: string, minLength: 1, maxLength: 32}
+        default_qdisc: {type: string, enum: [fq, fq_codel]}
+        tcp_rmem_max: {type: integer, minimum: 4096, maximum: 268435456}
+        tcp_wmem_max: {type: integer, minimum: 4096, maximum: 268435456}
+        rmem_max: {type: integer, minimum: 4096, maximum: 268435456}
+        wmem_max: {type: integer, minimum: 4096, maximum: 268435456}
+        mtu_probing: {type: integer, enum: [0, 1, 2]}
+        additional:
+          type: object
+          description: Extra network settings reported by this node with minimum and maximum bounds. Keys are exact sysctl names and values are decimal strings.
+          additionalProperties: {type: string, pattern: '^(0|[1-9][0-9]{0,9})$'}
+    HostNetworkReference:
+      type: object
+      additionalProperties: false
+      required: [plan_id]
+      properties:
+        plan_id: {type: string, pattern: '^[0-9a-f]{32}$'}
+    KernelParameter:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: {type: string}
+        current: {type: string}
+        baseline: {type: string}
+        managed: {type: string}
+        recommended: {type: string}
+        choices: {type: array, items: {type: string}}
+        unavailable: {type: string}
+        conflict: {type: boolean}
+        minimum: {type: integer, minimum: 0, maximum: 4294967295}
+        maximum: {type: integer, minimum: 0, maximum: 4294967295}
+    KernelChange:
+      type: object
+      additionalProperties: false
+      description: Releasing a setting absent on this boot omits both values and performs no kernel write.
+      required: [key]
+      properties:
+        key: {type: string}
+        before: {type: string}
+        after: {type: string}
+        release: {type: boolean}
+    HostNetworkPlan:
+      type: object
+      additionalProperties: false
+      required: [id, expires_at]
+      properties:
+        id: {type: string}
+        expires_at: {type: string, format: date-time}
+        tun: {type: boolean}
+        changes: {type: array, items: {$ref: "#/components/schemas/KernelChange"}}
+    HostNetwork:
+      type: object
+      additionalProperties: false
+      required: [online, reported_at, tun_enabled, tun_active, parameters, legacy_sysctl]
+      properties:
+        online: {type: boolean}
+        reported_at: {type: string, format: date-time}
+        tun_enabled: {type: boolean}
+        tun_active: {type: boolean}
+        tun_unavailable: {type: string}
+        parameters: {type: array, items: {$ref: "#/components/schemas/KernelParameter"}}
+        legacy_sysctl: {type: boolean}
+        warning: {type: string}
+        preview: {$ref: "#/components/schemas/HostNetworkPlan"}
+        pending: {$ref: "#/components/schemas/HostNetworkPlan"}
+        last_plan_id: {type: string}
+        last_result: {type: string}
     NodeSettings:
       type: object
       additionalProperties: false

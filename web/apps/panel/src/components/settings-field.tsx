@@ -1,10 +1,24 @@
 import type { ReactNode } from 'react';
 
 import { useId } from 'react';
+import { Lock } from 'lucide-react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Field, FieldGroup, FieldLabel } from '@shared/components/ui/field';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@shared/components/ui/input-group';
 
 import { InfoTooltip } from '@/components/info-tooltip';
+
+/** Keep local values selectable and let a long path scroll when focused. */
+export function ReadOnlySetting({ id, value, action }: { id: string; value: string; action?: ReactNode }) {
+  return (
+    <InputGroup>
+      <InputGroupInput className='font-mono text-ellipsis focus:text-clip' id={id} readOnly title={value} value={value} />
+      <InputGroupAddon align='inline-end' className='text-[var(--color-text-faint)]'>
+        {action ?? <Lock aria-hidden='true' />}
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
 
 /**
  * A card of field rows on the canvas: a title bar holding its title, an
@@ -28,8 +42,8 @@ export function SettingsCard({ title, mark, actions, footer, picker, children }:
         {mark}
         {actions}
       </CardTitleBar>
-      <ScrollArea className='flex-1'>
-        <FieldGroup className='gap-0 divide-y [--settings-label:9.5rem] *:data-[slot=field]:min-h-14 *:data-[slot=field]:px-4 *:data-[slot=field]:py-2'>
+      <ScrollArea className='flex-1' contentClassName='flex flex-col'>
+        <FieldGroup className='grow gap-0 divide-y [--settings-label:9.5rem] *:data-[slot=field]:min-h-14 *:data-[slot=field]:px-4 *:data-[slot=field]:py-2'>
           {children}
         </FieldGroup>
       </ScrollArea>

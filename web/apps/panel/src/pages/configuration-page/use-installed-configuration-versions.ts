@@ -5,6 +5,7 @@ import type { CoreArtifact } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
+import { useRegionRetry } from '@/hooks/use-region-retry';
 import { installedCoreVersions } from '@/utils/installed-core-artifacts';
 import { nodePlatform, useCurrentNode } from '@/stores/current-node.store';
 
@@ -36,5 +37,6 @@ export function useInstalledConfigurationVersions() {
     if (runtime.error) void runtime.refetch();
   }
 
-  return { ...state, artifactsByVersion, retry, versions };
+  useRegionRetry(retry, state.status === 'error');
+  return { ...state, artifactsByVersion, versions };
 }

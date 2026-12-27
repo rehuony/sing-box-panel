@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/cliui"
@@ -39,10 +40,18 @@ func newServerStartCommand(deps Dependencies, state *options) *cobra.Command {
 			"An unenrolled node waits to be enrolled from its console or with sing-box-node enroll.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Refuse before creating or opening anything a service account owns.
-			guarded := []string{state.settingsPath}
+			// Verify local ownership before opening state as root.
+			if err := systemd.CheckRootStart("sing-box-node", state.settingsPath, state.settingsPath+".lock"); err != nil {
+				return cliui.Fail(cliui.ErrorPermission, "root_start_refused", err)
+			}
+			var guarded []string
 			if dataDir, err := settings.LoadDataDir(state.settingsPath); err == nil {
 				guarded = append(guarded, dataDir)
+				for _, db := range []string{"node.db"} {
+					for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+						guarded = append(guarded, filepath.Join(dataDir, db+suffix))
+					}
+				}
 			}
 			if err := systemd.CheckRootStart("sing-box-node", guarded...); err != nil {
 				return cliui.Fail(cliui.ErrorPermission, "root_start_refused", err)

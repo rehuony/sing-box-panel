@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 	"golang.org/x/sys/unix"
 )
 
@@ -72,7 +73,7 @@ func traceHop(ctx context.Context, address netip.Addr, ttl int) (Hop, bool, erro
 		return hop, false, ErrTraceFailed
 	}
 	defer func() { _ = unix.Close(fd) }()
-	if unix.SetsockoptInt(fd, level, hopsOption, ttl) != nil || unix.SetsockoptInt(fd, level, errorsOption, 1) != nil {
+	if hostnetwork.MarkDirect(fd) != nil || unix.SetsockoptInt(fd, level, hopsOption, ttl) != nil || unix.SetsockoptInt(fd, level, errorsOption, 1) != nil {
 		return hop, false, ErrTraceUnsupported
 	}
 	var times []time.Duration

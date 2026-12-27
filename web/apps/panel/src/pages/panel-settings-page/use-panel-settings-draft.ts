@@ -39,7 +39,6 @@ export function usePanelSettingsDraft(incoming: PanelSettingsView) {
     'listen-host': preferencesDraft.listen_host !== initialPreferences.listen_host || preferencesDraft.listen_port !== initialPreferences.listen_port,
     'origin': preferencesDraft.external_origin !== initialPreferences.external_origin,
     'base-path': service.base_path !== is.base_path,
-    'data-dir': service.data_dir !== is.data_dir,
     'admin-email': email !== initial.admin_email,
     'new-password': password !== '',
     'theme': activeAppearance.theme !== initialAppearance.theme,

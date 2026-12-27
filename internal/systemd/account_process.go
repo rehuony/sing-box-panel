@@ -18,7 +18,7 @@ import (
 func (manager *Manager[T]) requireAccountIdle(ctx context.Context, account systemAccount) error {
 	processes, err := os.ReadDir(manager.procRoot)
 	if err != nil {
-		return fmt.Errorf("inspect processes before account removal: %w", err)
+		return fmt.Errorf("inspect processes before migration: %w", err)
 	}
 	inspected := 0
 	for _, process := range processes {
@@ -53,12 +53,12 @@ func (manager *Manager[T]) requireAccountIdle(ctx context.Context, account syste
 			}
 			inspected++
 			if busy {
-				return accountConflict(fmt.Sprintf("service UID or GID is still used by process %s (thread %s); stop it before uninstalling", process.Name(), thread.Name()))
+				return accountConflict(fmt.Sprintf("service UID or GID is still used by process %s (thread %s); stop it before migrating", process.Name(), thread.Name()))
 			}
 		}
 	}
 	if inspected == 0 {
-		return errors.New("no process credentials could be inspected before account removal")
+		return errors.New("no process credentials could be inspected before migration")
 	}
 	return ctx.Err()
 }

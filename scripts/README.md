@@ -36,50 +36,31 @@ The node's settings are at `/etc/sing-box-node/setting.json` for root and
 under the XDG configuration home otherwise; its data directory holds its
 enrollment.
 
-By default installation only writes the binary. Settings and data are neither read nor
-validated nor initialized, so malformed leftovers do not block replacement. An
-existing binary requires interactive confirmation; use `--yes` for unattended
-replacement. Questions are answered on the line that asks them. Declining
-exits without download or replacement. `server start` initializes missing settings and storage later.
-`systemd install --now` also creates missing settings and service directories;
-there is no prerequisite `init` or foreground start. Formatted logs use color on a
-terminal unless `NO_COLOR` is set: one aligned level label per message (`ERROR`
-red, `WARN` and `CONFIRM` yellow, `INFO` cyan, `OK` green). curl runs silently,
-so no download progress of its own appears. The final summary aligns the binary
-and default settings and data paths like the binaries' own output, then lists
-the start command, for a node the enrollment command, the `systemd install`
-commands and the Bash, Fish and Zsh completion commands. When the component's
-service is installed, it says that the service still runs the previous binary
-and gives the `systemd install` command that refreshes its unit, which an
-earlier release may have written with other arguments, before `systemd restart`.
-When an earlier release left a kept binary, its lock file or, in system scope,
-its update helper unit, the summary gives the `cleanup.sh legacy` command.
-The installer does not modify shell profiles or configure, start, stop, or
-restart systemd.
+On a systemd host a root installation runs `service install --scope=system --now`.
+If the unit already exists, installation refreshes it and restarts the service.
+This can interrupt traffic. The first start prints generated credentials once.
+The [systemd guide](../docs/systemd.md#upgrading-an-existing-installation) describes
+the ownership transition for an older system unit. Back up settings and data
+before an upgrade and read the release notes for breaking changes.
 
-### Optional node network tuning
+Use `--binary-only` to replace just the executable. That mode, a per-user
+installation or a host without a running systemd manager prints the commands
+for manual setup. When a pinned older release only understands `systemd`, the
+summary uses the command that release supports. Current binaries expose only
+`service`. Installation leaves the shell profile alone.
 
-After verifying the installed node binary, an interactive root installation
-previews [Linux network changes](../docs/systemd.md#node-host-network-settings)
-for the entire host. Green values would change, `keep` preserves the current
-value and yellow `skip` marks an unavailable setting. Press Enter to skip
-tuning or answer `y` to apply and persist the changes. The prompt reads
-`/dev/tty`, including when the installer is piped into Bash.
+An existing binary requires interactive confirmation. Use `--yes` for
+unattended replacement. Declining exits before download. Terminal output
+uses aligned level labels and colors unless `NO_COLOR` is set. The summary
+includes the installed paths, enrollment and completion commands where
+applicable, and cleanup advice for obsolete update helpers or files.
 
-- `--no-tune-network` skips the prompt. An unattended install or `--yes`
-  alone also skips tuning.
-- `--tune-network` gives explicit consent without a prompt. It requires
-  `--component node` (or selecting node), root and `sysctl`. It does not
-  authorize replacing a binary. Pass `--yes` separately for that.
-- An existing `/etc/sysctl.d/90-sing-box-node.conf` is always left alone.
-  A write or verification failure returns an error after attempting to
-  restore earlier values. The verified node binary stays installed.
+### Host networking
 
-Run the network-independent contract tests locally with
-
-```sh
-bash scripts/test/installer-test.sh
-```
+Installation creates no service account and changes no kernel parameters.
+After pairing, use [Host network](../docs/host-network.md) in the node's
+settings to preview and apply a kernel policy or test TUN. The installer
+has no tuning prompt or tuning flags.
 
 ## Cleanup
 
@@ -96,23 +77,23 @@ of accounts from UID 1000), otherwise only the caller's own.
   current release rejects, keeping the installation running.
 - `purge` stops and disables the units, stops the processes still running a
   listed binary or a core from a listed node data directory, and removes the
-  units with their drop-ins and enablement links, the sysusers and tmpfiles
-  declarations, the binaries, the settings and data directories, the service
-  accounts and what was left behind. `--keep-data` keeps the settings, the
-  data and the accounts.
+  units with their drop-ins and enablement links, old sysusers and tmpfiles
+  declarations, binaries, settings, data and obsolete files. `--keep-data`
+  keeps settings and data. OS accounts are left alone.
 
 Every mode covers both components unless `--component panel` or
 `--component node` names one.
 
-The root node scan reports `/etc/sysctl.d/90-sing-box-node.conf` for review.
-Even a purge leaves host-wide settings in place because other services may
-rely on them.
+Before a system node purge, the script asks the installed root-owned node
+binary to release managed networking after stopping the service. If restoration
+cannot be verified, fix the reported issue before retrying. The older
+`/etc/sysctl.d/90-sing-box-node.conf` is reported for local review and retained.
 
 | Group | What it looks for |
 | --- | --- |
-| Installed | `NAME.service` with its drop-ins and enablement links, in system and user scope; `/etc/sysusers.d/NAME.conf` and `/etc/tmpfiles.d/NAME.conf`; the binary in `/usr/local/bin` or `~/.local/bin`; the settings directory; the default data directory and the one the settings name; the service account; running processes |
+| Installed | `NAME.service` with its drop-ins and enablement links, in system and user scope; `/etc/sysusers.d/NAME.conf` and `/etc/tmpfiles.d/NAME.conf`; the binary in `/usr/local/bin` or `~/.local/bin`; the settings directory; the default data directory and the one the settings name; running processes |
 | Left behind | The update helper units `NAME-update.path` and `NAME-update.service` and their enablement links; `NAME.previous`, `.NAME.update.lock` and the temporary files of interrupted updates and installs beside the binary; `node-tls.pem`, `artifacts/`, `runtime/`, `logs/`, `panel-control.sock` and `runtime-executor.lock` in a panel data directory; the settings fields `nodes.endpoint`, `nodes.trust` and `auth.secure_cookie` |
-| Needs attention | A system unit without the install step, a node enrolled before WebSocket enrollment, an update request no unit installed, a process running a replaced binary, units a distribution package installed, a data directory without the service's files, and an account with a login shell; none is changed |
+| Needs attention | A system unit without the install step, a node enrolled before WebSocket enrollment, an update request no unit installed, a process running a replaced binary, units a distribution package installed, a data directory without the service's files; none is changed |
 
 A custom data directory is removed only when it holds the service's files, and
 never when it is a system directory or a home. Confirmation is read from the
@@ -145,8 +126,10 @@ the shared scenario, then creates a verified Draft Release for a maintainer
 to publish.
 
 `release-notes.sh --version vX.Y.Z --commit SHA --protocol MAJOR.MINOR
---repository OWNER/NAME DIRECTORY` prints the Markdown that opens the Draft's
-notes and the workflow's summary: each asset with what it is, its size and the
+--repository OWNER/NAME [--breaking-changes TEXT] DIRECTORY` prints the Markdown
+that opens the draft and the workflow summary. When provided, the breaking
+changes and any steps to take before updating appear above the downloads.
+The notes include each asset's purpose, its size and the
 SHA-256 that `SHA256SUMS` records, the install and update commands for the
 version, and how to check the digests and the signature by hand. GitHub
 appends the changes it generates after it. A missing asset or digest prints

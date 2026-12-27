@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/netguard"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 )
 
 // publicIPRefreshInterval is how often Run refreshes the hint, and how long
@@ -32,7 +33,10 @@ type PublicIPDetector struct {
 }
 
 func NewPublicIPDetector() *PublicIPDetector {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = hostnetwork.DirectDialer(3 * time.Second).DialContext
 	return &PublicIPDetector{client: &http.Client{
+		Transport:     transport,
 		Timeout:       3 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, now: time.Now}

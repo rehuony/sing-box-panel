@@ -3,6 +3,8 @@ import type {
   CoreLogChunk,
   CoreLogFile,
   DashboardStreamSnapshot,
+  HostNetwork,
+  HostNetworkPreview,
   MetricsSnapshot,
   NodeSettings,
   RecentMetrics,
@@ -156,11 +158,12 @@ export interface ApiClient {
   stopRuntime: (signal?: AbortSignal) => Promise<RuntimeStatus>;
   /** Every node with its metrics, for the fleet overview. */
   getFleetStatus: (signal?: AbortSignal) => Promise<FleetStatus>;
+  getHostNetwork: (signal?: AbortSignal) => Promise<HostNetwork>;
   getMetrics: (signal?: AbortSignal) => Promise<MetricsSnapshot>;
   /** Asks the panel to restart; it answers with the start of the process that stops. */
   restartPanel: (signal?: AbortSignal) => Promise<SystemRestart>;
-  startRuntime: (signal?: AbortSignal) => Promise<RuntimeStatus>;
 
+  startRuntime: (signal?: AbortSignal) => Promise<RuntimeStatus>;
   getNodeSettings: (signal?: AbortSignal) => Promise<NodeSettings>;
   /** The panel's build and platform, and when its process started. */
   getSystemStatus: (signal?: AbortSignal) => Promise<SystemStatus>;
@@ -184,9 +187,9 @@ export interface ApiClient {
   login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
   deleteCoreLogFile: (file: string, signal?: AbortSignal) => Promise<void>;
-
   deletePanelBackup: (name: string, signal?: AbortSignal) => Promise<void>;
   discardPanelRestore: (id: string, signal?: AbortSignal) => Promise<void>;
+
   /** The entries in scope and the size of the whole log's files on disk. */
   listFleetNodes: (signal?: AbortSignal) => Promise<{ items: FleetNode[] }>;
   /** Where the saved rules take traffic to a domain or an address. */
@@ -229,10 +232,10 @@ export interface ApiClient {
   /** Issues a new one-time enrollment code; the node's current key stays valid until it is redeemed. */
   createNodeEnrollment: (nodeID: string, signal?: AbortSignal) => Promise<NodeEnrollment>;
   refreshRuleLists: (sources: string[], signal?: AbortSignal) => Promise<RuleListStatus[]>;
-
   /** Replaces the rule list at the version it was read. */
   saveRules: (input: RulesSave, updatedAt: string, signal?: AbortSignal) => Promise<Rules>;
   getSubscriptionNode: (id: string, signal?: AbortSignal) => Promise<SubscriptionNodeDetail>;
+
   streamDashboard: (
     signal?: AbortSignal,
   ) => AsyncIterable<DashboardStreamSnapshot>;
@@ -240,6 +243,7 @@ export interface ApiClient {
   importCoreArchive: (input: CoreImportUpload, signal?: AbortSignal) => Promise<CoreArtifact>;
   /** Where the fleet nodes, the imported exits and the keys' last downloads are. */
   getNetworkPlaces: (signal?: AbortSignal, exits?: readonly string[]) => Promise<NetworkPlaces>;
+  previewHostNetwork: (input: HostNetworkPreview, signal?: AbortSignal) => Promise<HostNetwork>;
   rollbackRuntime: (activationBundleID: string, signal?: AbortSignal) => Promise<RuntimeStatus>;
   getSubscriptionSource: (sourceID: string, signal?: AbortSignal) => Promise<SubscriptionSource>;
   saveRouting: (input: RoutingSave, updatedAt: string, signal?: AbortSignal) => Promise<Routing>;
@@ -272,10 +276,10 @@ export interface ApiClient {
   ) => Promise<CoreArtifactPage>;
   readCoreLog: (file: string, offset?: number, generation?: string, signal?: AbortSignal) => Promise<CoreLogChunk>;
   applyPanelRestore: (id: string, input: PanelRestoreApply, signal?: AbortSignal) => Promise<PanelRestoreRequested>;
-
   /** Backs up the current state and applies the staged restore as the panel restarts. */
   /** Counts what restoring categories of a staged restore changes beyond them; changes nothing. */
   planPanelRestore: (id: string, input: PanelRestorePlanRequest, signal?: AbortSignal) => Promise<PanelRestorePlan>;
+
   getNetworkProbeHistory: (entryNodeID: string, exitID: string, signal?: AbortSignal) => Promise<NetworkProbeHistory>;
   /** Moves a fleet node's network inbound to another port or handshake site. */
   updateNetworkInbound: (nodeID: string, input: NetworkInboundUpdate, signal?: AbortSignal) => Promise<NetworkInbound>;
@@ -283,10 +287,10 @@ export interface ApiClient {
     input: PanelSettingsWrite,
     signal?: AbortSignal,
   ) => Promise<PanelSettingsSaveResult>;
-
   streamMetrics: (
     signal?: AbortSignal,
   ) => AsyncIterable<{ metrics: MetricsSnapshot; runtime: RuntimeStatus }>;
+
   deleteSubscriptionSource: (
     sourceID: string,
     updatedAt: string,
@@ -296,11 +300,12 @@ export interface ApiClient {
     artifactID: string,
     signal?: AbortSignal,
   ) => Promise<ConfigurationSchemaContract>;
-
   saveConfigurationFile: (
     input: ConfigurationFileWrite,
     signal?: AbortSignal,
   ) => Promise<ConfigurationFile>;
+
+  changeHostNetwork: (action: 'apply' | 'confirm' | 'cancel', planId: string, signal?: AbortSignal) => Promise<HostNetwork>;
   compileConfiguration: (
     input: { coreArtifactID: string },
     signal?: AbortSignal,

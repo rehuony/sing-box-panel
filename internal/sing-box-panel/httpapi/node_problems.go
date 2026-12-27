@@ -22,6 +22,7 @@ type nodeProblem struct {
 }
 
 var nodeProblems = map[string]nodeProblem{
+	"host_network_failed":            {http.StatusConflict, "host_network_failed", "Host network change unavailable"},
 	"core_artifact_not_found":        {http.StatusNotFound, "core_artifact_not_found", "Core artifact not found"},
 	"core_artifact_in_use":           {http.StatusConflict, "core_artifact_in_use", "Core artifact is in use"},
 	"core_platform_mismatch":         {http.StatusConflict, "core_enable_blocked", "Core cannot be enabled"},

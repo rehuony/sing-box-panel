@@ -28,7 +28,7 @@ import (
 // finds the links it measures.
 const (
 	networkTagPrefix  = nodeapi.NetworkTagPrefix
-	networkInboundTag = networkTagPrefix + "network"
+	networkInboundTag = nodeapi.NetworkInboundTag
 	// networkFlow and networkFingerprint are how a link speaks VLESS Reality.
 	networkFlow        = "xtls-rprx-vision"
 	networkFingerprint = "chrome"

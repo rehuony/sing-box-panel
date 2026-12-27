@@ -30,6 +30,7 @@ var (
 
 // executor carries out panel commands with the node runtime.
 type executor struct {
+	owner    string
 	node     *service.Node
 	database *store.Store
 	// fetch streams one cached core artifact from the panel.
@@ -132,6 +133,12 @@ func (executor *executor) execute(ctx context.Context, command *nodeapi.Command)
 func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nodeapi.ResultOutcome {
 	node := executor.node
 	switch body := command.GetBody().(type) {
+	case *nodeapi.Command_GetHostNetwork, *nodeapi.Command_PreviewHostNetwork, *nodeapi.Command_ApplyHostNetwork, *nodeapi.Command_ResolveHostNetwork:
+		status, err := node.HostNetwork(ctx, executor.owner, body)
+		if err != nil {
+			return problem("host_network_failed", err.Error())
+		}
+		return &nodeapi.Result_HostNetwork{HostNetwork: status}
 	case *nodeapi.Command_CheckConfiguration:
 		if err := executor.receive(ctx, body.CheckConfiguration.GetConfiguration()); err != nil {
 			return failure(err)
@@ -190,6 +197,9 @@ func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nod
 	case *nodeapi.Command_InstallCore:
 		return executor.installCore(ctx, body.InstallCore)
 	case *nodeapi.Command_UpdateNode:
+		if node != nil && node.HostNetworkStatus().GetPending() != nil {
+			return problem("host_network_failed", "Confirm or revert the pending host network trial before updating.")
+		}
 		return executor.updateNode(ctx, command.GetRequestId(), body.UpdateNode)
 	case *nodeapi.Command_RemoveCore:
 		if err := node.RemoveCoreArtifact(ctx, body.RemoveCore.GetArtifactId()); err != nil {
@@ -435,7 +445,7 @@ func pathMode(mode nodeapi.FilesystemMode) host.PathMode {
 
 func browseOutcome(page host.PathPage) *nodeapi.BrowseOutcome {
 	outcome := &nodeapi.BrowseOutcome{
-		Path: page.Path, Parent: page.Parent, RequestedPath: page.RequestedPath, Fallback: page.Fallback,
+		Root: page.Root, Path: page.Path, Parent: page.Parent, RequestedPath: page.RequestedPath, Fallback: page.Fallback,
 		Total: uint32(page.Total), Offset: uint32(page.Offset), Limit: uint32(page.Limit),
 		Items: make([]*nodeapi.FilesystemEntry, 0, len(page.Items)),
 	}

@@ -327,7 +327,7 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     deleteNode: vi.fn<ApiClient['deleteNode']>(),
     createNodeEnrollment: vi.fn<ApiClient['createNodeEnrollment']>(),
     cancelNodeEnrollment: vi.fn<ApiClient['cancelNodeEnrollment']>(async () => undefined),
-    listFilesystemEntries: vi.fn<ApiClient['listFilesystemEntries']>().mockResolvedValue({ path: '/', parent: '/', requested_path: '/', fallback: false, items: [], total: 0, offset: 0, limit: 50 }),
+    listFilesystemEntries: vi.fn<ApiClient['listFilesystemEntries']>().mockResolvedValue({ root: '/', path: '/', parent: '/', requested_path: '/', fallback: false, items: [], total: 0, offset: 0, limit: 50 }),
     resolveFilesystemPath: vi.fn<ApiClient['resolveFilesystemPath']>().mockImplementation(async input => ({ path: input.path, parent: '/', kind: input.mode === 'output-file' ? 'file' : input.mode, exists: true, symlink: false })),
     enableCore: vi.fn<ApiClient['enableCore']>().mockResolvedValue(testRuntimeStatus),
     disableCore: vi.fn<ApiClient['disableCore']>().mockResolvedValue(testRuntimeStatus),
@@ -501,6 +501,9 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     getRecentMetrics: vi.fn<ApiClient['getRecentMetrics']>().mockResolvedValue({
       from: '2026-09-19T00:00:00Z', to: '2026-09-19T00:02:00Z', samples: [], idle: [],
     }),
+    getHostNetwork: vi.fn<ApiClient['getHostNetwork']>(),
+    previewHostNetwork: vi.fn<ApiClient['previewHostNetwork']>(),
+    changeHostNetwork: vi.fn<ApiClient['changeHostNetwork']>(),
     getNodeSettings: vi.fn<ApiClient['getNodeSettings']>().mockResolvedValue(testNodeSettings),
     saveNodeSettings: vi.fn<ApiClient['saveNodeSettings']>(async input => ({ ...input, revision: input.revision + 1 })),
     getSystemUpdate: vi.fn<ApiClient['getSystemUpdate']>().mockResolvedValue(testSystemUpdate),

@@ -15,12 +15,13 @@ import (
 	"path/filepath"
 
 	"github.com/rehuony/sing-box-panel/internal/settingsfile"
+	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/settings"
 	"github.com/rehuony/sing-box-panel/internal/systemd"
 )
 
 const (
-	// Name names the node's unit, system account, executable and data
+	// Name names the node's unit, executable and data
 	// directory.
 	Name     = "sing-box-node"
 	UnitName = Name + ".service"
@@ -35,10 +36,6 @@ var (
 	systemUnitTemplate []byte
 	//go:embed templates/user/sing-box-node.service
 	userUnitTemplate []byte
-	//go:embed templates/sysusers.d/sing-box-node.conf
-	sysusersTemplate []byte
-	//go:embed templates/tmpfiles.d/sing-box-node.conf
-	tmpfilesTemplate []byte
 )
 
 // retiredUnits are the root update helper's path unit and service, which
@@ -54,12 +51,22 @@ type Manager = systemd.Manager[settings.Settings]
 func Definition() systemd.Definition[settings.Settings] {
 	return systemd.Definition[settings.Settings]{
 		Name: Name, AccountDescription: "Sing-Box Node service account",
-		SystemUnit: systemUnitTemplate, UserUnit: userUnitTemplate, Sysusers: sysusersTemplate, Tmpfiles: tmpfilesTemplate,
+		SystemUnit: systemUnitTemplate, UserUnit: userUnitTemplate,
 		SystemStatePath: SystemSettingsPath, StateFlag: "--config", StateShortFlag: "-c", StateLabel: "settings", StateFile: true,
 		Arguments:         func(settingsPath string) string { return "server start --config " + settingsPath },
 		State:             nodeState{},
 		PreStartArguments: func(dataDir string) string { return "update --apply-staged --data-dir " + dataDir },
 		RetiredUnits:      retiredUnits,
+		BeforeRemoval: func(ctx context.Context, path string) error {
+			dir, err := settings.LoadDataDir(path)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			return hostnetwork.Reset(ctx, dir)
+		},
 	}
 }
 
@@ -149,17 +156,6 @@ func (nodeState) Owned(settingsPath string) []systemd.OwnedPath {
 		{Path: settingsPath, Mode: 0o600},
 		{Path: settingsPath + ".lock", Mode: 0o600, Optional: true},
 	}
-}
-
-func (nodeState) Retained(settingsPath string) ([]string, error) {
-	paths := []string{filepath.Dir(settingsPath)}
-	dataDir, err := settings.LoadDataDir(settingsPath)
-	if err == nil {
-		paths = append(paths, dataDir)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	return paths, nil
 }
 
 func (nodeState) Lock(ctx context.Context, settingsPath string) (io.Closer, error) {

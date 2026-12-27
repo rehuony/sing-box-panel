@@ -60,7 +60,7 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | Tree | Package | Responsibility |
 | --- | --- | --- |
 | Shared (`internal/`) | `buildinfo`, `jsonstrict` | Build identity and its display, strict JSON decoding and canonical objects |
-| | `cliui` | What both binaries' command lines share: output formats, classified errors and exit codes, colors, aligned fields, file trees, diagnostics, update progress, foreground server output, help layout and the `version`, `completion`, `server stop|status` and `systemd` commands, the last over the `systemd` lifecycle |
+| | `cliui` | What both binaries' command lines share: output formats, classified errors and exit codes, colors, aligned fields, file trees, diagnostics, update progress, foreground server output, help layout and the `version`, `completion`, `server stop|status` and `service` commands, the last over the `systemd` lifecycle |
 | | `atomicfile` | Crash-safe file publication and directory syncs for both services and the tools |
 | | `release`, `selfupdate` | Release-version validation and signatures; fetching, verifying and atomically installing either binary, staging a release for a system service's unit, and the unit's install step |
 | | `procctl` | Private local control of a running service without an OS service manager; the service lifetime and lease, never background processes |
@@ -71,11 +71,11 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | | `coreartifact` | Immutable identities of installable sing-box artifacts |
 | | `singbox` | The supported sing-box release lines and what each needs: its configuration schema source, inbound family and runtime compatibility switches |
 | | `nodeapi` | Generated `sbp.node.v1` protocol code, the protocol version, the WebSocket transport that carries its frames with its endpoint paths, close codes and keepalive, the session proof and the enrollment code format |
-| | `systemd` | One service's Linux systemd lifecycle over its definition: audited unit rendering, install, uninstall, status and control, the dedicated system account and its ownership of the service's files, and refusing a root start against files that account owns |
+| | `systemd` | One service's Linux systemd lifecycle over its definition: audited unit rendering, install, uninstall, status and control, safe ownership migration for older units, and checks on root-owned installation paths |
 | | `pathguard` | Symlink-resolving containment and refusal of roots, homes and shared system directories, for directories a service owns, cleans, moves or binds |
 | | `netguard` | Which addresses count as public: the only addresses the panel's source and core downloads reach without an operator's permission, and the only ones a node reports as its public address |
 | | `webauth` | What both management APIs share: Argon2id password hashing, login admission with its rate limits and deadline, origin and CSRF checks, and security headers |
-| Node (`internal/sing-box-node/`) | `cli` | The node's command tree: `version`, `enroll`, `update`, `server`, `config`, `system`, `systemd` and `completion` |
+| Node (`internal/sing-box-node/`) | `cli` | The node's command tree: `version`, `enroll`, `update`, `server`, `config`, `system`, `service` and `completion` |
 | | `settings` | The node's settings file (console address, external origin, data directory and console password hash) and the enrollment in its data directory (panel URL, IDs and the Ed25519 identity key) |
 | | `agent` | Enrollment, the link that holds it with the session's state, the authenticated session with the panel, with reconnection, the command executor with its idempotent results, the readings the console shows and the measurements of its network exits; the node only dials out |
 | | `httpapi` | The console API: password login, the link's status with the node's readings, enrollment and unenrollment |
@@ -85,7 +85,8 @@ Tools under `tools/` are maintainer programs that nothing imports.
 | | `artifacts` | Verification and publication of immutable installed core files |
 | | `runtime` | Managed processes, reference-counted disposable configuration files and the restricted Clash API monitoring client |
 | | `corelogs` | Bounded, private, sanitized native process output |
-| | `host` | Host-wide metrics, the bounded public IP hint, read-only, non-recursive filesystem selection and route tracing |
+| | `host` | Host-wide metrics, the bounded public IP hint, read-only resource selection and route tracing |
+| | `hostnetwork` | Local policy and recovery, kernel transactions, TUN configuration, route ownership and management connections |
 | Panel (`internal/sing-box-panel/`) | `store` | Panel SQLite: its migrations, each node's configuration and revisions, the cached core archives, subscription state and operational records |
 | | `auth` | The administrator's email and login sessions |
 | | `settings` | The panel settings file and its service: validation, defaults, atomic saves and recovery, change notification |
@@ -133,27 +134,29 @@ nodeapi            -> jsonstrict
 singbox            -> coreartifact
 selfupdate         -> atomicfile, jsonstrict, release
 settingsfile       -> atomicfile, jsonstrict
-systemd            -> atomicfile, database, pathguard
+systemd            -> atomicfile, pathguard
 cliui              -> buildinfo, procctl, selfupdate, systemd
 
-node:host          -> netguard
+node:host          -> netguard, node:hostnetwork
+node:hostnetwork   -> atomicfile, configuration, jsonstrict, nodeapi,
+                      procctl, singbox, systemd
 node:artifacts     -> atomicfile, coreartifact
-node:runtime       -> atomicfile, coreartifact, singbox
+node:runtime       -> atomicfile, coreartifact, node:host, singbox
 node:corelogs      -> logredact
 node:store         -> configuration, coreartifact, database
 node:service       -> configuration, coreartifact, database, jsonstrict,
-                      node:artifacts, node:corelogs, node:host, node:runtime,
-                      node:store, singbox
+                      nodeapi, node:artifacts, node:corelogs, node:host,
+                      node:hostnetwork, node:runtime, node:store, singbox
 node:settings      -> atomicfile, jsonstrict, nodeapi, settingsfile, webauth
 node:agent         -> buildinfo, coreartifact, nodeapi, procctl, release,
                       selfupdate, node:artifacts, node:corelogs, node:host,
-                      node:service, node:settings, node:store, node:systemd,
-                      systemd
+                      node:hostnetwork, node:service, node:settings, node:store,
+                      node:systemd, systemd
 node:httpapi       -> buildinfo, jsonstrict, nodeapi, node:agent, node:host,
                       node:settings, webauth
-node:systemd       -> settingsfile, node:settings, systemd
+node:systemd       -> settingsfile, node:hostnetwork, node:settings, systemd
 node:cli           -> buildinfo, cliui, nodeapi, pathguard, procctl,
-                      selfupdate, settingsfile, node:agent, node:httpapi,
+                      selfupdate, settingsfile, node:agent, node:hostnetwork, node:httpapi,
                       node:settings, node:systemd, systemd, webauth,
                       web/apps/node
 
@@ -172,7 +175,7 @@ panel:subscription -> configuration, database, netguard, nodeapi, panel:geo,
                       panel:settings, panel:store, panel:telemetry, singbox
 panel:releases     -> buildinfo, release, selfupdate, panel:settings,
                       panel:store, panel:telemetry, systemd
-panel:fleet        -> buildinfo, configuration, database, nodeapi,
+panel:fleet        -> buildinfo, configuration, database, nodeapi, release,
                       panel:corecache, panel:nodeconfig, panel:releases,
                       panel:settings, panel:store, panel:telemetry
 panel:backup       -> database, jsonstrict, settingsfile, panel:settings,
@@ -592,11 +595,12 @@ Backups are version 6; earlier versions are rejected.
 
 ### Request and download protections
 
-The authenticated filesystem browsing and resolution endpoints expose a node's
-host path metadata within the node process's OS permissions and filesystem
-namespace.
-They do not read file contents, create or modify paths, or use a separate directory
-allowlist. Responses are not cached; directory scans and page sizes are bounded.
+The authenticated resource picker returns bounded, uncached metadata under
+`<node data_dir>/runtime/resources`. It does not read file contents or create
+paths. Native configuration checks enforce this boundary before execution.
+Web settings cannot relocate the panel data directory. [Host network](host-network.md)
+writes require a paired node, a preview for the current runtime and a
+matching plan ID. TUN also requires confirmation before its local deadline.
 `internal/sing-box-node/host` owns these read-only effects, with the node's
 `service` use cases, its command executor and the panel's HTTP translation above
 it. See the configuration guide's

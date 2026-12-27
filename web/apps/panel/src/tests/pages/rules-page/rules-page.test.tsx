@@ -10,7 +10,7 @@ import { TestRouter } from '@/tests/test-router';
 import { ApiRequestError } from '@/api/api-client';
 import { RulesPage } from '@/pages/rules-page/rules-page';
 import { ApiClientProvider } from '@/api/api-client-context';
-import { createMockApiClient, testRules } from '@/tests/api/mock-api-client';
+import { createMockApiClient, testMetrics, testNode, testRouting, testRules } from '@/tests/api/mock-api-client';
 
 function mount(client = createMockApiClient()) {
   render(<TestRouter initialEntries={['/rules']}><ApiClientProvider client={client}><RulesPage /></ApiClientProvider></TestRouter>);
@@ -71,6 +71,38 @@ describe('rules page', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(client.saveRules).toHaveBeenCalledOnce());
     expect(vi.mocked(client.saveRules).mock.calls[0][0].sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'Ads']);
+  });
+
+  it('warns about TUN hosts upstream of a changed rule and keeps the draft when cancelled', async () => {
+    const user = userEvent.setup();
+    const client = mount(createMockApiClient({
+      getFleetStatus: async () => ({
+        items: [
+          { node: { ...testNode, host_tun: true }, metrics: testMetrics },
+          { node: { ...testNode, id: 'other', name: 'unrelated', host_tun: true }, metrics: testMetrics },
+        ],
+      }),
+      getRouting: async () => ({
+        ...testRouting,
+        groups: [{ id: 'group_a', name: 'A', kind: 'fleet', members: [testNode.id], mode: 'select' }],
+        tables: [
+          { unit: 'client', lines: [], rest: 'other' },
+          { unit: 'group_a', lines: [], rest: 'exit' },
+          { unit: 'exit', lines: [{ target: 'reject', sets: ['rule_set_direct'] }], rest: 'direct' },
+        ],
+      }),
+    }));
+    await user.click(await screen.findByRole('button', { name: /^Direct/ }));
+    await user.click(within(screen.getByRole('region', { name: 'Direct' })).getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const dialog = within(await screen.findByRole('alertdialog'));
+    expect(dialog.getByText(testNode.name)).toBeVisible();
+    expect(dialog.queryByText('unrelated')).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(client.saveRules).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply changes' }));
+    expect(client.saveRules).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the draft when the rules changed elsewhere, so saving again replaces them', async () => {

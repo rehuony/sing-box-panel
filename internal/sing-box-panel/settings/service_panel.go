@@ -56,7 +56,7 @@ func serviceSettings(value Settings) PanelServiceSettings {
 }
 
 func (service PanelServiceSettings) apply(value *Settings) {
-	value.DataDir, value.Server.BasePath = service.DataDir, service.BasePath
+	value.Server.BasePath = service.BasePath
 	value.GitHub.CatalogRefreshIntervalHours = service.CatalogRefreshIntervalHours
 	value.Traffic.SampleRetentionDays = service.SampleRetentionDays
 	value.Subscription.PrivateSourceCIDRs = slices.Clone(service.PrivateSourceCIDRs)
@@ -218,15 +218,18 @@ func (app *Service) SavePanelSettings(ctx context.Context, input PanelSettingsWr
 			}
 		}
 	}
-	originalDataDir := configurationFile.DataDir
 	applyPanelValues(&configurationFile, value)
 	if input.Service != nil {
+		// Only the local operator may relocate the database or service files.
+		if input.Service.DataDir != configurationFile.DataDir {
+			return PanelSettingsSaveResult{}, fmt.Errorf("%w: change data_dir locally", ErrPanelSettingsInvalid)
+		}
 		input.Service.apply(&configurationFile)
 	}
 	if err := configurationFile.Validate(); err != nil {
 		return PanelSettingsSaveResult{}, fmt.Errorf("%w: %s", ErrPanelSettingsInvalid, err)
 	}
-	after, err := encodeSettings(configurationFile, before, configurationFile.DataDir == originalDataDir)
+	after, err := encodeSettings(configurationFile, before)
 	if err != nil {
 		return PanelSettingsSaveResult{}, err
 	}

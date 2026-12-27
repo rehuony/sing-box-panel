@@ -9,6 +9,10 @@ on:
         description: Stable release version (vMAJOR.MINOR.PATCH)
         required: true
         type: string
+      breaking_changes:
+        description: Breaking changes and steps users should take before updating (optional)
+        required: false
+        type: string
 
 permissions: {}
 
@@ -432,6 +436,7 @@ jobs:
       - name: Create empty Draft Release
         id: create-draft
         env:
+          BREAKING_CHANGES: ${{ inputs.breaking_changes }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.guard.outputs.release-version }}
           REPOSITORY: ${{ github.repository }}
@@ -454,6 +459,7 @@ jobs:
             --commit "${SOURCE_SHA}" \
             --protocol "${protocol}" \
             --repository "${REPOSITORY}" \
+            --breaking-changes "${BREAKING_CHANGES}" \
             "${release_dir}" >"${RUNNER_TEMP}/release-notes.md"
           release_json="$(
             gh api --method POST "repos/${REPOSITORY}/releases" \

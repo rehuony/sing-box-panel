@@ -687,10 +687,10 @@ Disabled output is not followed; symbolic-link files and capture-directory loops
 are rejected. On child exit, pending output is drained and its final partial
 line is flushed before completion is reported.
 
-Relative `log.output` paths resolve from the node's `<data-dir>/runtime`, the child process's
-working directory, rather than from the saved configuration's directory. For
-example, `box.log` resolves to `<data-dir>/runtime/box.log`. Absolute paths remain
-absolute. The native process must be able to write the destination and the node
+Relative `log.output` paths resolve from the child process's working directory,
+`<data-dir>/runtime/resources`. For example, `box.log` resolves to
+`<data-dir>/runtime/resources/box.log`. Absolute paths must stay inside the
+same directory. The native process must be able to write the destination and the node
 service must be able to read it. Saving a new path takes effect on the next Start/Restart.
 The follower checks for new bytes every 250 ms; it does not import bytes already
 present when following begins. The original output file remains under the

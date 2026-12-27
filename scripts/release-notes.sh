@@ -14,11 +14,12 @@ readonly notes_binaries=(
 notes_usage() {
   cat <<'EOF'
 usage: release-notes.sh --version vX.Y.Z --commit SHA --protocol MAJOR.MINOR
-                        --repository OWNER/NAME DIRECTORY
+                        --repository OWNER/NAME [--breaking-changes TEXT] DIRECTORY
 
 Print the Markdown that opens a release's notes: its assets with their sizes
 and SHA-256 digests, how to install or update it, and how to verify it by hand.
 DIRECTORY holds the six release assets, with SHA256SUMS already written.
+Use --breaking-changes to explain the impact and any required steps before downloads.
 EOF
 }
 
@@ -64,16 +65,17 @@ notes_digest() {
 }
 
 notes_main() {
-  local version="" commit="" protocol="" repository="" directory=""
+  local version="" commit="" protocol="" repository="" directory="" breaking_changes=""
   while (($# > 0)); do
     case "$1" in
-    --version | --commit | --protocol | --repository)
+    --version | --commit | --protocol | --repository | --breaking-changes)
       (($# >= 2)) || notes_error "$1 needs a value"
       case "$1" in
       --version) version="$2" ;;
       --commit) commit="$2" ;;
       --protocol) protocol="$2" ;;
       --repository) repository="$2" ;;
+      --breaking-changes) breaking_changes="$2" ;;
       esac
       shift 2
       ;;
@@ -113,6 +115,9 @@ notes_main() {
   done
 
   local source="https://github.com/${repository}"
+  if [[ "${breaking_changes}" =~ [^[:space:]] ]]; then
+    printf '## Breaking changes\n\n%s\n\n' "${breaking_changes}"
+  fi
   cat <<EOF
 ## Downloads
 
@@ -138,11 +143,12 @@ curl -fsSL https://raw.githubusercontent.com/${repository}/main/scripts/installe
 curl -fsSL https://raw.githubusercontent.com/${repository}/main/scripts/installer.sh | sudo bash -s -- --component node --version ${version}
 \`\`\`
 
-To update an installation, update the panel from its settings or its host, then
-each node from its own settings or host:
+Updates can cross major versions. In the Web interface, update the panel
+first, then its nodes. Services managed by systemd restart automatically.
+For a command-line update, run these commands on the respective hosts.
 
 \`\`\`sh
-sudo sing-box-panel update && sudo sing-box-panel systemd restart
+sudo sing-box-panel update && sudo sing-box-panel service restart
 sudo sing-box-node update --restart
 \`\`\`
 

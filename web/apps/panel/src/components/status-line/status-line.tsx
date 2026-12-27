@@ -177,7 +177,7 @@ function Windows({ shell }: { shell: ShellScopeState }) {
         <NavLink
           aria-label={t('shell.window', { name: t(windowNameKeys[window]), number: index + 1 })}
           className='inline-flex h-(--control-height-xs) flex-none items-center gap-[1ch] rounded-[var(--radius-control)] px-2 whitespace-nowrap text-muted-foreground outline-none hover:bg-[var(--color-hover)] hover:text-foreground focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] aria-[current=page]:bg-accent aria-[current=page]:text-foreground'
-          end
+          end={page !== 'settings'}
           key={window}
           onFocus={() => preloadPage(page)}
           onPointerEnter={() => preloadPage(page)}
@@ -243,7 +243,7 @@ function PanelUpdateHint() {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Link aria-label={label} className={cn('inline-flex h-(--control-height-xs) flex-none items-center gap-1.5 rounded-[var(--radius-control)] px-2 whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]', tone)} to='/settings#panel-updates' />}
+        render={<Link aria-label={label} className={cn('inline-flex h-(--control-height-xs) flex-none items-center gap-1.5 rounded-[var(--radius-control)] px-2 whitespace-nowrap outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]', tone)} to='/settings/updates' />}
       >
         {update.state === 'updating' || update.state === 'restarting' ? <Spinner className='size-3.5' /> : null}
         <span aria-hidden='true'>{text}</span>
@@ -428,7 +428,7 @@ function PhoneBar({ commandId, shell }: { commandId: string; shell: ShellScopeSt
                   <NavLink
                     aria-label={t('shell.window', { name: t(windowNameKeys[window]), number: index + 1 })}
                     className={cn(item, 'aria-[current=page]:bg-accent aria-[current=page]:text-foreground')}
-                    end
+                    end={page !== 'settings'}
                     key={window}
                     onFocus={() => preloadPage(page)}
                     onPointerEnter={() => preloadPage(page)}

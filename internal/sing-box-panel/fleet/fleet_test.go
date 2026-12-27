@@ -283,6 +283,24 @@ func TestNodeSharesTheWebPortAndLosesSessionWhenRemoved(t *testing.T) {
 		}
 	}
 
+	// A trial's fresh proof must leave the original control session intact.
+	if err := link.CheckConnection(t.Context(), "check-instance"); err != nil {
+		t.Fatal(err)
+	}
+	host, err := service.HostNetwork(t.Context(), enrolled.NodeID, &nodeapi.Command_GetHostNetwork{GetHostNetwork: &nodeapi.GetHostNetwork{}})
+	if err != nil || !host.Online || len(host.Parameters) != 7 || host.TunActive || host.TunEnabled {
+		t.Fatalf("host network after a fresh proof: %+v %v", host, err)
+	}
+	resources := filepath.Join(nodeDir, "runtime", "resources")
+	page, err := service.Browse(t.Context(), enrolled.NodeID, fleet.PathQuery{})
+	if err != nil || page.Root != resources || page.Path != resources || page.Parent != resources {
+		t.Fatalf("node resource directory: %+v %v", page, err)
+	}
+	selection, err := service.Resolve(t.Context(), enrolled.NodeID, "core.log", "output-file")
+	if err != nil || selection.Path != filepath.Join(resources, "core.log") || selection.Exists {
+		t.Fatalf("node resource selection: %+v %v", selection, err)
+	}
+
 	if err := service.DeleteNode(t.Context(), enrolled.NodeID); err != nil {
 		t.Fatal(err)
 	}

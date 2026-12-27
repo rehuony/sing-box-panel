@@ -1,5 +1,5 @@
+import { CircleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { CircleAlert, Package } from 'lucide-react';
 import { Button } from '@shared/components/ui/button';
 import { toast } from '@shared/components/ui/toast-manager';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
@@ -13,9 +13,9 @@ import { useHashTab } from '@/hooks/use-hash-tab';
 import { messageLine } from '@/utils/message-line';
 import { useApiClient } from '@/api/api-client-context';
 import { FormActions } from '@/components/form-actions';
+import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { describeRequestError } from '@/components/error-notice';
-import { RegionError, RegionState } from '@/components/region-state';
 import { FileToolbar, StripDivider } from '@/components/title-strip';
 import { useOptionalSharedTelemetry } from '@/components/node-workspace';
 import { useConfigurationSessionStore } from '@/stores/configuration-session.store';
@@ -64,7 +64,7 @@ export function ConfigurationPage() {
   const [checking, setChecking] = useState(false);
   const [toolsTarget, setToolsTarget] = useState<HTMLDivElement | null>(null);
   const [linkedInbound] = useState(() => new URLSearchParams(window.location.search).get('inbound'));
-  const [selectedEditor, setSelectedEditor] = useHashTab('configuration-', ['visual', 'advanced'] as const, 'visual');
+  const [selectedEditor, setSelectedEditor, replaceEditor] = useHashTab('configuration-', ['visual', 'advanced'] as const, 'visual');
   const checkControllerRef = useRef<AbortController | null>(null);
   useEffect(() => () => checkControllerRef.current?.abort(), []);
   useEffect(() => {
@@ -154,16 +154,20 @@ export function ConfigurationPage() {
   const fileReady = canonical.state.status === 'ready';
   const invalid = fileReady && canonical.editorError !== null;
   const noInstalledVersions = installed.status === 'ready' && installed.versions.length === 0;
-  const visualUnavailable = invalid || (
-    installed.status === 'ready'
-    && !noInstalledVersions
-    && (schema.status === 'unavailable' || schema.status === 'error')
-  );
+  const versionPlaceholder = installed.status === 'loading'
+    ? t('common.loading')
+    : installed.status === 'error' ? t('configuration.error.versionsUnavailable') : t('configuration.schema.noInstalledOption');
+  const visualUnavailable = invalid || installed.status === 'error'
+    || (installed.status === 'ready' && (schema.status === 'unavailable' || schema.status === 'error'));
   const editor = visualUnavailable ? 'advanced' : selectedEditor;
+  // A background retry must not switch an open JSON draft back to the visual editor.
+  useEffect(() => {
+    if (editor !== selectedEditor) replaceEditor(editor);
+  }, [editor, replaceEditor, selectedEditor]);
   const loading = canonical.state.status === 'loading' || (
     fileReady
     && editor === 'visual'
-    && (installed.status === 'loading' || (!noInstalledVersions && schema.status === 'loading'))
+    && (installed.status === 'loading' || schema.status === 'loading')
   );
   const locked = !fileReady || canonical.saving || checking;
   const reviewed = editor === 'visual' && resolution !== null && canonical.draft !== null;
@@ -235,7 +239,7 @@ export function ConfigurationPage() {
               )}
             >
               <TabsList aria-label={t('configuration.sections')} className='min-w-0 flex-none @max-[24rem]:*:data-[slot=tabs-trigger]:px-1.5' variant='pill'>
-                {installed.status === 'ready' && !noInstalledVersions && schema.status === 'unavailable'
+                {installed.status === 'ready' && schema.status === 'unavailable'
                   ? (
                       <Tooltip>
                         <TooltipTrigger
@@ -243,19 +247,13 @@ export function ConfigurationPage() {
                         >
                           <TabsTrigger disabled value='visual'>{t('configuration.file.visual')}</TabsTrigger>
                         </TooltipTrigger>
-                        <TooltipContent>{t('configuration.schema.unsupported', { version: schemaVersion })}</TooltipContent>
+                        <TooltipContent>
+                          {noInstalledVersions ? t('configuration.schema.noInstalledTitle') : t('configuration.schema.unsupported', { version: schemaVersion })}
+                        </TooltipContent>
                       </Tooltip>
                     )
                   : (
-                      <TabsTrigger
-                        disabled={
-                          !fileReady
-                          || invalid
-                          || installed.status !== 'ready'
-                          || (!noInstalledVersions && schema.status !== 'ready')
-                        }
-                        value='visual'
-                      >
+                      <TabsTrigger disabled={!fileReady || invalid || schema.status !== 'ready'} value='visual'>
                         {t('configuration.file.visual')}
                       </TabsTrigger>
                     )}
@@ -271,12 +269,18 @@ export function ConfigurationPage() {
                 onValueChange={value => setSelectedSchemaVersion(value)}
               >
                 {/* Secondary at rest like the bar's other controls; the version, the datum, in the text colour. */}
-                <SelectTrigger className='w-auto min-w-0 max-w-full gap-2 max-sm:flex-1 @max-[24rem]:gap-1 @max-[24rem]:px-1 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-initial *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground' id='configuration-schema-version' aria-labelledby='configuration-schema-version-label' variant='flat'>
+                <SelectTrigger
+                  aria-labelledby='configuration-schema-version-label'
+                  className='w-auto min-w-0 max-w-full gap-2 max-sm:flex-1 @max-[24rem]:gap-1 @max-[24rem]:px-1 hover:text-foreground data-popup-open:text-foreground *:data-[slot=select-value]:max-w-40 *:data-[slot=select-value]:flex-initial *:data-[slot=select-value]:font-[family-name:var(--font-data)] *:data-[slot=select-value]:text-foreground'
+                  id='configuration-schema-version'
+                  title={installed.status === 'error' ? describeRequestError(installed.error) : undefined}
+                  variant='flat'
+                >
                   {/* A phone shows the version alone; the label still names the select. */}
                   <span className='min-w-0 truncate @max-[40rem]:hidden' id='configuration-schema-version-label'>
                     {t('configuration.schema.version')}
                   </span>
-                  <SelectValue placeholder={t('configuration.schema.noInstalledOption')} />
+                  <SelectValue placeholder={versionPlaceholder} />
                 </SelectTrigger>
                 <SelectContent align='end'>
                   <SelectGroup>
@@ -303,21 +307,15 @@ export function ConfigurationPage() {
               : (
                   <>
                     <TabsContent className='min-h-0 flex-1 overflow-hidden px-(--configuration-inset) pt-2 has-[>[data-configuration-general]]:px-0 has-[>[data-configuration-general]]:pt-0' value='visual'>
-                      {installed.status === 'error'
-                        ? <RegionError className='h-full' error={installed.error} reload={installed.retry} title={t('configuration.error.versionsUnavailable')} />
-                        : noInstalledVersions
-                          ? <RegionState className='h-full' icon={Package} title={t('configuration.schema.noInstalledTitle')} />
-                          : loading
-                            ? loadingEditor
-                            : schema.status === 'ready' && canonical.draft !== null
-                              ? (
-                                  <DynamicGeneralEditor
-                                    disabled={locked} draft={canonical.draft} key={reverts}
-                                    linkedInbound={linkedInbound ?? undefined}
-                                    onChange={canonical.update} resolution={schema.resolution}
-                                  />
-                                )
-                              : null}
+                      {loading
+                        ? loadingEditor
+                        : schema.status === 'ready' && canonical.draft !== null && (
+                          <DynamicGeneralEditor
+                            disabled={locked} draft={canonical.draft} key={reverts}
+                            linkedInbound={linkedInbound ?? undefined}
+                            onChange={canonical.update} resolution={schema.resolution}
+                          />
+                        )}
                     </TabsContent>
                     <TabsContent className='min-h-0 flex-1 overflow-hidden' value='advanced'>
                       {editor === 'advanced' && (fileReady

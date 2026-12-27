@@ -156,7 +156,7 @@ func TestRootCompletionOnlyOffersPanelMaintenanceCommands(t *testing.T) {
 				name, _, _ := strings.Cut(line, "\t")
 				names = append(names, name)
 			}
-			want := "completion config help init node server system systemd update version"
+			want := "completion config help init node server service system update version"
 			if got := strings.Join(names, " "); got != want {
 				t.Fatalf("completion names = %q, want %q", got, want)
 			}
@@ -187,14 +187,14 @@ func TestBashCompletionScriptSyntax(t *testing.T) {
 	}
 }
 
-func TestSystemAndSystemdCompletionHaveSeparateCommands(t *testing.T) {
+func TestSystemAndServiceCompletionHaveSeparateCommands(t *testing.T) {
 	t.Setenv("SING_BOX_PANEL_COMPLETION_DESCRIPTIONS", "true")
 	for _, test := range []struct {
 		group string
 		want  string
 	}{
 		{"system", "backup df prune restore"},
-		{"systemd", "install restart start status stop uninstall"},
+		{"service", "install restart start status stop uninstall"},
 	} {
 		t.Run(test.group, func(t *testing.T) {
 			stdout, _, err := execute(t, cobra.ShellCompRequestCmd, test.group, "")

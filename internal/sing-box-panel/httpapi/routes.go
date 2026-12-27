@@ -78,6 +78,11 @@ var routes = []route{
 	{http.MethodDelete, "/nodes/{nodeId}/enrollment", "cancelNodeEnrollment", accessSession, withPathValue("nodeId", (*Handler).cancelNodeEnrollment)},
 	{http.MethodGet, "/nodes/{nodeId}/settings", "getNodeSettings", accessNode, (*Handler).nodeSettings},
 	{http.MethodPut, "/nodes/{nodeId}/settings", "saveNodeSettings", accessNode, (*Handler).saveNodeSettings},
+	{http.MethodGet, "/nodes/{nodeId}/host-network", "getHostNetwork", accessNode, (*Handler).hostNetwork},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/preview", "previewHostNetwork", accessNode, (*Handler).previewHostNetwork},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/apply", "applyHostNetwork", accessNode, hostNetworkTransition("apply")},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/confirm", "confirmHostNetwork", accessNode, hostNetworkTransition("confirm")},
+	{http.MethodPost, "/nodes/{nodeId}/host-network/cancel", "cancelHostNetwork", accessNode, hostNetworkTransition("cancel")},
 	{http.MethodPost, "/nodes/{nodeId}/update", "updateNodeRelease", accessNode, (*Handler).updateNodeRelease},
 
 	{http.MethodGet, "/nodes/{nodeId}/filesystem/entries", "listFilesystemEntries", accessNode, (*Handler).listFilesystemEntries},

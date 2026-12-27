@@ -306,7 +306,7 @@ func TestStartRestoresInstalledCustomResources(t *testing.T) {
 	}
 }
 
-func TestRelatedFilesAndOrphanAuxiliariesAreVisible(t *testing.T) {
+func TestCustomFilesAreRetainedAfterUnitIsRemoved(t *testing.T) {
 	f := newManagerFixture(t, 0)
 	if _, err := f.manager.Install(t.Context(), systemd.InstallRequest{Scope: systemd.ScopeSystem, StatePath: f.settings}); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestRelatedFilesAndOrphanAuxiliariesAreVisible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.runner.calls) != 0 || files.StatePath != f.settings {
+	if len(f.runner.calls) != 0 || files.StatePath != "" {
 		t.Fatalf("orphan discovery: %+v", files)
 	}
 	found := map[string]bool{}
@@ -348,8 +348,7 @@ func TestRelatedFilesAndOrphanAuxiliariesAreVisible(t *testing.T) {
 		t.Fatalf("related files missing: %+v", files)
 	}
 	result, err := f.manager.Uninstall(t.Context(), systemd.UninstallRequest{Scope: systemd.ScopeSystem})
-	// The sysusers and tmpfiles declarations.
-	if err != nil || len(result.RemovedPaths) != 2 {
+	if err != nil || len(result.RemovedPaths) != 0 {
 		t.Fatalf("orphan uninstall: %+v %v", result, err)
 	}
 	if _, err := os.Stat(custom); err != nil {

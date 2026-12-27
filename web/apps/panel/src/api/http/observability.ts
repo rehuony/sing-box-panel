@@ -1,6 +1,7 @@
 import type { HttpApiContext } from './shared';
 import type { ApiClient, CoreLogChunk, CoreLogFile,
   DashboardStreamSnapshot,
+  HostNetwork,
   MetricsSnapshot,
   NodeSettings,
   NodeUpdate,
@@ -92,6 +93,19 @@ export function createObservabilityHttpApi(context: HttpApiContext) {
     },
     getRecentMetrics(signal) {
       return request<RecentMetrics>(fetcher, `${nodeUrl()}/metrics/recent`, { method: 'GET', signal });
+    },
+    getHostNetwork(signal) {
+      return request<HostNetwork>(fetcher, `${nodeUrl()}/host-network`, { method: 'GET', signal });
+    },
+    previewHostNetwork(input, signal) {
+      return request<HostNetwork>(fetcher, `${nodeUrl()}/host-network/preview`, {
+        method: 'POST', signal, headers: writeJSONHeaders(), body: JSON.stringify(input),
+      });
+    },
+    changeHostNetwork(action, planId, signal) {
+      return request<HostNetwork>(fetcher, `${nodeUrl()}/host-network/${action}`, {
+        method: 'POST', signal, headers: writeJSONHeaders(), body: JSON.stringify({ plan_id: planId }),
+      });
     },
     getNodeSettings(signal) {
       return request<NodeSettings>(fetcher, `${nodeUrl()}/settings`, { method: 'GET', signal });

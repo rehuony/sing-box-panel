@@ -66,7 +66,7 @@ export const configuration = {
   error: {
     notSaved: 'Configuration was not saved',
     unavailable: 'Configuration is unavailable',
-    versionsUnavailable: 'Installed versions are unavailable',
+    versionsUnavailable: 'Unavailable',
   },
   loading: 'Loading configuration…',
   managed: {

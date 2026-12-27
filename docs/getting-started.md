@@ -91,7 +91,7 @@ user it is `$XDG_DATA_HOME/sing-box-panel`, or
 
 The settings file is the single source for all panel settings. The Web UI,
 `config init/show/get/set/verify`, and manual edits use this same file. Shared fields retain
-their existing sections; `panel` holds the language and appearance. The Web form exposes service paths, version check interval, metric, runtime history and sing-box log retention, and the backup schedule; each node's published host and traffic quota belong to that node's settings. Subscription source policy remains a file/API setting. Inbound credentials are edited directly in the native sing-box configuration. Changing `data_dir` moves
+their existing sections; `panel` holds the language and appearance. The Web form shows the data directory and lets you edit the version check interval, metric, runtime history and sing-box log retention, and the backup schedule; each node's published host and traffic quota belong to that node's settings. Subscription source policy remains a file/API setting. Inbound credentials are edited directly in the native sing-box configuration. Changing `data_dir` locally moves
 existing storage on the next explicit start, with interruption recovery.
 Sing-box documents, subscriptions and runtime evidence remain in SQLite.
 See the [complete field mapping](configuration-and-runtime.md#shared-settings-file).
@@ -241,48 +241,50 @@ requires root and the fixed release layout under `/usr/local`, `/etc`, and
 `/var/lib`.
 
 ```sh
-sing-box-panel systemd install --scope=user --now
-sing-box-panel systemd status --scope=user
+sing-box-panel service install --scope=user --now
+sing-box-panel service status --scope=user
 ```
 
-`systemd status` reports systemd's unit state together with the settings path
+`service status` reports systemd's unit state together with the settings path
 written in the unit file on disk, the CLI's own `--config` path, and the data
 directory, database, and configuration storage declared by that settings file
 as it exists now. Each value names its on-disk source; the settings of the
 running process are not inspected and are reported as unknown, and a unit file
 edited since systemd loaded it is flagged as stale.
 `--scope=auto` selects `system` for root and `user` otherwise. Each node host
-installs its own service with `sing-box-node systemd install --now`, which
+installs its own service with `sing-box-node service install --now`, which
 starts the node at once; enroll it afterwards with `sudo sing-box-node enroll`
-or from its console. The node's system
-unit grants `CAP_DAC_READ_SEARCH` so sing-box can read root-owned certificates
-without changing their ownership or permissions; the panel's units and the
-node's user unit grant no capabilities. The node's user unit does not confine
-the file system: a user-scope node can write wherever its user can. TUN,
-transparent proxying, raw sockets, and privileged ports on a node require a
-reviewed local override. Each node host also needs the
-[network settings](systemd.md#node-host-network-settings) for QUIC and TCP
-throughput, which the node cannot set itself. See the authoritative
-[systemd packaging guide](systemd.md) before deploying a
-system service.
+or from its console. A root installation through the release installer already
+starts the system service when systemd is available. Use `--binary-only` for
+manual setup.
+
+The two system services run as root with different restrictions. Only the
+node has the network capabilities and access to selected kernel parameters.
+It starts with host routing off and all settings following the system. After
+pairing, open [Host network](host-network.md) in node settings to make a change.
+User services keep their existing identity and cannot manage host networking.
+See [systemd packaging](systemd.md) for the service permissions and migration.
 
 ## Update the panel and nodes
 
-A release build updates itself to a newer signed release; the panel and the
-node are released together under one version. The panel settings'
-maintenance category shows the panel's version and the newest stable release,
-which every build checks, and updates the panel when it is a release build on
-Linux; a node's settings tab updates that node to the panel's
-own release, and enrolled nodes never contact GitHub. Restarting a node restarts
-its core, so its proxy is briefly interrupted. From a shell, `sing-box-panel
-update` and `sing-box-node update` replace the binary with the same release,
-and a running service keeps its version until it restarts; a node that is not enrolled
-updates from the latest stable GitHub release instead. See the
-[CLI reference](cli.md). A system service stages each update and stops; its unit
-installs it and starts the service again, as the [systemd packaging
-guide](systemd.md#updates) describes. Updates go one way.
-After replacing a binary by hand or with the installer, refresh its service
-with `systemd install` before restarting it.
+Release builds can update in place to a newer signed release across major
+versions. Check the [release notes](https://github.com/rehuony/sing-box-panel/releases)
+for breaking changes and any steps to take first. Updates replace the
+executable at its existing path and keep no copy of the previous binary.
+
+1. In panel settings, open maintenance and update the panel to the latest
+   stable release. Wait for the panel to reconnect.
+2. Update each enrolled node from its settings. The panel supplies the node
+   binary of its running release. Restarting a node also restarts its core
+   and briefly interrupts proxy traffic.
+
+For Web updates, [systemd](systemd.md#updates) restarts the updated service
+automatically. Restart a foreground process yourself. For shell updates, see
+the [CLI reference](cli.md). A node without a panel updates from the latest
+stable GitHub release.
+
+After replacing a binary by hand or with the installer, refresh its unit
+with `service install` before restarting it.
 To list what earlier releases left on a host, such as their update helper
 units or a kept previous binary, and remove it, or to remove an installation
 entirely, use [`cleanup.sh`](../scripts/README.md#cleanup).

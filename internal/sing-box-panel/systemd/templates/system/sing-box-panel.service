@@ -11,8 +11,8 @@ After=network-online.target
 Environment=SING_BOX_SYSTEMD_SCOPE=system
 Environment=SING_BOX_PANEL_SUPERVISOR=systemd
 Type=simple
-User=sing-box-panel
-Group=sing-box-panel
+User=root
+Group=root
 # Installs a release the service staged before it exited with status 75: as
 # root and outside this sandbox, verified with the key the installed binary
 # embeds. The service starts whatever the outcome; the step records it.
@@ -41,6 +41,8 @@ PrivateDevices=true
 ProtectSystem=strict
 ReadWritePaths=/etc/sing-box-panel
 ProtectHome=true
+InaccessiblePaths=-/etc/sing-box-node -/var/lib/sing-box-node -/run/sing-box-node -/run/systemd/private -/run/dbus/system_bus_socket -/run/docker.sock -/run/containerd/containerd.sock -/etc/shadow -/etc/gshadow
+SystemCallFilter=~@mount
 ProtectHostname=true
 ProtectClock=true
 ProtectKernelTunables=true

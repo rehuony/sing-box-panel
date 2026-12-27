@@ -1,25 +1,39 @@
 import { useTranslation } from 'react-i18next';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CircleArrowUp, Database, DatabaseBackup, Palette, Server, UserRound } from 'lucide-react';
 
-import { useHashTab } from '@/hooks/use-hash-tab';
 import { settingsNavigation } from '@/components/settings-navigation';
 
 const sections = [
-  { id: 'interface', label: 'appearanceGroup', icon: Palette, fields: ['theme', 'accent-color', 'radius', 'language'] },
-  { id: 'service', label: 'access', icon: Server, fields: ['listen-host', 'listen-port', 'origin', 'base-path', 'data-dir'] },
+  { id: 'appearance', label: 'appearanceGroup', icon: Palette, fields: ['theme', 'accent-color', 'radius', 'language'] },
+  { id: 'service', label: 'access', icon: Server, fields: ['listen-host', 'listen-port', 'origin', 'base-path'] },
   { id: 'account', label: 'account', icon: UserRound, fields: ['admin-email', 'new-password'] },
   { id: 'retention', label: 'retention', icon: Database, fields: ['sample-retention', 'runtime-history-retention', 'core-log-retention', 'core-log-max-files', 'core-log-size'] },
   { id: 'backup', label: 'backup', icon: DatabaseBackup, fields: ['backup-interval', 'backup-keep'] },
   { id: 'updates', label: 'updates', icon: CircleArrowUp, fields: ['github-token', 'catalog-refresh-interval'] },
 ];
 
-const ids = sections.map(section => section.id);
-
 export function useSettingsNavigation(changed: ReadonlySet<string>, invalidField: string | null) {
   const { t } = useTranslation();
-  const [section, select] = useHashTab('panel-', ids, 'service');
+  const { section: segment } = useParams();
+  const { pathname, search, hash, state } = useLocation();
+  const navigate = useNavigate();
+  // Resolve old bookmarks once, then let the path own the selected section.
+  const bookmark = hash.match(/^#panel-([^/]+)/)?.[1];
+  const requested = segment ?? (bookmark === 'interface' ? 'appearance' : bookmark);
+  const current = sections.find(item => item.id === requested) ?? sections[0]!;
+  const section = current.id;
+  const path = `/settings/${section}`;
   const pendingFocusRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (pathname !== path) void navigate({ pathname: path, search }, { replace: true, state });
+  }, [navigate, path, pathname, search, state]);
+
+  function select(id: string) {
+    if (section !== id) void navigate({ pathname: `/settings/${id}`, search }, { state });
+  }
 
   // A save validates the whole draft, including fields outside the mounted section.
   function reveal(field: string) {
@@ -48,5 +62,5 @@ export function useSettingsNavigation(changed: ReadonlySet<string>, invalidField
     );
     return { id, title: t(`panelSettings.${label}`), icon, marker };
   });
-  return { section, reveal, ...settingsNavigation({ label: t('panelSettings.title'), items, section, select, divider: 'retention' }) };
+  return { section, title: t(`panelSettings.${current.label}`), reveal, ...settingsNavigation({ label: t('panelSettings.title'), items, section, select, divider: 'retention' }) };
 }

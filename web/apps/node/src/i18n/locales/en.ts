@@ -83,7 +83,7 @@ export const en = {
     log: {
       alreadyEnrolled: 'Already enrolled with {{address}}. Use re-enroll to replace the enrollment.',
       cancelled: 'Cancelled.',
-      codeHint: 'Paste the one-time code from the panel, then press Enter. An empty line or Esc cancels.',
+      codeHint: 'A trusted panel can run cores and manage host networking on a system node. Paste its code and press Enter. Esc cancels.',
       connected: 'Connected to {{address}}.',
       connecting: 'Connecting to {{address}}…',
       coreRunning: 'Core running: {{version}}, pid {{pid}}.',

@@ -98,9 +98,8 @@ func TestExplicitServiceRestartMovesDataAndUpdatesGeneratedPaths(t *testing.T) {
 			if strings.Contains(string(unit), "StateDirectory=sing-box-panel") {
 				t.Fatal("unit would recreate the default directory")
 			}
-			tmpfiles, _ := os.ReadFile(fixture.layout.SystemTmpfilesPath)
-			if !strings.Contains(string(tmpfiles), escapedPathDirective(target)) {
-				t.Fatal("tmpfiles would recreate the old directory")
+			if fileExists(fixture.layout.SystemTmpfilesPath) {
+				t.Fatal("root installs must not create tmpfiles declarations")
 			}
 		})
 	}

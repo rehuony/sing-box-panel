@@ -11,11 +11,13 @@ import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef
 import { useTheme } from '@/theme';
 import { queries } from '@/api/queries';
 import { useHashTab } from '@/hooks/use-hash-tab';
+import { affectedHosts } from '@/utils/host-routing';
 import { matchTarget } from '@/utils/traffic-target';
 import { useApiClient } from '@/api/api-client-context';
 import { SearchField } from '@/components/search-field';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { HostRouteDialog } from '@/components/host-route-dialog';
 import { RegionError, RegionState } from '@/components/region-state';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
@@ -42,6 +44,7 @@ export function NetworkPage() {
   const { t } = useTranslation();
   const client = useApiClient();
   const visible = usePageVisible();
+  const [hosts, setHosts] = useState<string[]>([]);
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme } = useTheme();
@@ -298,7 +301,11 @@ export function NetworkPage() {
       setRoute(null);
       return;
     }
-    draft.save();
+    const affected = fleet.data && routing.data && draft.plan
+      ? affectedHosts(fleet.data, draft.changes, [routing.data, draft.plan])
+      : [];
+    if (affected.length > 0) setHosts(affected);
+    else draft.save();
   };
 
   // What else is missing is read first, so the map still opens on the whole network.
@@ -415,6 +422,7 @@ export function NetworkPage() {
       <div className='relative flex min-h-0 flex-1 flex-col overflow-clip rounded-[var(--radius-card)] border bg-[var(--color-map-floor)]'>
         {content}
       </div>
+      {hosts.length > 0 && <HostRouteDialog apply={draft.save} close={() => setHosts([])} names={hosts} />}
     </section>
   );
 }

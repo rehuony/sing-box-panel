@@ -27,7 +27,7 @@ function fromSaved(rules: Rules): Draft {
   return { sets: rules.sets.map(set => ({ ...set, key: set.id })), base: rules.updated_at };
 }
 
-function sameLines(a: readonly RuleLine[], b: readonly RuleLine[]): boolean {
+export function sameLines(a: readonly RuleLine[], b: readonly RuleLine[]): boolean {
   return a.length === b.length && a.every((line, index) => lineKey(line) === lineKey(b[index]!));
 }
 

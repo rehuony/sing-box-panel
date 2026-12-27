@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { NavigationType, useBlocker } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { workspacePath } from '@/utils/shell-windows';
 import { UnsavedChangesDialog } from '@/components/unsaved-changes-dialog';
 
 import type { UnsavedChange } from './unsaved-changes.store';
@@ -19,9 +20,11 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
   const skippingRef = useRef(false);
   const blocker = useBlocker(({ currentLocation, historyAction, nextLocation }) => {
     if (!dirty || (skippingRef.current && historyAction !== NavigationType.Pop)) return false;
-    if (currentLocation.pathname !== nextLocation.pathname) return true;
-    if ([...changes.values()].every(change => change.allowSamePathNavigation)) return false;
-    return currentLocation.search !== nextLocation.search || currentLocation.hash !== nextLocation.hash;
+    if ([...changes.values()].every(change => change.allowSamePathNavigation)) {
+      return workspacePath(currentLocation.pathname) !== workspacePath(nextLocation.pathname);
+    }
+    return currentLocation.pathname !== nextLocation.pathname
+      || currentLocation.search !== nextLocation.search || currentLocation.hash !== nextLocation.hash;
   });
 
   const register = useCallback((id: string, change: UnsavedChange) => {
@@ -71,8 +74,9 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     if (busy) return;
     changes.forEach(change => change.discard());
     setPending(null);
-    if (blocker.state === 'blocked') blocker.proceed();
-    else pending?.();
+    // A blocked route continues in the effect above once all drafts are
+    // gone. Proceeding here as well races the router's state transition.
+    if (blocker.state !== 'blocked') pending?.();
   }
 
   return (

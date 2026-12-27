@@ -8,9 +8,10 @@ import type { NetworkPlaces, NetworkTrace, SubscriptionTokenList } from '@/api/a
 import { ThemeProvider } from '@/theme';
 import { deferred } from '@/tests/deferred';
 import { TestRouter } from '@/tests/test-router';
+import { ApiRequestError } from '@/api/api-client';
 import { ApiClientProvider } from '@/api/api-client-context';
 import { NetworkPage } from '@/pages/network-page/network-page';
-import { createMockApiClient, testNetwork, testNode } from '@/tests/api/mock-api-client';
+import { createMockApiClient, testMetrics, testNetwork, testNode } from '@/tests/api/mock-api-client';
 
 const key = {
   active: true, body_response_count: 0, bytes_served: 0, created_at: '2026-12-01T00:00:00Z',
@@ -254,6 +255,35 @@ describe('network page', () => {
     expect(canvas.queryByRole('button', { name: 'Remove Reject from canvas' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible();
     expect(client.saveRouting).not.toHaveBeenCalled();
+  });
+
+  it('warns before a retry would overwrite a TUN route added by another editor', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient({
+      getFleetStatus: async () => ({ items: [{ node: { ...testNode, host_tun: true }, metrics: testMetrics }] }),
+    });
+    client.getRouting
+      .mockResolvedValueOnce({ groups: [], tables: [], updated_at: '2026-12-01T00:00:00Z' })
+      .mockResolvedValue({
+        groups: [], tables: [{ unit: testNode.id, lines: [], rest: 'reject' }], updated_at: '2026-12-01T00:01:00Z',
+      });
+    client.saveRouting.mockRejectedValue(new ApiRequestError('stale', { status: 412, code: 'precondition_failed' }));
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Add Client to canvas' }));
+    await user.click(screen.getByRole('button', { name: 'Add Reject to canvas' }));
+    const canvas = within(screen.getByRole('group', { name: 'Nodes in the network' }));
+    await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
+    fireEvent.click(canvas.getByRole('button', { name: 'Reject' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^All traffic/ }));
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(client.getRouting).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole('button', { name: 'Apply changes' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(testNode.name);
+    expect(client.saveRouting).toHaveBeenCalledOnce();
   });
 
   it('selects same-name cards separately and removes a selection in one reversible layout change', async () => {

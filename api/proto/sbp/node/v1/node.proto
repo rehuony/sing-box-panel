@@ -8,6 +8,7 @@
 // lacks. Minor version 1 adds the release endpoint, UpdateNode and
 // StateReport.last_update; minor version 2 adds GetCoreSchema; minor version 4
 // adds ProbeReport; minor version 5 adds TraceRoute and TrafficCounters.links.
+// Minor version 6 adds node-local host networking and guarded changes.
 syntax = "proto3";
 
 package sbp.node.v1;
@@ -79,6 +80,9 @@ message Hello {
   // traffic counters are scoped to it, so a node whose database was
   // recreated starts both again.
   string instance_id = 5;
+  // Authenticate a fresh connection without replacing a live session or
+  // attaching command streams. Used during TUN changes, since minor 6.
+  bool check_only = 6;
 }
 
 message Challenge {
@@ -140,6 +144,11 @@ message Command {
     GetCoreSchema get_core_schema = 33;
     // Since minor version 5.
     TraceRoute trace_route = 34;
+    // Since minor version 6.
+    GetHostNetwork get_host_network = 35;
+    PreviewHostNetwork preview_host_network = 36;
+    ApplyHostNetwork apply_host_network = 37;
+    ResolveHostNetwork resolve_host_network = 38;
   }
 }
 
@@ -352,6 +361,7 @@ message Result {
     UpdateOutcome update = 18;
     CoreSchemaOutcome core_schema = 19;
     RouteOutcome route = 20;
+    HostNetworkStatus host_network = 21;
   }
 }
 
@@ -434,6 +444,7 @@ message BrowseOutcome {
   uint32 total = 6;
   uint32 offset = 7;
   uint32 limit = 8;
+  string root = 9;
 }
 
 message FilesystemEntry {
@@ -549,6 +560,7 @@ message StateReport {
   // system unit's install step the node reports the outcome once it runs
   // again. Since minor version 1.
   UpdateAttempt last_update = 8;
+  HostNetworkStatus host_network = 9;
 }
 
 message UpdateAttempt {
@@ -715,4 +727,81 @@ message ReleaseHeader {
   string sha256 = 3;
   bytes checksums = 4;
   bytes signature = 5;
+}
+
+// Host controls never accept file names, arbitrary sysctls or shell commands.
+// A preview is local to the current node and pairing. Only its ID can be
+// applied, and a TUN trial expires on the node even when the panel is away.
+message GetHostNetwork {}
+
+message PreviewHostNetwork {
+  oneof desired {
+    bool tun = 1;
+    KernelPolicy kernel = 2;
+  }
+}
+
+message ApplyHostNetwork {
+  string plan_id = 1;
+}
+
+message ResolveHostNetwork {
+  string plan_id = 1;
+  bool confirm = 2;
+}
+
+// A complete policy. Omitted fields leave the OS in control. TCP buffers
+// change only their maximum, never the kernel's minimum and default sizes.
+message KernelPolicy {
+  optional string congestion_control = 1;
+  optional string default_qdisc = 2;
+  optional uint32 tcp_rmem_max = 3;
+  optional uint32 tcp_wmem_max = 4;
+  optional uint32 rmem_max = 5;
+  optional uint32 wmem_max = 6;
+  optional uint32 mtu_probing = 7;
+  // Extra numeric settings advertised by this node, keyed by sysctl name.
+  map<string, string> additional = 8;
+}
+
+message KernelParameter {
+  string key = 1;
+  string current = 2;
+  string baseline = 3;
+  string managed = 4;
+  string recommended = 5;
+  repeated string choices = 6;
+  string unavailable = 7;
+  bool conflict = 8;
+  // Inclusive decimal limits for an additional setting.
+  optional uint32 minimum = 9;
+  optional uint32 maximum = 10;
+}
+
+message KernelChange {
+  string key = 1;
+  string before = 2;
+  string after = 3;
+  bool release = 4;
+}
+
+message HostNetworkPlan {
+  string id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  optional bool tun = 3;
+  repeated KernelChange changes = 4;
+}
+
+message HostNetworkStatus {
+  bool tun_enabled = 1;
+  bool tun_active = 2;
+  string tun_unavailable = 3;
+  repeated KernelParameter parameters = 4;
+  bool legacy_sysctl = 5;
+  string warning = 6;
+  // Only returned to the caller of PreviewHostNetwork.
+  HostNetworkPlan preview = 7;
+  HostNetworkPlan pending = 8;
+  string last_plan_id = 9;
+  string last_result = 10;
 }

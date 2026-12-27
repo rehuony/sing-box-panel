@@ -39,11 +39,11 @@ function signatures(plan: Plan): Map<string, string> {
 }
 
 /** Only routing or membership changes need applying. Local placement stays on the canvas. */
-function hasChanges(plan: Plan, saved: Plan): boolean {
+function changedUnits(plan: Plan, saved: Plan): string[] {
   const a = signatures(plan);
   const b = signatures(saved);
   const empty = JSON.stringify([[], DIRECT, null]);
-  return [...new Set([...a.keys(), ...b.keys()])].some(id => (a.get(id) ?? empty) !== (b.get(id) ?? empty));
+  return [...new Set([...a.keys(), ...b.keys()])].filter(id => (a.get(id) ?? empty) !== (b.get(id) ?? empty));
 }
 
 /**
@@ -70,7 +70,8 @@ export function useRoutingDraft(saved: Routing | undefined) {
   const current = draft?.current ?? initial?.current;
   const previous = draft?.original;
   const plan = current?.plan;
-  const dirty = useMemo(() => plan && previous ? hasChanges(plan, previous) : false, [plan, previous]);
+  const changes = useMemo(() => plan && previous ? changedUnits(plan, previous) : [], [plan, previous]);
+  const dirty = changes.length > 0;
 
   // A local move must never turn a newer remote document into a draft.
   if (draft && initial && !dirty && draft.original !== initial.original) {
@@ -96,7 +97,13 @@ export function useRoutingDraft(saved: Routing | undefined) {
       if (error instanceof ApiRequestError && error.status === 412) {
         toast.add({ title: t('network.edit.stale'), type: 'warning' });
         const latest = await cache.fetchQuery({ queryKey: ['routing'], queryFn: () => client.getRouting(), staleTime: 0 }).catch(() => null);
-        if (latest) setDraft(value => value && { ...value, base: latest.updated_at });
+        // A retry replaces the latest document, including any TUN routes
+        // another editor added since this draft started.
+        if (latest) {
+          setDraft(value => value && {
+            ...value, base: latest.updated_at, original: tidyPlan(latest.unresolved ?? latest),
+          });
+        }
         return;
       }
       if (error instanceof ApiRequestError && error.status === 409 && current.cleanup.length) {
@@ -137,6 +144,7 @@ export function useRoutingDraft(saved: Routing | undefined) {
 
   return {
     plan,
+    changes,
     workspace: current,
     unresolved: saved?.unresolved,
     dirty,

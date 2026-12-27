@@ -139,6 +139,11 @@ func (server *nodeServer) Connect(stream *nodeapi.ConnectServer) error {
 	if !nodeapi.VerifyProof(node.PublicKey, panelID, node.ID, nonce, frame.GetProof()) {
 		return nodeapi.Errorf(nodeapi.CodeUnauthenticated, "session proof is invalid")
 	}
+	if hello.GetCheckOnly() {
+		return stream.Send(&nodeapi.ConnectResponse{Frame: &nodeapi.ConnectResponse_Welcome{
+			Welcome: &nodeapi.Welcome{Protocol: &nodeapi.ProtocolVersion{Major: nodeapi.ProtocolMajor, Minor: nodeapi.ProtocolMinor}},
+		}})
+	}
 	sessionID, err := database.NewID(service.random, "session")
 	if err != nil {
 		return nodeapi.Errorf(nodeapi.CodeInternal, "generate session")

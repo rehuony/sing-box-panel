@@ -38,10 +38,15 @@ for expected in \
   "[\`0123456789ab\`](https://github.com/owner/project/commit/${commit})" \
   'speaks panel–node protocol 1.3' \
   'owner/project/main/scripts/installer.sh | sudo bash -s -- --component node --version v1.2.3' \
+  'sudo sing-box-panel update && sudo sing-box-panel service restart' \
   'blob/v1.2.3/.github/keypair/release-signing-public-key' \
   '--version v1.2.3 --checksums SHA256SUMS --signature SHA256SUMS.sig'; do
   [[ "${output}" == *"${expected}"* ]] || fail "notes omit ${expected}"
 done
+[[ "${output}" != *'## Breaking changes'* ]] || fail "routine release warns about breaking changes"
+change='Back up your settings before updating to the new storage format.'
+warning="$(bash "${notes}" "${arguments[@]}" --breaking-changes "${change}" "${release}")"
+[[ "${warning}" == "## Breaking changes"$'\n\n'"${change}"$'\n\n## Downloads'* ]] || fail "breaking changes must precede downloads"
 
 # A missing asset, a digest SHA256SUMS lacks or a malformed version print no
 # notes.

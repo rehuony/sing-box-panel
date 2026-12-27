@@ -6,6 +6,7 @@ import { LoginPage } from '@/pages/login-page';
 import { AppShell } from '@/components/app-shell';
 import { NotFoundPage } from '@/pages/not-found-page';
 import { LoadingState } from '@/components/loading-state';
+import { panelSettingsRoute } from '@/utils/shell-windows';
 import { NodeWorkspace } from '@/components/node-workspace';
 import { useAuthSession } from '@/stores/auth-session.store';
 import { PanelSettingsProvider } from '@/stores/panel-settings-provider';
@@ -76,7 +77,7 @@ export function AppRoutes() {
             <Route element={<RulesPage />} path='rules' />
             <Route element={<NetworkPage />} path='network' />
             <Route element={<SubscriptionsPage />} path='subscriptions' />
-            <Route element={<PanelSettingsPage />} path='settings' />
+            <Route element={<PanelSettingsPage />} path={panelSettingsRoute} />
             <Route element={<NotFoundPage />} path='*' />
           </Route>
         </Route>
