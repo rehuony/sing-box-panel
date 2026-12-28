@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="web/packages/shared/public/favicon.svg" width="128" height="128" alt="sing-box-panel icon">
+  <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/web/packages/shared/public/favicon.svg" width="128" height="128" alt="sing-box-panel icon">
   <h1>sing-box-panel</h1>
   <p>A Linux control plane for a fleet of exact, verifiable sing-box runtimes.</p>
   <div>
@@ -20,8 +20,8 @@
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-node-overview-dark.webp">
-  <img src="docs/images/panel-node-overview-light.webp" alt="A node's overview in the panel: the core's state, host load, live traffic and connections, and the runtime timeline">
+  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-node-overview-dark.webp">
+  <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-node-overview-light.webp" alt="A node's overview in the panel: the core's state, host load, live traffic and connections, and the runtime timeline">
 </picture>
 
 sing-box-panel manages sing-box on any number of Linux hosts from one panel.
@@ -36,14 +36,14 @@ server.
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-nodes-dark.webp">
-        <img src="docs/images/panel-nodes-light.webp" alt="The panel's nodes home: running cores, live traffic, connections and each node's load">
+        <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-nodes-dark.webp">
+        <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-nodes-light.webp" alt="The panel's nodes home: running cores, live traffic, connections and each node's load">
       </picture>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/node-console-dark.webp">
-        <img src="docs/images/node-console-light.webp" alt="A node's own console reporting its link to the panel, its core, traffic and host">
+        <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/node-console-dark.webp">
+        <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/node-console-light.webp" alt="A node's own console reporting its link to the panel, its core, traffic and host">
       </picture>
     </td>
   </tr>
