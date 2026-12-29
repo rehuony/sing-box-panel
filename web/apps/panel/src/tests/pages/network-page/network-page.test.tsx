@@ -160,7 +160,7 @@ describe('network page', () => {
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
       </TestRouter>,
     );
-    expect(await screen.findByText(/Publish a proxy inbound/)).toBeVisible();
+    expect(await screen.findByText(/Apply a configuration on a node/)).toBeVisible();
     expect(screen.queryByText(testNode.name)).not.toBeInTheDocument();
   });
 

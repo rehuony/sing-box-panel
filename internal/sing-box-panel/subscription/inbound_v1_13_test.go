@@ -98,7 +98,7 @@ func TestInbound11319RejectsTypesAbsentFromTheExactUpstreamRegistry(t *testing.T
 
 func TestInbound11319MultiUserCredentialsHaveSeparateStableGrantKeys(t *testing.T) {
 	t.Parallel()
-	document := []byte(`{"inbounds":[{"type":"vmess","tag":"multi","listen_port":443,"users":[{"name":"alpha","uuid":"uuid-a"},{"name":"beta","uuid":"uuid-b"}]}]}`)
+	document := []byte(`{"inbounds":[{"type":"vmess","tag":"multi","listen":"::","listen_port":443,"users":[{"name":"alpha","uuid":"uuid-a"},{"name":"beta","uuid":"uuid-b"}]}]}`)
 	first, err := convert(t, document, "public.example")
 	if err != nil || len(first.Nodes) != 2 || len(first.Diagnostics) != 0 {
 		t.Fatalf("nodes=%+v diagnostics=%+v err=%v", first.Nodes, first.Diagnostics, err)
@@ -112,7 +112,7 @@ func TestInbound11319MultiUserCredentialsHaveSeparateStableGrantKeys(t *testing.
 		t.Fatalf("selected result=%+v content=%s err=%v", selected, selected.Content, err)
 	}
 
-	ambiguous := []byte(`{"inbounds":[{"type":"trojan","tag":"ambiguous","listen_port":443,"users":[{"password":"one"},{"password":"two"}]}]}`)
+	ambiguous := []byte(`{"inbounds":[{"type":"trojan","tag":"ambiguous","listen":"::","listen_port":443,"users":[{"password":"one"},{"password":"two"}]}]}`)
 	result, err := convert(t, ambiguous, "public.example")
 	if !errors.Is(err, ErrAmbiguousInboundCredential) || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != DiagnosticAmbiguousCredential {
 		t.Fatalf("ambiguous diagnostics=%+v err=%v", result.Diagnostics, err)

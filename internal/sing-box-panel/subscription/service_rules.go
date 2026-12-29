@@ -3,6 +3,7 @@
 package subscription
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -55,6 +56,26 @@ func (application *Service) SaveRules(ctx context.Context, request SaveRulesRequ
 			return Rules{}, err
 		}
 		stored.Sets = append(stored.Sets, store.RuleSet{ID: set.ID, Name: set.Name, Icon: set.Icon, Lines: lines})
+	}
+	application.policyMu.Lock()
+	defer application.policyMu.Unlock()
+	state, err := application.database.LoadNetworkState(ctx, true)
+	if err != nil {
+		return Rules{}, err
+	}
+	changed := make(map[string]bool)
+	previous := make(map[string]json.RawMessage)
+	for _, set := range state.Rules.Sets {
+		previous[set.ID] = set.Lines
+	}
+	for _, set := range stored.Sets {
+		if !bytes.Equal(previous[set.ID], set.Lines) {
+			changed[set.ID] = true
+		}
+	}
+	state.Rules = stored
+	if err := application.preflightRules(ctx, state, changed, false); err != nil {
+		return Rules{}, networkPolicyError("sets", err)
 	}
 	if _, err := application.database.ReplaceRules(ctx, stored, request.ExpectedUpdatedAt, sources, application.now().UTC()); err != nil {
 		return Rules{}, err
@@ -168,6 +189,13 @@ func (application *Service) refreshRuleList(ctx context.Context, source string) 
 	if err == nil {
 		lines, err = parseRuleList(content)
 	}
+	application.policyMu.Lock()
+	defer application.policyMu.Unlock()
+	var encoded []byte
+	if err == nil {
+		encoded = encodeRuleList(lines)
+		err = application.preflightRuleList(ctx, source, encoded)
+	}
 	at := application.now().UTC()
 	if err != nil {
 		if recordErr := application.database.RecordRuleListFailure(ctx, source, ruleListErrorCode(err), at, at.Add(ruleListRetry)); recordErr != nil {
@@ -175,7 +203,7 @@ func (application *Service) refreshRuleList(ctx context.Context, source string) 
 		}
 		return err
 	}
-	changed, err := application.database.SaveRuleListContent(ctx, source, encodeRuleList(lines), len(lines), at, at.Add(ruleListRefresh))
+	changed, err := application.database.SaveRuleListContent(ctx, source, encoded, len(lines), at, at.Add(ruleListRefresh))
 	if err == nil && changed {
 		application.RequestNetworkSync()
 	}
@@ -284,9 +312,9 @@ func decodeRuleLists(lists []store.RuleList) map[string][]RuleLine {
 		if list.Content == nil {
 			continue
 		}
-		// The panel wrote the content, so it reads.
-		lines, _ := parseRuleList(list.Content)
-		matches[list.Source] = lines
+		if lines, err := parseRuleList(list.Content); err == nil {
+			matches[list.Source] = lines
+		}
 	}
 	return matches
 }

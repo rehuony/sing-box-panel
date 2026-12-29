@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -68,7 +70,7 @@ type networkLink struct {
 // networkInput is everything the network derives from, read at one point.
 type networkInput struct {
 	// Build an inline rule set once even when several nodes use it.
-	inline  map[string]func() []any
+	inline  map[string]func() ([]any, error)
 	links   []networkLink
 	routing Routing
 	router  router
@@ -88,10 +90,12 @@ func newNetworkInput(state store.PublicSubscriptionState) (networkInput, error) 
 		return networkInput{}, err
 	}
 	world := stateWorld(state, rules.Sets)
-	routing, err := resolveRouting(state.Routing, world)
-	if err != nil {
-		return networkInput{}, err
+	var document routingDocument
+	if err := json.Unmarshal(state.Routing.Document, &document); err != nil {
+		return networkInput{}, fmt.Errorf("decode routing: %w", err)
 	}
+	routing := document.resolve(world, state.Routing.UpdatedAt)
+	routing.Unresolved = document.references(world, state.Nodes)
 	return buildNetworkInput(state, rules.Sets, routing, world), nil
 }
 
@@ -99,12 +103,16 @@ func buildNetworkInput(state store.PublicSubscriptionState, sets []RuleSet, rout
 	input := networkInput{
 		routing: routing, router: newRouter(routing.document(), world), nodes: state.Nodes,
 		versions: map[string]string{}, hosts: map[string]string{}, imported: map[string]store.SubscriptionPoolNode{},
-		inline: make(map[string]func() []any, len(sets)),
+		inline: make(map[string]func() ([]any, error), len(sets)),
 	}
 	lists := sync.OnceValue(func() map[string][]RuleLine { return decodeRuleLists(state.Lists) })
 	for _, set := range sets {
-		input.inline[set.ID] = sync.OnceValue(func() []any {
-			return singBoxHeadlessRules(setMatches(set, lists()))
+		input.inline[set.ID] = sync.OnceValues(func() ([]any, error) {
+			matches, err := setMatches(set, lists())
+			if err != nil {
+				return nil, err
+			}
+			return singBoxHeadlessRules(matches), nil
 		})
 	}
 	for _, node := range state.Nodes {
@@ -121,9 +129,15 @@ func buildNetworkInput(state store.PublicSubscriptionState, sets []RuleSet, rout
 	return input
 }
 
-// networkHost is the host a fleet node is reached at: its public host, or
-// the public IP it reports.
+// Use a peer address only for the inter-node path.
 func networkHost(node store.NetworkNode) string {
+	if node.PeerHost != "" {
+		return node.PeerHost
+	}
+	return publicHost(node)
+}
+
+func publicHost(node store.NetworkNode) string {
 	if node.PublicHost != "" {
 		return node.PublicHost
 	}
@@ -232,13 +246,16 @@ func (overlay networkOverlay) empty() bool {
 // sends traffic to it, and its table's routing of what reaches it on its
 // manual inbounds and its network inbound. An unavailable destination
 // rejects, even for the default route.
-func (input networkInput) overlay(node string, tags []string, inbounds map[string]store.NetworkInbound) networkOverlay {
+func (input networkInput) overlay(node string, tags []string, inbounds map[string]store.NetworkInbound) (networkOverlay, error) {
 	var overlay networkOverlay
-	if len(tags) == 0 {
-		return overlay
-	}
 	if inbound, found := inbounds[node]; found && input.targets[node] {
 		overlay.inbounds = append(overlay.inbounds, networkInboundValue(inbound))
+		if inbound.RetiringPort != 0 {
+			previous := networkInboundValue(inbound)
+			previous["tag"], previous["listen_port"] = nodeapi.RetiringInboundTag, inbound.RetiringPort
+			overlay.inbounds = append(overlay.inbounds, previous)
+			tags = append(tags, nodeapi.RetiringInboundTag)
+		}
 	}
 	table := input.table(node)
 	// The network inbound's tag is always named: it marks every rule as the
@@ -275,7 +292,11 @@ func (input networkInput) overlay(node string, tags []string, inbounds map[strin
 	for _, line := range table.Lines {
 		matched := []string{}
 		for _, id := range line.Sets {
-			if rules := input.inline[id](); len(rules) > 0 {
+			rules, err := input.inline[id]()
+			if err != nil {
+				return networkOverlay{}, err
+			}
+			if len(rules) > 0 {
 				tag := networkTagPrefix + "set:" + id
 				matched = append(matched, tag)
 				sets = append(sets, map[string]any{"type": "inline", "tag": tag, "rules": rules})
@@ -294,11 +315,11 @@ func (input networkInput) overlay(node string, tags []string, inbounds map[strin
 		add(map[string]any{"inbound": tags}, outbound)
 	}
 	if len(rules) == 0 {
-		return overlay
+		return overlay, nil
 	}
 	overlay.rules = append([]any{map[string]any{"inbound": tags, "action": "sniff"}}, rules...)
 	overlay.ruleSets = sets
-	return overlay
+	return overlay, nil
 }
 
 // outboundTag adds the outbound from node to target, once, and returns its
@@ -307,7 +328,7 @@ func (input networkInput) overlay(node string, tags []string, inbounds map[strin
 func (input networkInput) outboundTag(target, node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) string {
 	group, isGroup := input.router.groups[target]
 	if !isGroup {
-		return input.nodeOutbound(target, added, inbounds, overlay)
+		return input.nodeOutbound(node, target, added, inbounds, overlay)
 	}
 	tag := networkTagPrefix + target
 	if added[target] {
@@ -318,7 +339,7 @@ func (input networkInput) outboundTag(target, node string, added map[string]bool
 		if member == node {
 			continue
 		}
-		if memberTag := input.nodeOutbound(member, added, inbounds, overlay); memberTag != "" {
+		if memberTag := input.nodeOutbound(node, member, added, inbounds, overlay); memberTag != "" {
 			members = append(members, memberTag)
 		}
 	}
@@ -337,19 +358,27 @@ func (input networkInput) outboundTag(target, node string, added map[string]bool
 
 // nodeOutbound adds the outbound that leaves at node, once, and returns its
 // tag.
-func (input networkInput) nodeOutbound(node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) string {
+func (input networkInput) nodeOutbound(source, node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) string {
 	tag := networkTagPrefix + node
 	if added[node] {
 		return tag
 	}
 	if host, fleet := input.hosts[node]; fleet {
 		inbound, found := inbounds[node]
-		if !found || host == "" {
+		if !found || host == "" || inbound.Peers[source] == "" {
 			return ""
 		}
 		added[node] = true
+		port := inbound.PeerPort()
+		if inbound.Protocol == networkShadowsocks {
+			overlay.outbounds = append(overlay.outbounds, map[string]any{
+				"type": networkShadowsocks, "tag": tag, "server": host, "server_port": port,
+				"method": networkMethod, "password": inbound.Password + ":" + inbound.Peers[source],
+			})
+			return tag
+		}
 		overlay.outbounds = append(overlay.outbounds, map[string]any{
-			"type": "vless", "tag": tag, "server": host, "server_port": inbound.Port, "uuid": inbound.UserID, "flow": networkFlow,
+			"type": networkVLESS, "tag": tag, "server": host, "server_port": port, "uuid": inbound.Peers[source], "flow": networkFlow,
 			"tls": map[string]any{"enabled": true, "server_name": inbound.ServerName,
 				"utls":    map[string]any{"enabled": true, "fingerprint": networkFingerprint},
 				"reality": map[string]any{"enabled": true, "public_key": inbound.PublicKey, "short_id": inbound.ShortID}},
@@ -382,13 +411,108 @@ func (input networkInput) nodeOutbound(node string, added map[string]bool, inbou
 // networkInboundValue is the inbound through which other nodes reach a
 // node's exit.
 func networkInboundValue(inbound store.NetworkInbound) map[string]any {
-	return map[string]any{
-		"type": "vless", "tag": networkInboundTag, "listen": "::", "listen_port": inbound.Port,
-		"users": []any{map[string]any{"name": "network", "uuid": inbound.UserID, "flow": networkFlow}},
-		"tls": map[string]any{"enabled": true, "server_name": inbound.ServerName, "reality": map[string]any{
+	users := []any{}
+	for _, id := range slices.Sorted(maps.Keys(inbound.Peers)) {
+		credential := inbound.Peers[id]
+		if inbound.Protocol == networkShadowsocks {
+			users = append(users, map[string]any{"name": id, "password": credential})
+		} else {
+			users = append(users, map[string]any{"name": id, "uuid": credential, "flow": networkFlow})
+		}
+	}
+	if inbound.LegacyUserID != "" {
+		users = append(users, map[string]any{"name": "network", "uuid": inbound.LegacyUserID, "flow": networkFlow})
+	}
+	value := map[string]any{
+		"type": inbound.Protocol, "tag": networkInboundTag, "listen": "::", "listen_port": inbound.Port,
+		"users": users,
+	}
+	if inbound.Protocol == networkShadowsocks {
+		value["method"], value["password"] = networkMethod, inbound.Password
+	} else {
+		value["tls"] = map[string]any{"enabled": true, "server_name": inbound.ServerName, "reality": map[string]any{
 			"enabled": true, "handshake": map[string]any{"server": inbound.ServerName, "server_port": 443},
 			"private_key": inbound.PrivateKey, "short_id": []string{inbound.ShortID},
-		}},
+		}}
+	}
+	return value
+}
+
+// Multiple DNS servers require an explicit resolver for domain dials in
+// sing-box 1.14. Preserve the base policy and only annotate our own dials.
+func (overlay networkOverlay) setResolver(root, route map[string]any) error {
+	dns, _ := root["dns"].(map[string]any)
+	servers, _ := dns["servers"].([]any)
+	if len(servers) < 2 || route["default_domain_resolver"] != nil {
+		return nil
+	}
+	final, _ := dns["final"].(string)
+	var resolver string
+	for _, value := range servers {
+		server, _ := value.(map[string]any)
+		tag, _ := server["tag"].(string)
+		if server["type"] != "fakeip" && tag != "" && (final == "" || tag == final) {
+			resolver = tag
+			break
+		}
+	}
+	set := func(dial map[string]any) error {
+		if dial["domain_resolver"] != nil || dial["detour"] != nil {
+			return nil
+		}
+		server, _ := dial["server"].(string)
+		if _, err := netip.ParseAddr(server); err == nil || server == "" && dial["type"] != "direct" {
+			return nil
+		}
+		if resolver == "" {
+			return ErrNetworkResolver
+		}
+		dial["domain_resolver"] = resolver
+		return nil
+	}
+	for _, value := range overlay.outbounds {
+		if err := set(value.(map[string]any)); err != nil {
+			return err
+		}
+	}
+	for _, value := range overlay.inbounds {
+		tls, _ := value.(map[string]any)["tls"].(map[string]any)
+		reality, _ := tls["reality"].(map[string]any)
+		if handshake, ok := reality["handshake"].(map[string]any); ok {
+			if err := set(handshake); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var ErrNetworkResolver = errors.New("set route.default_domain_resolver to a DNS server that resolves real addresses")
+
+// The reserved address answers only a diagnostic question on authenticated
+// listeners, even on a deny-all exit. Sniff just this destination so these
+// DNS exchanges cannot fall through to a resolver. Normal domain lookups
+// retain the node's own DNS policy. Scalar inbound tags exclude host TUN.
+func (overlay *networkOverlay) addProbeRules(root map[string]any) {
+	if len(overlay.inbounds) == 0 {
+		return
+	}
+	dns, _ := root["dns"].(map[string]any)
+	if dns == nil {
+		dns = map[string]any{}
+		root["dns"] = dns
+	}
+	for _, listener := range overlay.inbounds {
+		tag := listener.(map[string]any)["tag"]
+		address := nodeapi.NetworkProbeAddress + "/32"
+		sniff := map[string]any{"inbound": tag, "ip_cidr": address, "port": 53, "action": "sniff", "sniffer": "dns"}
+		probe := map[string]any{"inbound": tag, "ip_cidr": address, "port": 53, "protocol": "dns", "action": "hijack-dns"}
+		overlay.rules = append([]any{sniff, probe}, overlay.rules...)
+		rules, _ := dns["rules"].([]any)
+		answer := map[string]any{"inbound": tag, "protocol": "dns", "domain": nodeapi.NetworkProbeName,
+			"action": "predefined", "answer": []string{nodeapi.NetworkProbeName + ". 1 IN A " + nodeapi.NetworkProbeAddress}}
+		refuse := map[string]any{"inbound": tag, "protocol": "dns", "action": "predefined", "rcode": "REFUSED"}
+		dns["rules"] = append([]any{answer, refuse}, rules...)
 	}
 }
 
@@ -426,6 +550,22 @@ func composeNetwork(document []byte, overlay networkOverlay) ([]byte, error) {
 			parent[key] = append(existing, values...)
 		}
 	}
+	// With no explicit final, sing-box uses the first outbound or falls
+	// back to direct if none exists. A generated link must never become
+	// the default for unmatched or unrelated traffic.
+	existing, _ := root["outbounds"].([]any)
+	final, _ := route["final"].(string)
+	// The implicit direct dialer itself lacks a resolver when a receive-only
+	// node has multiple DNS servers. Make that dialer explicit as well.
+	dns, _ := root["dns"].(map[string]any)
+	servers, _ := dns["servers"].([]any)
+	if (len(overlay.outbounds) > 0 || len(servers) > 1 && route["default_domain_resolver"] == nil) && len(existing) == 0 && final == "" {
+		overlay.outbounds = append([]any{map[string]any{"type": "direct", "tag": networkTagPrefix + "direct"}}, overlay.outbounds...)
+	}
+	if err := overlay.setResolver(root, route); err != nil {
+		return nil, err
+	}
+	overlay.addProbeRules(root)
 	appendTo(root, "inbounds", overlay.inbounds)
 	appendTo(root, "outbounds", overlay.outbounds)
 	appendTo(route, "rule_set", overlay.ruleSets)
@@ -484,6 +624,12 @@ func StripNetwork(document []byte) ([]byte, bool, error) {
 	}
 	keep(root, "inbounds", tagged)
 	keep(root, "outbounds", tagged)
+	if dns, _ := root["dns"].(map[string]any); dns != nil {
+		keep(dns, "rules", func(value any) bool {
+			rule, _ := value.(map[string]any)
+			return rule["inbound"] == networkInboundTag || rule["inbound"] == nodeapi.RetiringInboundTag
+		})
+	}
 	if route, _ := root["route"].(map[string]any); route != nil {
 		keep(route, "rule_set", tagged)
 		keep(route, "rules", func(value any) bool {

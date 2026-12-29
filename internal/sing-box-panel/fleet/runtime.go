@@ -71,7 +71,24 @@ func (service *Service) RestartRuntime(ctx context.Context, nodeID string) (resu
 func (service *Service) RollbackRuntime(ctx context.Context, nodeID, bundleID string) (result RuntimeStatus, err error) {
 	defer service.lockRuntime(nodeID)()
 	defer service.recordCommand(ctx, "runtime.rollback", "Core rollback", nodeID, &err)
-	return service.runtimeCommand(ctx, nodeID, &nodeapi.Command_RollbackRuntime{RollbackRuntime: &nodeapi.RollbackRuntime{BundleId: bundleID}})
+	if service.sessions.get(nodeID) == nil {
+		return RuntimeStatus{}, ErrNodeOffline
+	}
+	paused, err := service.database.NetworkPaused(ctx, nodeID)
+	if err != nil {
+		return RuntimeStatus{}, err
+	}
+	if !paused {
+		if err := service.database.SetNetworkPaused(ctx, nodeID, true); err != nil {
+			return RuntimeStatus{}, err
+		}
+	}
+	result, err = service.runtimeCommand(ctx, nodeID, &nodeapi.Command_RollbackRuntime{RollbackRuntime: &nodeapi.RollbackRuntime{BundleId: bundleID}})
+	var rejected *CommandProblem
+	if !paused && (errors.As(err, &rejected) || errors.Is(err, ErrNodeOffline)) {
+		err = errors.Join(err, service.database.SetNetworkPaused(context.WithoutCancel(ctx), nodeID, false))
+	}
+	return result, err
 }
 
 // EnableCore selects a core on the node, checking the saved configuration
@@ -360,8 +377,10 @@ func (service *Service) configuration(ctx context.Context, nodeID string, valida
 
 func commandRevision(revision store.CanonicalRevision, fileRevision int64) *nodeapi.ConfigurationRevision {
 	digest := sha256.Sum256(revision.Document)
+	peers, receiving := nodeapi.NetworkLinks(revision.Document)
 	return &nodeapi.ConfigurationRevision{
-		RevisionId: revision.ID, Revision: fileRevision, Sha256: hex.EncodeToString(digest[:]), Content: revision.Document,
+		VerifyNetwork: receiving || len(peers) > 0,
+		RevisionId:    revision.ID, Revision: fileRevision, Sha256: hex.EncodeToString(digest[:]), Content: revision.Document,
 	}
 }
 

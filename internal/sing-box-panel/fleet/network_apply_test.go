@@ -150,3 +150,80 @@ func TestNetworkSaveRestartsOnlyTheRunningBase(t *testing.T) {
 		}
 	}
 }
+
+func TestRollbackHoldsAutomaticRestartsUntilResume(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	served := startFleet(t, nil)
+	node := enrolledRawNode(t, served, "edge", nodeapi.ProtocolMinor, "test")
+	stream, err := node.connect(t, node.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, served.service, node.id, fleet.StateOnline)
+	for _, reject := range []bool{true, false} {
+		result := make(chan error, 1)
+		go func() {
+			_, err := served.service.RollbackRuntime(ctx, node.id, "previous")
+			result <- err
+		}()
+		frame, err := stream.Recv()
+		if err != nil || frame.GetCommand().GetRollbackRuntime() == nil {
+			t.Fatalf("rollback: %v %v", frame, err)
+		}
+		if paused, err := served.database.NetworkPaused(ctx, node.id); err != nil || !paused {
+			t.Fatal("rollback sent before automatic restarts were held", err)
+		}
+		if reject {
+			answerCommand(t, stream, frame.GetCommand().GetRequestId(), &nodeapi.Result_Problem{Problem: &nodeapi.Problem{Code: "bundle_not_found", Title: "Bundle unavailable", Detail: "Previous bundle missing."}})
+		} else {
+			answerCommand(t, stream, frame.GetCommand().GetRequestId(), &nodeapi.Result_Runtime{Runtime: &nodeapi.RuntimeOutcome{Status: &nodeapi.RuntimeStatus{AppliedBundleId: "previous"}}})
+		}
+		if err := <-result; (err != nil) != reject {
+			t.Fatalf("reject %v, got %v", reject, err)
+		}
+		if paused, err := served.database.NetworkPaused(ctx, node.id); err != nil || paused == reject {
+			t.Fatalf("reject %v, pause %v, error %v", reject, paused, err)
+		}
+	}
+	if err := served.service.ApplyNetwork(ctx, store.NetworkNode{ID: node.id}, store.CanonicalRevision{}); !errors.Is(err, fleet.ErrNetworkPaused) {
+		t.Fatalf("queued rollout after rollback: %v", err)
+	}
+	subs := subscription.New(served.database, nil, served.records, subscription.Options{})
+	if err := subs.ResumeNetwork(ctx, node.id); err != nil {
+		t.Fatal(err)
+	}
+	if paused, err := served.database.NetworkPaused(ctx, node.id); err != nil || paused || len(subs.NetworkChanges()) == 0 {
+		t.Fatal("resume did not schedule a fresh plan", err)
+	}
+}
+
+func TestOldAgentCannotSilentlySkipNetworkVerification(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	served := startFleet(t, nil)
+	node := enrolledRawNode(t, served, "old", 6, "test")
+	stream, err := node.connect(t, node.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, served.service, node.id, fleet.StateOnline)
+	for _, document := range []string{
+		`{"outbounds":[{"type":"vless","tag":"sbp:node_b"}]}`,
+		`{"inbounds":[{"type":"vless","tag":"sbp:network"}]}`,
+	} {
+		result := make(chan error, 1)
+		go func() {
+			result <- served.service.ApplyNetwork(ctx, store.NetworkNode{ID: node.id, AppliedRevisionID: "base"}, store.CanonicalRevision{ID: "next", Sequence: 1, Document: []byte(document)})
+		}()
+		frame, err := stream.Recv()
+		if err != nil || frame.GetCommand().GetGetRuntimeStatus() == nil {
+			t.Fatalf("status: %v %v", frame, err)
+		}
+		status := &nodeapi.RuntimeStatus{DesiredRunning: true, LoadedRevisionId: "base", DesiredBundleId: "current", AppliedBundleId: "current", EnabledCoreArtifactId: "core_unknown", Running: &nodeapi.RunningCore{ActivationBundleId: "current"}}
+		answerCommand(t, stream, frame.GetCommand().GetRequestId(), &nodeapi.Result_Runtime{Runtime: &nodeapi.RuntimeOutcome{Status: status}})
+		if err := <-result; !errors.Is(err, fleet.ErrNodeUpgradeRequired) {
+			t.Fatalf("pre-1.7 network change: %v", err)
+		}
+	}
+}

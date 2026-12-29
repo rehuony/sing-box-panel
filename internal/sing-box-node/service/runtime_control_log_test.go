@@ -79,6 +79,13 @@ func TestRuntimeControlLogsCheckedTarget(t *testing.T) {
 			if _, err := services.ExecuteRuntime(ctx, RuntimeRequest{Action: action}); !errors.Is(err, wantErr) {
 				t.Fatalf("execute = %v, want %v", err, wantErr)
 			}
+			if scenario == "restart_failed" {
+				hub, err := database.RuntimeHubState(ctx)
+				if err != nil || manager.launches != 2 || !manager.live.Running || manager.live.BundleID != previous.ActivationBundleID ||
+					hub.DesiredBundleID != previous.ActivationBundleID || hub.AppliedBundleID != previous.ActivationBundleID || !hub.DesiredRunning {
+					t.Fatalf("failed restart did not restore the previous bundle: live=%+v hub=%+v err=%v", manager.live, hub, err)
+				}
+			}
 			matched := events.withPrefix("runtime." + action + "." + outcome)
 			if len(matched) != 1 {
 				t.Fatalf("operation events: %+v", matched)

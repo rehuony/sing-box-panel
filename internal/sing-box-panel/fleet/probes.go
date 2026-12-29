@@ -32,6 +32,8 @@ var errInvalidProbeReport = errors.New("invalid probe report")
 // the latest round of each node in memory and times it by its arrival, so a
 // node's clock does not decide whether it is current.
 type LinkProbe struct {
+	ProxyTCP    *bool          `json:"proxy_tcp,omitempty"`
+	ProxyUDP    *bool          `json:"proxy_udp,omitempty"`
 	EntryNodeID string         `json:"entry_node_id"`
 	ExitID      string         `json:"exit_id"`
 	Sent        uint32         `json:"sent"`
@@ -111,6 +113,17 @@ func (probes *probes) keep(nodeID string, round []LinkProbe, now time.Time) {
 	}
 }
 
+// Discard current measurements in both directions when either end
+// changes bundle or reconnects. The historical samples remain valid.
+func (probes *probes) invalidate(nodeID string) {
+	probes.mu.Lock()
+	defer probes.mu.Unlock()
+	delete(probes.byEntry, nodeID)
+	for entry, round := range probes.byEntry {
+		probes.byEntry[entry] = slices.DeleteFunc(round, func(probe LinkProbe) bool { return probe.ExitID == nodeID })
+	}
+}
+
 // recordProbes keeps a node's latest round of measurements.
 func (service *Service) recordProbes(nodeID string, report *nodeapi.ProbeReport) error {
 	results := report.GetResults()
@@ -125,7 +138,7 @@ func (service *Service) recordProbes(nodeID string, report *nodeapi.ProbeReport)
 			received > sent || (received > 0) != (result.GetRoundTrip() != nil) {
 			return errInvalidProbeReport
 		}
-		probe := LinkProbe{EntryNodeID: nodeID, ExitID: result.GetExitId(), Sent: sent, Received: received, MeasuredAt: now}
+		probe := LinkProbe{EntryNodeID: nodeID, ProxyTCP: result.ProxyTcp, ProxyUDP: result.ProxyUdp, ExitID: result.GetExitId(), Sent: sent, Received: received, MeasuredAt: now}
 		if received > 0 {
 			roundTrip := result.GetRoundTrip().AsDuration()
 			if !result.GetRoundTrip().IsValid() || roundTrip < 0 || roundTrip > maximumProbeTime {

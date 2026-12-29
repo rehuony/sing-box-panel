@@ -11,6 +11,8 @@ node_modules/
 /web/apps/*/src/api/generated/
 /setting.json
 /data/
+
+.alma-snapshots
 /.claude/dev/state/
 
 # Local Ed25519 release-signing secret; the paired public trust root is committed.

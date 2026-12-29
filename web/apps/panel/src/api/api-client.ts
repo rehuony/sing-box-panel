@@ -186,10 +186,12 @@ export interface ApiClient {
   listPanelBackups: (signal?: AbortSignal) => Promise<PanelBackupList>;
   login: (input: LoginInput, signal?: AbortSignal) => Promise<Session>;
   getPanelSettings: (signal?: AbortSignal) => Promise<PanelSettingsView>;
+  /** Moves a fleet node's network inbound to another port or handshake site. */
+  resumeNetwork: (nodeID: string, signal?: AbortSignal) => Promise<void>;
   deleteCoreLogFile: (file: string, signal?: AbortSignal) => Promise<void>;
   deletePanelBackup: (name: string, signal?: AbortSignal) => Promise<void>;
-  discardPanelRestore: (id: string, signal?: AbortSignal) => Promise<void>;
 
+  discardPanelRestore: (id: string, signal?: AbortSignal) => Promise<void>;
   /** The entries in scope and the size of the whole log's files on disk. */
   listFleetNodes: (signal?: AbortSignal) => Promise<{ items: FleetNode[] }>;
   /** Where the saved rules take traffic to a domain or an address. */
@@ -234,8 +236,8 @@ export interface ApiClient {
   refreshRuleLists: (sources: string[], signal?: AbortSignal) => Promise<RuleListStatus[]>;
   /** Replaces the rule list at the version it was read. */
   saveRules: (input: RulesSave, updatedAt: string, signal?: AbortSignal) => Promise<Rules>;
-  getSubscriptionNode: (id: string, signal?: AbortSignal) => Promise<SubscriptionNodeDetail>;
 
+  getSubscriptionNode: (id: string, signal?: AbortSignal) => Promise<SubscriptionNodeDetail>;
   streamDashboard: (
     signal?: AbortSignal,
   ) => AsyncIterable<DashboardStreamSnapshot>;
@@ -276,12 +278,11 @@ export interface ApiClient {
   ) => Promise<CoreArtifactPage>;
   readCoreLog: (file: string, offset?: number, generation?: string, signal?: AbortSignal) => Promise<CoreLogChunk>;
   applyPanelRestore: (id: string, input: PanelRestoreApply, signal?: AbortSignal) => Promise<PanelRestoreRequested>;
+
   /** Backs up the current state and applies the staged restore as the panel restarts. */
   /** Counts what restoring categories of a staged restore changes beyond them; changes nothing. */
   planPanelRestore: (id: string, input: PanelRestorePlanRequest, signal?: AbortSignal) => Promise<PanelRestorePlan>;
-
   getNetworkProbeHistory: (entryNodeID: string, exitID: string, signal?: AbortSignal) => Promise<NetworkProbeHistory>;
-  /** Moves a fleet node's network inbound to another port or handshake site. */
   updateNetworkInbound: (nodeID: string, input: NetworkInboundUpdate, signal?: AbortSignal) => Promise<NetworkInbound>;
   savePanelSettings: (
     input: PanelSettingsWrite,

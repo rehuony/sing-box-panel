@@ -37,6 +37,20 @@ const plan: Plan = {
 };
 
 describe('routing graph', () => {
+  it('only offers relay nodes and relay groups to other nodes', () => {
+    const fleet = new Map(catalog.fleet).set('us', { name: 'US', relayOnly: true });
+    const entry = { id: 'group_a', kind: 'fleet' as const, members: ['jp'], name: 'Entry', mode: 'select' as const };
+    const mixed = { ...entry, id: 'group_b', members: ['de', 'us'] };
+    const graph = new RoutingGraph({
+      tables: [{ unit: 'client', lines: [], rest: entry.id }], groups: [entry, mixed],
+    }, { ...catalog, fleet });
+    expect(graph.why('client', 'us')).toBe('entry');
+    expect(graph.why('client', mixed.id)).toBe('entry');
+    expect(graph.why('client', entry.id)).toBe('');
+    expect(graph.why('hk', mixed.id)).toBe('');
+    expect(graph.accepts(entry, graph.node('us')!)).toBe(false);
+  });
+
   it('keeps default direct traffic off the canvas until connected and preserves the dropped exit position', () => {
     const graph = new RoutingGraph({ groups: [], tables: [] }, catalog);
     const keep = new Set<string>();

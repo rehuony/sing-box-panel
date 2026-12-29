@@ -21,6 +21,7 @@ export interface Place {
   kind: PlaceKind;
   /** An imported node's protocol. */
   protocol?: string;
+  relayOnly?: boolean;
   /** A group's. */
   group?: RoutingGroup;
   issue?: 'missing' | 'unavailable';
@@ -29,9 +30,9 @@ export interface Place {
 /** The nodes the panel knows, by id: the fleet's and the imported ones. */
 export interface Catalog {
   missingSets?: ReadonlySet<string>;
-  fleet: ReadonlyMap<string, { name: string }>;
   /** References recovered from the saved document, never offered as destinations. */
   issues?: ReadonlyMap<string, 'missing' | 'unavailable'>;
+  fleet: ReadonlyMap<string, { name: string; relayOnly?: boolean }>;
   imported: ReadonlyMap<string, { name: string; protocol: string; source: string }>;
 }
 
@@ -75,7 +76,7 @@ export interface Walk {
 }
 
 /** Why a unit cannot send traffic to a place; empty when it can. */
-export type Refusal = '' | 'self' | 'client' | 'stub' | 'loop';
+export type Refusal = '' | 'self' | 'client' | 'stub' | 'loop' | 'entry';
 
 function randomID(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -120,7 +121,7 @@ export class RoutingGraph {
   places(): Place[] {
     const out: Place[] = [{ id: CLIENT, kind: 'client', name: '' }];
     for (const [id, node] of this.catalog.fleet) {
-      if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'fleet', name: node.name });
+      if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'fleet', ...node });
     }
     for (const [id, node] of this.catalog.imported) {
       if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'imported', name: node.name, protocol: node.protocol });
@@ -141,7 +142,7 @@ export class RoutingGraph {
     const issue = this.catalog.issues?.get(id);
     if (issue) return { id, issue, kind: id.startsWith('sn_') ? 'imported' : 'fleet', name: this.nameOf(id) };
     const fleet = this.catalog.fleet.get(id);
-    if (fleet) return { id, kind: 'fleet', name: fleet.name };
+    if (fleet) return { id, kind: 'fleet', ...fleet };
     const imported = this.catalog.imported.get(id);
     return imported ? { id, kind: 'imported', name: imported.name, protocol: imported.protocol } : undefined;
   }
@@ -253,6 +254,7 @@ export class RoutingGraph {
   why(from: string, to: string): Refusal {
     if (from === to) return 'self';
     if (to === CLIENT) return 'client';
+    if (from === CLIENT && (this.groups.get(to)?.members ?? [to]).some(id => this.catalog.fleet.get(id)?.relayOnly)) return 'entry';
     const stub = stubOf(to);
     if (stub) return stub.unit === from ? '' : 'stub';
     return this.reaches(to, from) ? 'loop' : '';
@@ -277,6 +279,7 @@ export class RoutingGraph {
 
   /** An empty group can take either kind until it has routing of its own. */
   accepts(group: RoutingGroup, node: Place): boolean {
+    if (node.relayOnly && this.next(CLIENT).includes(group.id)) return false;
     return !node.issue && (node.kind === 'fleet' || node.kind === 'imported')
       && (group.kind === node.kind || (group.members.length === 0 && !this.tables.has(group.id)));
   }

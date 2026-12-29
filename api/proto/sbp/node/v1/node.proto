@@ -207,6 +207,8 @@ message ConfigurationRevision {
   // Lowercase hexadecimal SHA-256 of content.
   string sha256 = 3;
   bytes content = 4;
+  // Require a fresh authenticated link check before activation (minor 7).
+  bool verify_network = 5;
 }
 
 // CheckConfiguration records the revision and checks it with the core.
@@ -656,6 +658,9 @@ message ProbeResult {
   // The median time the connections that succeeded took to open; absent when
   // none did.
   google.protobuf.Duration round_trip = 4;
+  // A fresh request through a managed peer. Absent means untested.
+  optional bool proxy_tcp = 5;
+  optional bool proxy_udp = 6;
 }
 
 // TrafficCounters describe the running core. The byte counts are cumulative

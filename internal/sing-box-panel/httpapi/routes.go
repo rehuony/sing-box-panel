@@ -138,6 +138,7 @@ var routes = []route{
 	{http.MethodPut, "/routing", "saveRouting", accessSession, (*Handler).saveRouting},
 
 	{http.MethodGet, "/network", "getNetwork", accessSession, (*Handler).getNetwork},
+	{http.MethodPost, "/network/resume/{nodeId}", "resumeNetwork", accessSession, withPathValue("nodeId", (*Handler).resumeNetwork)},
 	{http.MethodPut, "/network/inbounds/{nodeId}", "updateNetworkInbound", accessSession, withPathValue("nodeId", (*Handler).updateNetworkInbound)},
 	{http.MethodGet, "/network/places", "getNetworkPlaces", accessSession, (*Handler).getNetworkPlaces},
 	{http.MethodGet, "/network/probes", "getNetworkProbes", accessSession, (*Handler).getNetworkProbes},

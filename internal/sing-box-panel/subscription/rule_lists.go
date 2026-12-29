@@ -21,6 +21,7 @@ const (
 )
 
 var (
+	ErrRuleListUnavailable = errors.New("a referenced rule list has no usable download")
 	// ErrRuleListFormat is a list in no form the panel reads, such as a
 	// binary rule set.
 	ErrRuleListFormat = errors.New("rule list format is not supported")
@@ -33,6 +34,8 @@ var (
 // ruleListErrorCode is the fixed code a list's failed download records.
 func ruleListErrorCode(err error) string {
 	switch {
+	case errors.Is(err, ErrNetworkConfigurationTooLarge):
+		return "network_configuration_too_large"
 	case errors.Is(err, ErrRuleListFormat):
 		return "format_unsupported"
 	case errors.Is(err, ErrRuleListEmpty):
@@ -278,16 +281,19 @@ func singBoxHeadlessRules(lines []RuleLine) []any {
 
 // setMatches returns a rule set's matches: its own lines, then those of
 // each list it names as the panel last downloaded it.
-func setMatches(set RuleSet, lists map[string][]RuleLine) []RuleLine {
+func setMatches(set RuleSet, lists map[string][]RuleLine) ([]RuleLine, error) {
 	matches := []RuleLine{}
 	for _, line := range set.Lines {
 		if line.Kind == LineList {
+			if len(lists[line.Value]) == 0 {
+				return nil, ErrRuleListUnavailable
+			}
 			matches = append(matches, lists[line.Value]...)
 		} else {
 			matches = append(matches, line)
 		}
 	}
-	return matches
+	return matches, nil
 }
 
 // lineMatches reports whether a match takes traffic to target, a domain or

@@ -242,9 +242,17 @@ func TestPublicSubscriptionHTTPLiveRulesClientsAndKeyLifecycle(t *testing.T) {
 	// key downloads without counting a download.
 	rules := saveRules(t, app, []subscription.RuleSet{{Name: "Media", Icon: "film",
 		Lines: []subscription.RuleLine{{Kind: subscription.LineDomain, Value: "media.example"}, {Kind: subscription.LineList, Value: "geosite:netflix"}}}})
+	ruleFile := "/panel/sub/" + created.Token + "/rules/" + rules.Sets[0].ID
+	for _, suffix := range []string{".list", ".json"} {
+		if response := publicSubscriptionRequest(handler, ruleFile+suffix); response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("incomplete rules returned %d", response.Code)
+		}
+	}
+	if _, err := database.SaveRuleListContent(ctx, "geosite:netflix", []byte("DOMAIN,stream.example\n"), 1, time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	routeClient(t, app, []subscription.RoutingLine{{Target: subscription.TargetDirect, Sets: []string{rules.Sets[0].ID}}}, published)
 	live := publicSubscriptionRequest(handler, publicPath)
-	ruleFile := "/panel/sub/" + created.Token + "/rules/" + rules.Sets[0].ID
 	if live.Code != http.StatusOK || bytes.Equal(live.Body.Bytes(), served.Body.Bytes()) || !strings.Contains(live.Body.String(), "http://example.com"+ruleFile+".json") {
 		t.Fatalf("live rules were not applied: status=%d body=%s", live.Code, live.Body.String())
 	}
@@ -253,7 +261,7 @@ func TestPublicSubscriptionHTTPLiveRulesClientsAndKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := publicSubscriptionRequest(handler, ruleFile+".list")
-	if list.Code != http.StatusOK || list.Body.String() != "DOMAIN,media.example\n" || list.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+	if list.Code != http.StatusOK || list.Body.String() != "DOMAIN,media.example\nDOMAIN,stream.example\n" || list.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("rule file status=%d body=%q", list.Code, list.Body.String())
 	}
 	if after, err := app.Subscriptions.SubscriptionToken(ctx, created.Metadata.ID); err != nil || after.SuccessfulRequestCount != before.SuccessfulRequestCount {

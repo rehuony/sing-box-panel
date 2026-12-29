@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -371,8 +372,9 @@ type NodeSettings struct {
 	Revision int64 `json:"revision"`
 	// PublicHost is the host subscriptions publish for the node's inbounds;
 	// empty uses the public IP the node reports.
-	PublicHost string              `json:"public_host"`
-	Traffic    NodeTrafficSettings `json:"traffic"`
+	PublicHost  string              `json:"public_host"`
+	PublicPorts map[int]int         `json:"public_ports,omitempty"`
+	Traffic     NodeTrafficSettings `json:"traffic"`
 	// Tags are up to 16 names of 1 to 32 lowercase letters, digits, hyphens
 	// and underscores, stored sorted and distinct.
 	Tags []string `json:"tags"`
@@ -405,14 +407,14 @@ func (service *Service) SaveNodeSettings(ctx context.Context, id string, value N
 	}()
 	previous, previousErr := service.database.Node(ctx, id)
 	record, err := service.database.SaveNodeSettings(ctx, id, value.Revision, store.NodeSettings{
-		PublicHost: value.PublicHost,
-		Traffic:    store.NodeTrafficSettings{QuotaGiB: value.Traffic.QuotaGiB, PeriodMonths: value.Traffic.PeriodMonths, ResetDay: value.Traffic.ResetDay},
-		Tags:       value.Tags,
+		PublicHost: value.PublicHost, PublicPorts: value.PublicPorts,
+		Traffic: store.NodeTrafficSettings{QuotaGiB: value.Traffic.QuotaGiB, PeriodMonths: value.Traffic.PeriodMonths, ResetDay: value.Traffic.ResetDay},
+		Tags:    value.Tags,
 	})
 	if err != nil {
 		return NodeSettings{}, err
 	}
-	if previousErr != nil || previous.Settings.PublicHost != record.Settings.PublicHost {
+	if previousErr != nil || previous.Settings.PublicHost != record.Settings.PublicHost || !maps.Equal(previous.Settings.PublicPorts, record.Settings.PublicPorts) {
 		service.publicationChanged(ctx)
 	}
 	return nodeSettingsView(record.Settings), nil
@@ -427,7 +429,7 @@ func (service *Service) publicationChanged(ctx context.Context) {
 }
 
 func nodeSettingsView(value store.NodeSettings) NodeSettings {
-	return NodeSettings{Revision: value.Revision, PublicHost: value.PublicHost, Traffic: NodeTrafficSettings{
+	return NodeSettings{Revision: value.Revision, PublicHost: value.PublicHost, PublicPorts: value.PublicPorts, Traffic: NodeTrafficSettings{
 		QuotaGiB: value.Traffic.QuotaGiB, PeriodMonths: value.Traffic.PeriodMonths, ResetDay: value.Traffic.ResetDay,
 	}, Tags: value.Tags}
 }

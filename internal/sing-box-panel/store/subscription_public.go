@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -39,6 +40,7 @@ type NodePublication struct {
 	NodeID           string
 	NodeName         string
 	PublicHost       string
+	PublicPorts      map[int]int
 	ReportedPublicIP string
 	BundleID         string
 	ExactCoreVersion string
@@ -63,7 +65,7 @@ func (s *Store) LoadNodePublications(ctx context.Context) ([]NodePublication, er
 }
 
 func loadNodePublications(ctx context.Context, tx *sql.Tx) ([]NodePublication, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT n.id, n.name, n.public_host, n.reported_public_ip, n.applied_bundle_id,
+	rows, err := tx.QueryContext(ctx, `SELECT n.id, n.name, n.public_host, n.public_ports, n.reported_public_ip, n.applied_bundle_id,
            coalesce(n.applied_core_version, ''), coalesce(n.applied_config_sha256, ''), coalesce(n.applied_revision_id, ''), r.document_json
          FROM nodes AS n
          LEFT JOIN canonical_revisions AS r ON r.id = n.applied_revision_id AND r.node_id = n.id
@@ -77,9 +79,13 @@ func loadNodePublications(ctx context.Context, tx *sql.Tx) ([]NodePublication, e
 	for rows.Next() {
 		var value NodePublication
 		var document sql.NullString
-		if err := rows.Scan(&value.NodeID, &value.NodeName, &value.PublicHost, &value.ReportedPublicIP, &value.BundleID,
+		var ports string
+		if err := rows.Scan(&value.NodeID, &value.NodeName, &value.PublicHost, &ports, &value.ReportedPublicIP, &value.BundleID,
 			&value.ExactCoreVersion, &value.ConfigSHA256, &value.RevisionID, &document); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(ports), &value.PublicPorts); err != nil {
+			return nil, fmt.Errorf("decode published ports: %w", err)
 		}
 		if document.Valid {
 			value.Document = []byte(document.String)

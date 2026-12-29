@@ -341,7 +341,22 @@ returns `loaded_canonical_revision_id` only for a verified live process; the UI
 compares this identity with the file's effective revision to distinguish loaded
 and restart-required states.
 Rollback uses the previous immutable bundle and its corresponding configuration
-and binary evidence; it does not reinterpret current configuration.
+and binary evidence. A panel rollback puts automatic network updates for
+that node on hold before sending the command. A confirmed refusal releases
+a newly placed hold. After a lost reply, check the actual running version
+before resuming. The hold survives panel restarts and does not change the
+saved topology or prevent explicit manual operations. Review stored links
+and previous credentials, then use **Resume sync** in node settings or
+`POST /api/v1/network/resume/{nodeId}`. This recomposes current routing on
+the rolled-back base while preserving unpublished edits. To undo the
+topology itself, restore its saved routing and rules before resuming.
+
+The node checks newly requested managed TCP and UDP listeners while the
+existing process is still running. A failed bind or authenticated peer
+check leaves that process in place. A later startup failure during restart
+triggers a bounded attempt to restore the last applied bundle. Check the
+runtime status after a failed change. Across hosts, rollouts are ordered
+and can finish partially.
 
 Core operations return the completed resource or observed runtime state in the
 requesting call. The node holds its process lease and serializes configuration

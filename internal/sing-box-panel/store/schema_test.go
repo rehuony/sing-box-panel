@@ -110,3 +110,34 @@ func TestFreshSchemaContainsOnlyCurrentStorage(t *testing.T) {
 		t.Fatalf("foreign key violations: %d %v", violations, err)
 	}
 }
+
+func TestNetworkLinkMigrationKeepsListenerAndLegacyCredential(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "panel.db")
+	schema, err := Schema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema.Migrations = schema.Migrations[:10]
+	old, err := database.Open(ctx, path, schema, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.ExecContext(ctx, `INSERT INTO nodes (id,name,public_key,created_at,enrolled_at) VALUES
+	('node_exit','exit',zeroblob(32),'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+	INSERT INTO network_inbounds VALUES('node_exit',24444,'site.example',printf('%043d',1),printf('%043d',2),
+	'0123456789abcdef','00112233-4455-4667-8899-aabbccddeeff','2026-01-01T00:00:00Z')`)
+	if err := errors.Join(err, old.Close()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	got, err := current.NetworkInbound(ctx, "node_exit")
+	if err != nil || got.LegacyUserID != "00112233-4455-4667-8899-aabbccddeeff" || got.Port != 24444 || got.Protocol != "vless" ||
+		got.ServerName != "site.example" || got.ShortID != "0123456789abcdef" || got.PrivateKey != fmt.Sprintf("%043d", 1) || got.PublicKey != fmt.Sprintf("%043d", 2) || len(got.Peers) != 0 {
+		t.Fatalf("migration changed identity: %v", err)
+	}
+}

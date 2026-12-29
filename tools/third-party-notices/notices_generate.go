@@ -30,6 +30,7 @@ var goModuleLicenseIDs = map[string]string{
 	"github.com/tailscale/hujson":              "BSD-3-Clause",
 	"go.yaml.in/yaml/v3":                       "MIT AND Apache-2.0",
 	"golang.org/x/mod":                         "BSD-3-Clause",
+	"golang.org/x/net":                         "BSD-3-Clause",
 	"golang.org/x/sys":                         "BSD-3-Clause",
 	"golang.org/x/text":                        "BSD-3-Clause",
 	"google.golang.org/protobuf":               "BSD-3-Clause",

@@ -5,7 +5,7 @@ import type { Network, NetworkProbes, NetworkTrace, Routing } from '@/api/api-cl
 
 import { RoutingGraph } from '@/pages/network-page/routing-graph';
 import { testMetrics, testNode } from '@/tests/api/mock-api-client';
-import { buildModel, linksByLine, projectRouting, sceneOf, SITE, stepsOf } from '@/pages/network-page/network-model';
+import { buildModel, linksByLine, projectRouting, sceneOf, SITE, stepsOf, syncOf } from '@/pages/network-page/network-model';
 
 function status(id: string, state: 'offline' | 'online'): NodeStatus {
   return { metrics: testMetrics, node: { ...testNode, id, name: id, state } };
@@ -27,6 +27,8 @@ const network: Network = {
   inbounds: [],
   links: [{ from: 'hk', to: 'de' }, { from: 'hk', to: 'jp', problem: 'address_unavailable' }],
   eligible_nodes: [testNode.id],
+  client_entries: [testNode.id],
+  paused_nodes: [],
   pending: {},
   syncing: false,
   sync_failed: false,
@@ -43,6 +45,28 @@ function build(extra: Partial<Parameters<typeof buildModel>[0]> = {}) {
 }
 
 describe('network model', () => {
+  it('shows the blocked node and its dependency even when the last pass failed', () => {
+    const state = syncOf({ ...network, pending: { hk: 'dependency', de: 'probe_failed' }, paused_nodes: ['jp'], sync_failed: true }, fleet);
+    expect(state?.kind).toBe('issues');
+    expect(state?.nodes.map(({ id, state }) => [id, state])).toEqual([['hk', 'dependency'], ['de', 'probe_failed'], ['jp', 'paused']]);
+    expect(syncOf({ ...network, sync_failed: true }, fleet)?.kind).toBe('planFailed');
+  });
+
+  it('keeps an open TCP port distinct from a failed authenticated UDP check', () => {
+    const links = [{ from: 'hk', to: 'jp' }];
+    const probe = { ...probes.items[0]!, received: 4, exit_id: 'jp', proxy_tcp: true };
+    const link = (proxy_udp?: boolean, stale = false) => build({
+      network: { ...network, links }, probes: { items: [{ ...probe, proxy_udp, stale }] },
+    }).links[0];
+    expect(link(false)).toMatchObject({ broken: true, reading: { proxyTCP: true, proxyUDP: false } });
+    expect(link()).toMatchObject({ broken: false });
+    expect(link(false, true)).toMatchObject({ broken: false });
+    const pending = build({
+      network: { ...network, links, pending: { jp: 'probe_failed' } }, probes: { items: [probe] },
+    });
+    expect(pending.links[0]?.reading).toBeUndefined();
+  });
+
   it('projects both ends of a draft group route, retaining readings only for matching reported pairs', () => {
     const graph = new RoutingGraph({
       groups: [

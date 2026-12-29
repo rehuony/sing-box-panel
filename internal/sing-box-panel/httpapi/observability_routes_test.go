@@ -54,9 +54,9 @@ func TestObservabilityHTTPReadsOnlyPersistedEvidence(t *testing.T) {
 		t.Fatalf("node settings status=%d body=%s", settings.Code, settings.Body.String())
 	}
 	saved := authenticatedRequest(t, handler, http.MethodPut, nodePath+"/settings",
-		`{"revision":1,"public_host":"Edge.Example.com","traffic":{"quota_gib":1,"period_months":1,"reset_day":1},"tags":["eu","edge_1","eu"]}`, "")
+		`{"revision":1,"public_host":"Edge.Example.com","public_ports":{"8443":443},"traffic":{"quota_gib":1,"period_months":1,"reset_day":1},"tags":["eu","edge_1","eu"]}`, "")
 	if saved.Code != http.StatusOK || !strings.Contains(saved.Body.String(), `"revision":2`) || !strings.Contains(saved.Body.String(), `"public_host":"edge.example.com"`) ||
-		!strings.Contains(saved.Body.String(), `"tags":["edge_1","eu"]`) {
+		!strings.Contains(saved.Body.String(), `"public_ports":{"8443":443}`) || !strings.Contains(saved.Body.String(), `"tags":["edge_1","eu"]`) {
 		t.Fatalf("save node settings status=%d body=%s", saved.Code, saved.Body.String())
 	}
 	tooMany := `"t0","t1","t2","t3","t4","t5","t6","t7","t8","t9","t10","t11","t12","t13","t14","t15","t16"`

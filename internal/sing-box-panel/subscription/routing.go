@@ -109,13 +109,14 @@ type routingDocument struct {
 // routingWorld is what a routing may name: the rule sets, the fleet nodes and
 // the pool's imported nodes.
 type routingWorld struct {
-	sets     map[string]bool
-	fleet    map[string]bool
-	imported map[string]bool
+	relayOnly map[string]bool
+	sets      map[string]bool
+	fleet     map[string]bool
+	imported  map[string]bool
 }
 
 func newRoutingWorld(sets []RuleSet, fleet []string, imported []string) routingWorld {
-	world := routingWorld{sets: map[string]bool{}, fleet: map[string]bool{}, imported: map[string]bool{}}
+	world := routingWorld{relayOnly: map[string]bool{}, sets: map[string]bool{}, fleet: map[string]bool{}, imported: map[string]bool{}}
 	for _, set := range sets {
 		world.sets[set.ID] = true
 	}
@@ -131,17 +132,18 @@ func newRoutingWorld(sets []RuleSet, fleet []string, imported []string) routingW
 // router answers questions about one routing: which group a node belongs
 // to, what a unit's table is, and what kind of place a target is.
 type router struct {
-	groups  map[string]RoutingGroup
-	tables  map[string]RoutingTable
-	member  map[string]string
-	fleet   map[string]bool
-	order   []RoutingGroup
-	ordered []RoutingTable
+	relayOnly map[string]bool
+	groups    map[string]RoutingGroup
+	tables    map[string]RoutingTable
+	member    map[string]string
+	fleet     map[string]bool
+	order     []RoutingGroup
+	ordered   []RoutingTable
 }
 
 func newRouter(routing routingDocument, world routingWorld) router {
 	r := router{groups: map[string]RoutingGroup{}, tables: map[string]RoutingTable{}, member: map[string]string{},
-		fleet: world.fleet, order: routing.Groups, ordered: routing.Tables}
+		relayOnly: world.relayOnly, fleet: world.fleet, order: routing.Groups, ordered: routing.Tables}
 	for _, group := range routing.Groups {
 		r.groups[group.ID] = group
 		for _, member := range group.Members {
@@ -191,6 +193,17 @@ func (r router) members(target string) []string {
 		return nil
 	}
 	return []string{target}
+}
+
+// Every member of a client-facing group must have a published entry.
+// Inter-node routing may also use receivers with no public proxy.
+func (r router) clientTarget(target string) bool {
+	for _, id := range r.members(target) {
+		if r.relayOnly[id] {
+			return false
+		}
+	}
+	return true
 }
 
 // targets are the places a table sends traffic, each once, in order: the
@@ -266,6 +279,8 @@ func prepareRouting(groups []RoutingGroup, tables []RoutingTable, world routingW
 	r := newRouter(routingDocument{Groups: document.Groups}, world)
 	place := func(target, unit, path string) error {
 		switch {
+		case unit == UnitClient && !r.clientTarget(target):
+			return policyError(path, "entry_required")
 		case target == TargetDirect || target == TargetReject:
 			return nil
 		case target == unit:
@@ -420,7 +435,7 @@ func (document routingDocument) resolve(world routingWorld, updatedAt time.Time)
 			continue
 		}
 		resolved := RoutingTable{Unit: table.Unit, Lines: []RoutingLine{}, Rest: table.Rest}
-		if !present(table.Rest) {
+		if !present(table.Rest) || table.Unit == UnitClient && !r.clientTarget(table.Rest) {
 			resolved.Rest = TargetReject
 		}
 		for _, line := range table.Lines {
@@ -434,7 +449,7 @@ func (document routingDocument) resolve(world routingWorld, updatedAt time.Time)
 				continue
 			}
 			target := line.Target
-			if !present(target) {
+			if !present(target) || table.Unit == UnitClient && !r.clientTarget(target) {
 				target = TargetReject
 			}
 			if at := slices.IndexFunc(resolved.Lines, func(other RoutingLine) bool { return other.Target == target }); at >= 0 {

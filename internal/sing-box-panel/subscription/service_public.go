@@ -161,7 +161,10 @@ func (application *Service) PublicRuleSet(ctx context.Context, token, file strin
 	if err != nil {
 		return PublicRuleSet{}, err
 	}
-	matches := setMatches(rules.Sets[0], decodeRuleLists(state.Lists))
+	matches, err := setMatches(rules.Sets[0], decodeRuleLists(state.Lists))
+	if err != nil {
+		return PublicRuleSet{}, err
+	}
 	result := PublicRuleSet{MediaType: "text/plain; charset=utf-8", Body: encodeRuleList(matches)}
 	if extension == "json" {
 		result = PublicRuleSet{MediaType: "application/json", Body: singBoxRuleList(matches)}

@@ -198,11 +198,11 @@ func TestPublicSubscriptionFollowsTheClientAndServesRuleSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{{Unit: UnitClient,
-		Lines: []RoutingLine{{TargetDirect, []string{rules.Sets[0].ID}}}, Rest: pool[0].ID}}, ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
+	if _, err := db.SaveRuleListContent(ctx, "geosite:openai", encodeRuleList([]RuleLine{{LineDomainSuffix, "openai.com"}}), 1, time.Now(), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SaveRuleListContent(ctx, "geosite:openai", encodeRuleList([]RuleLine{{LineDomainSuffix, "openai.com"}}), 1, time.Now(), time.Now().Add(time.Hour)); err != nil {
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{Groups: []RoutingGroup{}, Tables: []RoutingTable{{Unit: UnitClient,
+		Lines: []RoutingLine{{TargetDirect, []string{rules.Sets[0].ID}}}, Rest: pool[0].ID}}, ExpectedUpdatedAt: routing.UpdatedAt}); err != nil {
 		t.Fatal(err)
 	}
 	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})

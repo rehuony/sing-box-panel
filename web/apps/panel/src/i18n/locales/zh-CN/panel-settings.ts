@@ -6,6 +6,7 @@ export const panelSettings = {
   credentialsChanged: '账号已更新，请重新登录',
 
   title: '面板配置', security: '服务与安全', nodes: '节点与订阅', appearance: '统计与外观',
+  general: '常规', maintenance: '维护',
   access: '服务访问', account: '管理员账号', updates: '版本更新', appearanceGroup: '界面外观',
   listenHost: '监听地址', listenPort: '监听端口', origin: '访问域名', originHelp: '填写完整访问来源，如 https://panel.example.com。',
   github: 'GitHub Token', githubHelp: '可选，用于获取官方 GitHub 版本列表。认证请求可提高速率限制，具体额度以 GitHub 响应为准。留空保留已有凭据。',

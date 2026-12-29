@@ -72,6 +72,7 @@ func (platformExecutor) Start(command Command) (ChildProcess, error) {
 }
 
 func configureCommand(cmd *exec.Cmd, command Command) {
+	cmd.Stdin = command.Stdin
 	cmd.Dir = command.Dir
 	cmd.Env = append([]string(nil), command.Env...)
 	cmd.Stdout = command.Stdout

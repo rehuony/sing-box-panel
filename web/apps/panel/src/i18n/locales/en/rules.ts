@@ -135,6 +135,7 @@ export const rules = {
     error: {
       http_status: 'The server answered {{status}}',
       request_failed: 'Download failed',
+      network_configuration_too_large: 'Combined configuration too large. Previous download kept.',
       format_unsupported: 'Format not readable',
       empty_list: 'The list is empty',
       too_many_rules: 'Too many entries',

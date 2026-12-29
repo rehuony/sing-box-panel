@@ -135,6 +135,7 @@ export const rules = {
     error: {
       http_status: '服务器返回 {{status}}',
       request_failed: '下载失败',
+      network_configuration_too_large: '合并后节点配置过大，已保留上次下载',
       format_unsupported: '无法读取格式',
       empty_list: '列表为空',
       too_many_rules: '条目过多',

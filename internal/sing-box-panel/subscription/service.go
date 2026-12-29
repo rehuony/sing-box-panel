@@ -33,6 +33,9 @@ type Service struct {
 	// poolMu runs pool synchronizations one at a time and guards
 	// syncedFingerprint.
 	poolMu sync.Mutex
+	// Serialize policy validation and writes, including list replacements.
+	// Network downloads run outside this lock.
+	policyMu sync.Mutex
 	// syncedFingerprint identifies the inputs the pool last synchronized
 	// from; while they stay the same, a synchronization has nothing to do.
 	syncedFingerprint string

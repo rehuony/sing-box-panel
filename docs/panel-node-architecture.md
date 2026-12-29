@@ -117,7 +117,7 @@ span major versions during an update. The panel records the node's build
 version and protocol minor version. Each command belongs to the minor version that added it, and the
 panel refuses to send a command to a node whose session names an older minor
 version, answering `node_upgrade_required` without contacting the node. The
-contract is at minor version 6. Minor version 1 adds the release endpoint,
+contract is at minor version 7. Minor version 1 adds the release endpoint,
 `UpdateNode` and the state report's last update attempt; minor version 2 adds
 `GetCoreSchema`, which runs the installed core's `sing-box schema` for a core of a
 line that has it and returns its output, at most 3 MiB; and minor version 3 adds
@@ -134,7 +134,12 @@ The panel requires minor version 6 for `BrowseFilesystem` and
 `ResolveFilesystemPath` because earlier nodes lack the resource directory boundary. A node
 stores the confirmed policy and rollback state. The panel caches reported
 state and never queues a host change for an offline node.
-Every other command is in minor version 0.
+Minor version 7 adds `ConfigurationRevision.verify_network` for activation
+and optional `ProbeResult.proxy_tcp` and `proxy_udp`. The panel requires
+version 7 for activation of managed inter-node listeners and senders. Other
+commands retain their existing version gates. Upgrade the panel first, then
+receivers and their senders. A node awaiting upgrade retains its running
+configuration.
 A breaking change moves to a new package.
 
 The release endpoint authenticates on its own, apart from the session, so the

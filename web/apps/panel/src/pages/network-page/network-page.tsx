@@ -91,10 +91,11 @@ export function NetworkPage() {
       ...routing.data?.unresolved?.missing_nodes.map(id => [id, 'missing'] as const) ?? [],
       ...routing.data?.unresolved?.unavailable.map(id => [id, 'unavailable'] as const) ?? [],
     ]);
-    const names = new Map(eligible.map(each => [each.node.id, { name: each.node.name }]));
+    const entries = new Set(network.data?.client_entries);
+    const names = new Map(eligible.map(({ node }) => [node.id, { name: node.name, relayOnly: !entries.has(node.id) }]));
     // The fleet still knows the name of a node whose proxy entry is gone.
     for (const { node } of fleet.data?.items ?? []) {
-      if (issues.has(node.id)) names.set(node.id, { name: node.name });
+      if (issues.has(node.id)) names.set(node.id, { name: node.name, relayOnly: true });
     }
     return {
       issues,
@@ -104,7 +105,7 @@ export function NetworkPage() {
         each.id, { name: each.display_name, protocol: each.protocol, source: each.origin.source_name ?? '' },
       ])),
     };
-  }, [eligible, fleet.data, pool.data, routing.data?.unresolved]);
+  }, [eligible, fleet.data, network.data?.client_entries, pool.data, routing.data?.unresolved]);
   const draft = useRoutingDraft(routing.data);
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
   const preview = useMemo(() => graph && draft.dirty ? projectRouting(graph) : undefined, [graph, draft.dirty]);

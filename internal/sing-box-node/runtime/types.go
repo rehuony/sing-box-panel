@@ -139,6 +139,7 @@ type Command struct {
 	Args   []string
 	Dir    string
 	Env    []string
+	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
 }

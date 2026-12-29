@@ -1903,8 +1903,10 @@ type ConfigurationRevision struct {
 	RevisionId string                 `protobuf:"bytes,1,opt,name=revision_id,json=revisionId,proto3" json:"revision_id,omitempty"`
 	Revision   int64                  `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
 	// Lowercase hexadecimal SHA-256 of content.
-	Sha256        string `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	Content       []byte `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	Sha256  string `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	Content []byte `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	// Require a fresh authenticated link check before activation (minor 7).
+	VerifyNetwork bool `protobuf:"varint,5,opt,name=verify_network,json=verifyNetwork,proto3" json:"verify_network,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1965,6 +1967,13 @@ func (x *ConfigurationRevision) GetContent() []byte {
 		return x.Content
 	}
 	return nil
+}
+
+func (x *ConfigurationRevision) GetVerifyNetwork() bool {
+	if x != nil {
+		return x.VerifyNetwork
+	}
+	return false
 }
 
 // CheckConfiguration records the revision and checks it with the core.
@@ -5341,7 +5350,10 @@ type ProbeResult struct {
 	Received uint32 `protobuf:"varint,3,opt,name=received,proto3" json:"received,omitempty"`
 	// The median time the connections that succeeded took to open; absent when
 	// none did.
-	RoundTrip     *durationpb.Duration `protobuf:"bytes,4,opt,name=round_trip,json=roundTrip,proto3" json:"round_trip,omitempty"`
+	RoundTrip *durationpb.Duration `protobuf:"bytes,4,opt,name=round_trip,json=roundTrip,proto3" json:"round_trip,omitempty"`
+	// A fresh request through a managed peer. Absent means untested.
+	ProxyTcp      *bool `protobuf:"varint,5,opt,name=proxy_tcp,json=proxyTcp,proto3,oneof" json:"proxy_tcp,omitempty"`
+	ProxyUdp      *bool `protobuf:"varint,6,opt,name=proxy_udp,json=proxyUdp,proto3,oneof" json:"proxy_udp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5402,6 +5414,20 @@ func (x *ProbeResult) GetRoundTrip() *durationpb.Duration {
 		return x.RoundTrip
 	}
 	return nil
+}
+
+func (x *ProbeResult) GetProxyTcp() bool {
+	if x != nil && x.ProxyTcp != nil {
+		return *x.ProxyTcp
+	}
+	return false
+}
+
+func (x *ProbeResult) GetProxyUdp() bool {
+	if x != nil && x.ProxyUdp != nil {
+		return *x.ProxyUdp
+	}
+	return false
 }
 
 // TrafficCounters describe the running core. The byte counts are cumulative
@@ -6760,13 +6786,14 @@ const file_sbp_node_v1_node_proto_rawDesc = "" +
 	"\x04arch\x18\t \x01(\tR\x04arch\x12\x18\n" +
 	"\avariant\x18\n" +
 	" \x01(\tR\avariant\x12)\n" +
-	"\x10reported_version\x18\v \x01(\tR\x0freportedVersion\"\x86\x01\n" +
+	"\x10reported_version\x18\v \x01(\tR\x0freportedVersion\"\xad\x01\n" +
 	"\x15ConfigurationRevision\x12\x1f\n" +
 	"\vrevision_id\x18\x01 \x01(\tR\n" +
 	"revisionId\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x03R\brevision\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x18\n" +
-	"\acontent\x18\x04 \x01(\fR\acontent\"\x7f\n" +
+	"\acontent\x18\x04 \x01(\fR\acontent\x12%\n" +
+	"\x0everify_network\x18\x05 \x01(\bR\rverifyNetwork\"\x7f\n" +
 	"\x12CheckConfiguration\x12H\n" +
 	"\rconfiguration\x18\x01 \x01(\v2\".sbp.node.v1.ConfigurationRevisionR\rconfiguration\x12\x1f\n" +
 	"\vartifact_id\x18\x02 \x01(\tR\n" +
@@ -7046,13 +7073,19 @@ const file_sbp_node_v1_node_proto_rawDesc = "" +
 	"\vProbeReport\x12;\n" +
 	"\vmeasured_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"measuredAt\x122\n" +
-	"\aresults\x18\x02 \x03(\v2\x18.sbp.node.v1.ProbeResultR\aresults\"\x90\x01\n" +
+	"\aresults\x18\x02 \x03(\v2\x18.sbp.node.v1.ProbeResultR\aresults\"\xf0\x01\n" +
 	"\vProbeResult\x12\x17\n" +
 	"\aexit_id\x18\x01 \x01(\tR\x06exitId\x12\x12\n" +
 	"\x04sent\x18\x02 \x01(\rR\x04sent\x12\x1a\n" +
 	"\breceived\x18\x03 \x01(\rR\breceived\x128\n" +
 	"\n" +
-	"round_trip\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\troundTrip\"\xb0\x02\n" +
+	"round_trip\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\troundTrip\x12 \n" +
+	"\tproxy_tcp\x18\x05 \x01(\bH\x00R\bproxyTcp\x88\x01\x01\x12 \n" +
+	"\tproxy_udp\x18\x06 \x01(\bH\x01R\bproxyUdp\x88\x01\x01B\f\n" +
+	"\n" +
+	"_proxy_tcpB\f\n" +
+	"\n" +
+	"_proxy_udp\"\xb0\x02\n" +
 	"\x0fTrafficCounters\x12\x1b\n" +
 	"\tbundle_id\x18\x01 \x01(\tR\bbundleId\x12!\n" +
 	"\fupload_bytes\x18\x02 \x01(\x04R\vuploadBytes\x12%\n" +
@@ -7501,6 +7534,7 @@ func file_sbp_node_v1_node_proto_init() {
 		(*Event_ProbeReport)(nil),
 	}
 	file_sbp_node_v1_node_proto_msgTypes[62].OneofWrappers = []any{}
+	file_sbp_node_v1_node_proto_msgTypes[64].OneofWrappers = []any{}
 	file_sbp_node_v1_node_proto_msgTypes[69].OneofWrappers = []any{
 		(*FetchReleaseRequest_Hello)(nil),
 		(*FetchReleaseRequest_Proof)(nil),

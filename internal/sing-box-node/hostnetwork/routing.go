@@ -59,6 +59,9 @@ func (m *Manager) Prepare(ctx context.Context, running bool) error {
 		}
 	}
 	if m.state.Network != nil {
+		if err := checkTunIPv6(); err != nil {
+			return err
+		}
 		if !m.Active() {
 			return errors.New("the managed TUN interface is missing")
 		}

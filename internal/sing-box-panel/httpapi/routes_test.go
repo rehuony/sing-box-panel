@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -174,6 +175,9 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 	if err := json.Unmarshal(savedRules.Body.Bytes(), &ruleSets); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := database.SaveRuleListContent(ctx, "geosite:openai", []byte("DOMAIN,ai.example\n"), 1, time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	// The client sends the set to a group of one imported node and the rest
 	// to the fleet node, which sends it on to the other imported node.
 	fleetNode := testutil.PublishNode(t, database, "contract-entry", testutil.InboundDocument, "", "203.0.113.22")
@@ -196,6 +200,7 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/probes", "", http.StatusOK, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/probes/history?entry_node_id=node_a&exit_id=node_b", "", http.StatusOK, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/network/route?entry_node_id=node_a&exit_id=node_b&direction=back", "", http.StatusNotFound, true, nil)
+	serveConformingRequest(t, router, handler, http.MethodPost, "/api/v1/network/resume/"+strings.TrimPrefix(nodePath, "/api/v1/nodes/"), "", http.StatusNoContent, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/network/inbounds/"+strings.TrimPrefix(nodePath, "/api/v1/nodes/"),
 		`{"port":24443,"server_name":"www.example.com"}`, http.StatusNotFound, true, nil)
 	serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/subscription/tokens", "", http.StatusOK, true, nil)

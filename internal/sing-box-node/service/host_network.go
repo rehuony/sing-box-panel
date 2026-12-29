@@ -137,7 +137,7 @@ func (s *runtimeServices) restartApplied(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.executeIntent(ctx, &intent)
+	return s.executeIntent(ctx, &intent, false)
 }
 
 func (s *runtimeServices) revertTrial(ctx context.Context, restart bool) error {

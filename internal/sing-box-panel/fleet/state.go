@@ -95,6 +95,9 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 	}
 	opening := !current.isReady()
 	current.open()
+	if published || opening {
+		service.probes.invalidate(current.nodeID)
+	}
 	if published {
 		service.publicationChanged(ctx)
 	} else if opening && service.connected != nil {

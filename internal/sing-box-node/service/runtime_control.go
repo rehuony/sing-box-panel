@@ -11,6 +11,8 @@ type RuntimeController interface {
 	ExecuteRuntime(context.Context, RuntimeRequest) (RuntimeResponse, error)
 }
 type RuntimeRequest struct {
+	// Negotiated with the panel for a new candidate, never for recovery.
+	VerifyNetwork     bool   `json:"-"`
 	Action            string `json:"action"`
 	CoreID            string `json:"core_id,omitempty"`
 	BundleID          string `json:"bundle_id,omitempty"`
@@ -31,27 +33,27 @@ func (a *Node) ExecuteRuntime(ctx context.Context, input RuntimeRequest) (Runtim
 // ErrRuntimeNotStarted rejects runtime commands before Start.
 var ErrRuntimeNotStarted = errors.New("the node runtime has not started")
 
-func (a *Node) EnableCore(ctx context.Context, id string) (RuntimeStatus, error) {
+func (a *Node) EnableCore(ctx context.Context, id string, verifyNetwork bool) (RuntimeStatus, error) {
 	if _, err := a.database.GetCoreArtifact(ctx, id); err != nil {
 		return RuntimeStatus{}, err
 	}
-	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "enable", CoreID: id})
+	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{VerifyNetwork: verifyNetwork, Action: "enable", CoreID: id})
 	return r.Status, err
 }
 func (a *Node) DisableCore(ctx context.Context, id string) (RuntimeStatus, error) {
 	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "disable", CoreID: id})
 	return r.Status, err
 }
-func (a *Node) StartRuntime(ctx context.Context) (RuntimeStatus, error) {
-	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "start"})
+func (a *Node) StartRuntime(ctx context.Context, verifyNetwork bool) (RuntimeStatus, error) {
+	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{VerifyNetwork: verifyNetwork, Action: "start"})
 	return r.Status, err
 }
 func (a *Node) StopRuntime(ctx context.Context) (RuntimeStatus, error) {
 	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "stop"})
 	return r.Status, err
 }
-func (a *Node) RestartRuntime(ctx context.Context) (RuntimeStatus, error) {
-	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "restart"})
+func (a *Node) RestartRuntime(ctx context.Context, verifyNetwork bool) (RuntimeStatus, error) {
+	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{VerifyNetwork: verifyNetwork, Action: "restart"})
 	return r.Status, err
 }
 func (a *Node) RollbackRuntime(ctx context.Context, id string) (RuntimeStatus, error) {

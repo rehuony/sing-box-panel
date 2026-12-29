@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -282,7 +283,7 @@ func testPlaceName(place *geo.Place) string {
 	return place.City["en"]
 }
 
-func TestNetworkRequiresPublishedManualInbounds(t *testing.T) {
+func TestOnlyClientEntriesRequirePublishedManualInbounds(t *testing.T) {
 	ctx := t.Context()
 	db, app := newPoolTestApplication(t)
 	entry := testutil.PublishNode(t, db, "entry", testutil.InboundDocument, "edge.example", "")
@@ -298,14 +299,27 @@ func TestNetworkRequiresPublishedManualInbounds(t *testing.T) {
 	createFileSource(t, app, "import", "socks5://exit.example:1080#Exit")
 	_, pool := poolSummary(t, app)
 	network, err := app.Network(ctx)
-	if err != nil || !slices.Equal(network.Eligible, []string{entry}) || len(network.Inbounds) != 0 {
+	if err != nil || !slices.Equal(network.Eligible, []string{empty, entry, onlyLink}) || !slices.Equal(network.ClientEntries, []string{entry}) || len(network.Inbounds) != 0 {
 		t.Fatalf("eligible = %v, %v", network.Eligible, err)
 	}
 	routing, err := app.Routing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{empty, hostless, onlyLink} {
+	for _, id := range []string{empty, onlyLink} {
+		group := RoutingGroup{ID: "group_relay", Name: "Relay", Kind: GroupFleet, Mode: GroupSelect, Members: []string{entry, id}}
+		for _, req := range []SaveRoutingRequest{
+			{Tables: []RoutingTable{{Unit: UnitClient, Rest: id}}},
+			{Groups: []RoutingGroup{group}, Tables: []RoutingTable{{Unit: UnitClient, Rest: group.ID}}},
+		} {
+			req.ExpectedUpdatedAt = routing.UpdatedAt
+			var policy *PolicyError
+			if _, err := app.SaveRouting(ctx, req); !errors.As(err, &policy) || policy.Code != "entry_required" {
+				t.Fatalf("accepted a receiver as client entry: %v", err)
+			}
+		}
+	}
+	for _, id := range []string{hostless} {
 		for _, request := range []SaveRoutingRequest{
 			{Tables: []RoutingTable{{Unit: UnitClient, Rest: id}}},
 			{Tables: []RoutingTable{{Unit: entry, Rest: id}}},
@@ -413,5 +427,205 @@ func TestRoutingCleanupProtectsAnUnavailableHost(t *testing.T) {
 	live, err := app.Routing(ctx)
 	if err != nil || live.Unresolved != nil || live.Tables[0].Rest != id {
 		t.Fatalf("after recovery: %+v, %v", live, err)
+	}
+}
+
+func TestNetworkPreservesImplicitAndExplicitRouting(t *testing.T) {
+	for _, tc := range []struct {
+		document, first, final string
+	}{
+		{`{}`, "sbp:direct", ""},
+		{`{"outbounds":[]}`, "sbp:direct", ""},
+		{`{"outbounds":[{"type":"direct","tag":"manual"}]}`, "manual", ""},
+		{`{"outbounds":[{"type":"direct","tag":"one"},{"type":"direct","tag":"two"}],"route":{"final":"two"}}`, "one", "two"},
+	} {
+		composed, err := composeNetwork([]byte(tc.document), networkOverlay{outbounds: []any{
+			map[string]any{"type": "socks", "tag": "sbp:exit", "server": "exit.example", "server_port": 1080},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Outbounds []struct{ Tag, Type string }
+			Route     struct{ Final string }
+		}
+		if err := json.Unmarshal(composed, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Outbounds) < 2 || got.Outbounds[0].Tag != tc.first || got.Outbounds[0].Type != "direct" || got.Route.Final != tc.final {
+			t.Errorf("changed default for %s: %s", tc.document, composed)
+		}
+		base, removed, err := StripNetwork(composed)
+		if err != nil || !removed || strings.Contains(string(base), "sbp:") {
+			t.Fatalf("strip: %s %v", base, err)
+		}
+	}
+}
+
+func TestNetworkResolvesOnlyGeneratedDials(t *testing.T) {
+	base := []byte(`{"dns":{"servers":[{"type":"local","tag":"one"},{"type":"local","tag":"two"}],"final":"two"},"outbounds":[{"type":"direct","tag":"manual","domain_resolver":"one"}]}`)
+	inbound := networkInboundValue(store.NetworkInbound{Protocol: networkVLESS, ServerName: "example.org", Port: 12345})
+	overlay := networkOverlay{inbounds: []any{inbound}, outbounds: []any{
+		map[string]any{"type": "vless", "tag": "sbp:exit", "server": "node.example", "server_port": 1080},
+		map[string]any{"type": "socks", "tag": "sbp:ip", "server": "192.0.2.1", "server_port": 1080},
+	}}
+	composed, err := composeNetwork(base, overlay)
+	if err != nil || strings.Count(string(composed), `"domain_resolver":"two"`) != 2 || strings.Count(string(composed), `"domain_resolver":"one"`) != 1 {
+		t.Fatalf("generated resolver: %s %v", composed, err)
+	}
+}
+
+func TestNetworkRequiresCompleteRulesWithinTheComposedLimit(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	id := testutil.PublishNode(t, db, "entry", testutil.InboundDocument, "edge.example", "")
+	current, err := app.Rules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "geosite:openai"
+	rules, err := app.SaveRules(ctx, SaveRulesRequest{ExpectedUpdatedAt: current.UpdatedAt, Sets: []RuleSet{
+		{Name: "Deny", Icon: "layers", Lines: []RuleLine{{LineDomain, "blocked.example"}, {LineList, source}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := RoutingTable{Unit: id, Lines: []RoutingLine{{TargetReject, []string{rules.Sets[0].ID}}}, Rest: TargetDirect}
+	save := func(unit, code string) {
+		t.Helper()
+		table.Unit = unit
+		_, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: version.UpdatedAt, Tables: []RoutingTable{table}})
+		var policy *PolicyError
+		if code == "" && err == nil {
+			return
+		}
+		if !errors.As(err, &policy) || policy.Code != code {
+			t.Fatalf("save %s: %v, want %q", unit, err, code)
+		}
+	}
+	save(UnitClient, "rule_list_unavailable")
+	save(id, "rule_list_unavailable")
+	var large strings.Builder
+	for i := range 15000 {
+		fmt.Fprintf(&large, "DOMAIN,%d.%s.%s.%s.example\n", i, strings.Repeat("a", 55), strings.Repeat("b", 55), strings.Repeat("c", 55))
+	}
+	content := []byte(large.String())
+	seed := func(data []byte, entries int) {
+		t.Helper()
+		if _, err := db.SaveRuleListContent(ctx, source, data, entries, time.Now(), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(content, 15000)
+	save(id, "network_configuration_too_large")
+	seed([]byte("DOMAIN,old.example\n"), 1)
+	save(id, "")
+	if err := app.preflightRuleList(ctx, source, content); !errors.Is(err, ErrNetworkConfigurationTooLarge) {
+		t.Fatalf("oversized refresh: %v", err)
+	}
+	rules.Sets[0].Lines = append(rules.Sets[0].Lines, RuleLine{LineList, "geosite:empty"})
+	var policy *PolicyError
+	if _, err := app.SaveRules(ctx, SaveRulesRequest{ExpectedUpdatedAt: rules.UpdatedAt, Sets: rules.Sets}); !errors.As(err, &policy) || policy.Code != "rule_list_unavailable" {
+		t.Fatalf("replacing active rule set: %v", err)
+	}
+	composed, err := app.ComposeNetwork(ctx, id, []byte(testutil.InboundDocument))
+	if err != nil || !strings.Contains(string(composed), "old.example") {
+		t.Fatalf("previous policy lost: %s %v", composed, err)
+	}
+}
+
+func TestMissingAddressNeverRemovesARestriction(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	id := testutil.PublishNode(t, db, "entry", testutil.InboundDocument, "", "203.0.113.1")
+	v, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: v.UpdatedAt, Tables: []RoutingTable{{Unit: id, Rest: TargetReject}}}); err != nil {
+		t.Fatal(err)
+	}
+	node, err := db.Node(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"", "203.0.113.2"} {
+		node.Report.PublicIP = ip
+		if _, err := db.RecordNodeStateReport(ctx, id, "session_entry", []byte{}, node.Report, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.SyncPool(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := app.ComposeNetwork(ctx, id, []byte(testutil.InboundDocument))
+		if ip == "" {
+			if !errors.Is(err, ErrNetworkNodeUnavailable) || cfg != nil {
+				t.Fatalf("address loss stripped restriction: %s %v", cfg, err)
+			}
+		} else if err != nil || !strings.Contains(string(cfg), `"action":"reject"`) {
+			t.Fatalf("lost restriction: %s %v", cfg, err)
+		}
+	}
+}
+
+func TestLocalProxyRequiresExplicitPortMapping(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	document := strings.Replace(testutil.InboundDocument, `"listen":"::"`, `"listen":"127.0.0.1"`, 1)
+	id := testutil.PublishNode(t, db, "private", document, "proxy.example", "")
+	for _, external := range []int{0, 8443, 443, 0} {
+		node, err := db.Node(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node.Settings.PublicPorts = map[int]int{}
+		if external != 0 {
+			node.Settings.PublicPorts[443] = external
+		}
+		if _, err := db.SaveNodeSettings(ctx, id, node.Settings.Revision, node.Settings); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.SyncPool(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pool, err := db.SubscriptionPool(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if external == 0 {
+			if len(pool) != 0 {
+				t.Fatal("loopback was published")
+			}
+		} else if len(pool) != 1 || !strings.Contains(string(pool[0].Outbound), fmt.Sprintf(`"server_port":%d`, external)) {
+			t.Fatalf("wrong forwarding port %d", external)
+		}
+	}
+}
+
+func TestLostClientEntryDoesNotEraseItsSavedRouteOrStopRelaying(t *testing.T) {
+	previous := routingDocument{Tables: []RoutingTable{
+		{Unit: UnitClient, Rest: "entry"},
+		{Unit: "other", Rest: "entry"},
+		{Unit: "entry", Rest: TargetReject},
+	}}
+	world := newRoutingWorld(nil, []string{"entry", "other", "new"}, nil)
+	world.relayOnly["entry"] = true
+	world.relayOnly["new"] = true
+	effective := previous.resolve(world, time.Now())
+	r := newRouter(effective.document(), world)
+	if r.table(UnitClient).Rest != TargetReject || r.table("other").Rest != "entry" || r.table("entry").Rest != TargetReject {
+		t.Fatal("loss of the client entry must not affect inter-node forwarding")
+	}
+	refs := previous.references(world, nil)
+	if refs == nil || len(refs.Unavailable) != 0 || refs.Tables[0].Rest != "entry" {
+		t.Fatal("original client target must remain editable")
+	}
+	allowed, err := previous.editWorld(world, nil, previous)
+	if err != nil || allowed.relayOnly["entry"] || !allowed.relayOnly["new"] || !world.relayOnly["entry"] {
+		t.Fatal("only the existing entry may be preserved on save", err)
 	}
 }

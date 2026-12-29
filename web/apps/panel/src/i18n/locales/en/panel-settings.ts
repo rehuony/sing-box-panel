@@ -6,6 +6,7 @@ export const panelSettings = {
   credentialsChanged: 'Account updated; sign in again',
 
   title: 'Panel settings', security: 'Service & security', nodes: 'Nodes & subscriptions', appearance: 'Usage & appearance',
+  general: 'General', maintenance: 'Maintenance',
   access: 'Service access', account: 'Administrator', updates: 'Version updates', appearanceGroup: 'Appearance',
   listenHost: 'Listen address', listenPort: 'Listen port', origin: 'Access origin', originHelp: 'Enter the full origin, such as https://panel.example.com.',
   github: 'GitHub Token', githubHelp: 'Optional credential for official GitHub release requests. Authenticated requests can have higher rate limits; the response headers are authoritative. Leave blank to retain the current credential.',

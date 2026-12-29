@@ -38,12 +38,13 @@ const (
 // reporter sends the node's state, runtime history and metrics over one
 // session.
 type reporter struct {
-	node     *service.Node
-	database *store.Store
-	sampler  *host.Sampler
-	dataDir  string
-	send     func(*nodeapi.ConnectRequest) error
-	interval chan time.Duration
+	probeCursor int
+	node        *service.Node
+	database    *store.Store
+	sampler     *host.Sampler
+	dataDir     string
+	send        func(*nodeapi.ConnectRequest) error
+	interval    chan time.Duration
 	// updates holds the node's last update attempt, if it can update.
 	updates *updates
 

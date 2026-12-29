@@ -110,6 +110,12 @@ func configurationProblem(code string, err error) problemDetails {
 		return problemDetails{http.StatusUnprocessableEntity, "configuration_schema_validation_failed", "Configuration schema validation failed", err.Error()}
 	case errors.Is(err, subscription.ErrNetworkTagTaken):
 		return problemDetails{http.StatusUnprocessableEntity, "network_tag_taken", "Configuration uses a network tag", "Rename the inbounds, outbounds and rule sets whose tags start with sbp:, which the node network adds."}
+	case errors.Is(err, subscription.ErrNetworkNodeUnavailable):
+		return problemDetails{http.StatusConflict, "network_node_unavailable", "Network node unavailable", err.Error()}
+	case errors.Is(err, subscription.ErrRuleListUnavailable):
+		return problemDetails{http.StatusConflict, "rule_list_unavailable", "Rule list unavailable", "Refresh the required remote lists before applying these rules."}
+	case errors.Is(err, subscription.ErrNetworkResolver):
+		return problemDetails{http.StatusUnprocessableEntity, "network_resolver_required", "DNS resolver required", err.Error()}
 	case errors.Is(err, subscription.ErrNetworkConfigurationTooLarge):
 		return problemDetails{http.StatusUnprocessableEntity, "network_configuration_too_large", "Network rules too large", "The configuration with the rule sets this node routes is too large; send fewer or smaller rule sets through it."}
 	default:

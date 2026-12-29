@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"slices"
 	"strings"
 
@@ -26,6 +28,17 @@ const (
 	outputMark = 0x53425002
 	resetMark  = 0x53425003
 )
+
+// ProbeMark bypasses an active host TUN for the agent's temporary
+// sing-box link checks, just like DirectDialer for raw TCP probes.
+func ProbeMark() int {
+	if os.Getenv("SING_BOX_SYSTEMD_SCOPE") == "system" {
+		if _, err := net.InterfaceByName(Interface); err == nil {
+			return outputMark
+		}
+	}
+	return 0
+}
 
 // Compose operates only on the applied bytes, just before sing-box check
 // or run. No TUN, global routing changes, or DNS settings are persisted in
@@ -101,7 +114,7 @@ func Compose(base []byte, version string, enabled bool) ([]byte, error) {
 	// A DNS request must not fall through to the graph's catch-all proxy.
 	// Sniffing before ordinary routing also works for a direct-only graph.
 	prefix := []any{map[string]any{"inbound": HostTag, "port": 53, "action": "hijack-dns"}}
-	if len(rules) == 0 || !managedSniff(rules[0]) {
+	if !slices.ContainsFunc(rules, managedSniff) {
 		prefix = append(prefix, map[string]any{"inbound": HostTag, "action": "sniff"})
 	}
 	route["rules"] = append(prefix, rules...)

@@ -59,6 +59,11 @@ func (manager *Manager) Restart(ctx context.Context, bundle AppliedBundle) error
 	if blocked {
 		return ErrClosed
 	}
+	// Recheck immediately before replacement, including rollback and
+	// recovery paths that can reuse an earlier startup check.
+	if err := manager.checkListeners(ctx, prepared.StartupConfig); err != nil {
+		return err
+	}
 	if err := manager.stopLocked(ctx); err != nil {
 		return err
 	}
