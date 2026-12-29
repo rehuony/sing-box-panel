@@ -121,6 +121,7 @@ export function TopologyCanvas({
   onNavigate: () => void;
 }) {
   const { optionsStore } = useReactFlowStoreApi();
+  const [middleDown, setMiddleDown] = useState(false);
   const [moving, setMoving] = useState<Positions | null>(null);
   const [layout, setLayout] = useState(positions);
   const [origin, setOrigin] = useState<Positions | null>(null);
@@ -168,9 +169,28 @@ export function TopologyCanvas({
     return () => cancelAnimationFrame(frameID);
   }, [origin, positions]);
 
+  // Register before D3 captures mouseup on window. A press without movement
+  // never starts a React Flow drag, so it has no onMoveEnd.
+  useEffect(() => {
+    const release = () => setMiddleDown(false);
+    const up = (event: MouseEvent) => {
+      if (event.button === 1) release();
+    };
+    window.addEventListener('mouseup', up, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('mouseup', up, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
+
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !(draggingRef.current || wiringRef.current || selectingBoxRef.current)) return;
+      if (event.key !== 'Escape') return;
+      setMiddleDown(false);
+      if (!(draggingRef.current || wiringRef.current || selectingBoxRef.current)) return;
       event.preventDefault();
       canceledRef.current = true;
       setMoving(null);
@@ -187,7 +207,7 @@ export function TopologyCanvas({
   return (
     <ReactFlow<PlaceNode, RouteEdge>
       autoPanOnNodeFocus={false}
-      className={cn('topology-flow', panning && 'topology-hand')}
+      className={cn('topology-flow', (panning || middleDown) && 'topology-hand')}
       connectionDragThreshold={4}
       connectionLineComponent={ConnectionPreview}
       connectionRadius={12}
@@ -221,6 +241,9 @@ export function TopologyCanvas({
         canceledRef.current = false;
         wiringRef.current = true;
         if (nodeId) onStart(nodeId);
+      }}
+      onMouseDownCapture={(event) => {
+        if (!panning && event.button === 1) setMiddleDown(true);
       }}
       onMove={(_, viewport) => onMove(viewport)}
       onMoveStart={(event) => {

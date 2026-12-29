@@ -14,9 +14,15 @@ function pasteKeys(): string {
  * paste; nothing is marked wrong, since nothing is.
  */
 export function pasteFromClipboard(take: (text: string) => void, field: HTMLElement | null) {
+  if (!field) return;
   const reading = navigator.clipboard?.readText() ?? Promise.reject(new Error('clipboard unavailable'));
-  reading.then(take, () => {
-    field?.focus();
+  // A permission prompt can outlive the field or finish while the form is saving.
+  const available = () => field.isConnected && !field.closest('[inert]');
+  reading.then((text) => {
+    if (available()) take(text);
+  }, () => {
+    if (!available()) return;
+    field.focus();
     toast.add({
       title: i18n.t('subscriptions.sources.content.clipboardUnavailable'),
       description: i18n.t('subscriptions.sources.content.pasteWithKeys', { keys: pasteKeys() }),

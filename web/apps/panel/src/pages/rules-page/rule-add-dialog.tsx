@@ -25,7 +25,7 @@ const PLAIN_KINDS: readonly PlainKind[] = ['auto', 'domain', 'domain_suffix', 'd
 
 /** What each choice looks like typed, shown while the field is empty. */
 const EXAMPLES: Record<PlainKind, string> = {
-  auto: 'example.com\nDOMAIN-KEYWORD,tracker\n203.0.113.0/24\ngeosite:netflix',
+  auto: 'example.com\nDOMAIN-KEYWORD,tracker\n203.0.113.0/24\ngeosite:netflix\nhttps://example.org/list',
   domain: 'example.com\napi.example.com',
   domain_suffix: 'example.com\nexample.org',
   domain_keyword: 'tracker\nanalytics',
@@ -129,23 +129,20 @@ const fieldTheme = EditorView.theme({
  * A line that does not read is selected and the dialog stays open; lines the
  * set has are skipped.
  */
-export function RuleAddDialog({ current, label, listsOnly = false, onAdd }: {
+export function RuleAddDialog({ current, onAdd, onOpenChange, open }: {
   /** The lines the set holds. */
   current: readonly RuleLine[];
-  /** The action's label and the dialog's title. */
-  label: string;
-  /** Whether only lists are added, as to the set's sources. */
-  listsOnly?: boolean;
   onAdd: (lines: RuleLine[]) => void;
+  onOpenChange: (open: boolean) => void;
+  open: boolean;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const label = t('rules.entries.addLabel');
   const [text, setText] = useState('');
-  const [choice, setChoice] = useState<PlainKind>('auto');
+  const [plain, setPlain] = useState<PlainKind>('auto');
   const editorRef = useRef<EditorView | null>(null);
-  const plain = listsOnly ? 'list' : choice;
   const held = useMemo(() => new Set(current.map(lineKey)), [current]);
-  const typed = useMemo(() => readTyped(text, plain, held, listsOnly), [held, listsOnly, plain, text]);
+  const typed = useMemo(() => readTyped(text, plain, held), [held, plain, text]);
   const count = typed.reduce((sum, line) => sum + line.lines.length, 0);
   const written = typed.filter(line => line.state !== 'blank').length;
   const unread = typed.filter(line => line.state === 'unread').length;
@@ -168,12 +165,10 @@ export function RuleAddDialog({ current, label, listsOnly = false, onAdd }: {
     }
     const skipped = typed.reduce((sum, line) => sum + line.repeats, 0);
     onAdd(lines);
-    toast.add({
-      title: skipped > 0 ? t('rules.addLines.addedSkipped', { count: lines.length, skipped }) : t('rules.entries.added', { count: lines.length }),
-      type: 'success',
-    });
+    if (skipped > 0) toast.add({ title: t('rules.addLines.addedSkipped', { count: lines.length, skipped }), type: 'info' });
     setText('');
-    setOpen(false);
+    setPlain('auto');
+    onOpenChange(false);
   }
 
   const submitRef = useRef(submit);
@@ -190,19 +185,28 @@ export function RuleAddDialog({ current, label, listsOnly = false, onAdd }: {
     return [
       ruleText,
       Prec.highest(fieldTheme),
-      placeholder(exampleRows(examples.split('\n'), readTyped(examples, plain, new Set(), listsOnly).map(reading))),
+      placeholder(exampleRows(examples.split('\n'), readTyped(examples, plain, new Set()).map(reading))),
       EditorView.contentAttributes.of({ 'aria-placeholder': examples }),
       Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => {
         submitRef.current();
         return true;
       } }])),
-      lineMarks(value => readTyped(value, plain, held, listsOnly), reading),
+      lineMarks(value => readTyped(value, plain, held), reading),
     ];
-  }, [held, listsOnly, plain, t]);
+  }, [held, plain, t]);
 
   return (
-    <Dialog onOpenChange={setOpen} open={open}>
-      <DialogTrigger render={<StripAction icon={<Plus aria-hidden='true' data-icon='inline-start' />} label={label} />} />
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogTrigger
+        render={(
+          <StripAction
+            className='@max-[30rem]/pane:w-(--control-height-sm) @max-[30rem]/pane:px-0'
+            icon={<Plus aria-hidden='true' data-icon='inline-start' />}
+            label={label}
+            labelClassName='@max-[30rem]/pane:sr-only'
+          />
+        )}
+      />
       <DialogContent className='gap-4 [--dialog-inset:1.25rem]' initialFocus={() => editorRef.current?.contentDOM ?? true} size='wide'>
         <DialogHeader>
           <DialogTitle>{label}</DialogTitle>
@@ -210,24 +214,20 @@ export function RuleAddDialog({ current, label, listsOnly = false, onAdd }: {
         <div className='min-w-0 overflow-hidden rounded-[var(--radius-control)] border border-input transition-colors focus-within:border-[var(--color-border-strong)]'>
           <div className='flex min-h-9 items-center gap-3 border-b border-border bg-[var(--color-surface-raised)] ps-1 pe-3 text-xs text-[var(--color-text-faint)]'>
             <div className='flex w-23 flex-none'>
-              {listsOnly
-                ? <span className='ps-2'>{t('rules.entries.head.kind')}</span>
-                : (
-                    <SelectField<PlainKind>
-                      aria-label={t('rules.addLines.kind')}
-                      className='h-(--control-height-xs) max-w-full gap-1.5 px-2 text-xs font-medium text-foreground md:text-xs'
-                      items={PLAIN_KINDS.map(value => ({
-                        value,
-                        label: t(`rules.addLines.plain.${value}`),
-                        detail: t(`rules.addLines.plainDetail.${value}`),
-                      }))}
-                      onValueChange={setChoice}
-                      value={choice}
-                      variant='flat'
-                    />
-                  )}
+              <SelectField<PlainKind>
+                aria-label={t('rules.addLines.kind')}
+                className='h-(--control-height-xs) max-w-full gap-1.5 px-2 text-xs font-medium text-foreground md:text-xs'
+                items={PLAIN_KINDS.map(value => ({
+                  value,
+                  label: t(`rules.addLines.plain.${value}`),
+                  detail: t(`rules.addLines.plainDetail.${value}`),
+                }))}
+                onValueChange={setPlain}
+                value={plain}
+                variant='flat'
+              />
             </div>
-            <span className='truncate'>{listsOnly ? t('rules.sources.head.source') : t('rules.entries.head.value')}</span>
+            <span className='truncate'>{t('rules.entries.head.value')}</span>
             <span className='ms-auto flex flex-none gap-3 tabular-nums'>
               {written > 0 ? <span>{t('rules.addLines.lines', { count: written })}</span> : null}
               {unread > 0 ? <span className='text-[var(--color-danger-text)]'>{t('rules.addLines.unreadCount', { count: unread })}</span> : null}
@@ -238,7 +238,7 @@ export function RuleAddDialog({ current, label, listsOnly = false, onAdd }: {
           </div>
         </div>
         <DialogFooter className='mt-0'>
-          <Button onClick={() => setOpen(false)} type='button' variant='outline'>{t('common.cancel')}</Button>
+          <Button onClick={() => onOpenChange(false)} type='button' variant='outline'>{t('common.cancel')}</Button>
           <Button aria-keyshortcuts='Meta+Enter' onClick={submit} type='button'>
             {count > 0 ? t('rules.addLines.action', { count }) : t('rules.entries.add')}
           </Button>

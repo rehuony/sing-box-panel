@@ -1,21 +1,20 @@
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Slider } from '@shared/components/ui/slider';
-import { Check, Languages, RefreshCw, RotateCcw } from 'lucide-react';
+import { Check, Languages, RefreshCw } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@shared/components/ui/toggle-group';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 
 import type { PanelSettingsView } from '@/api/api-client';
 
+import { THEME_PRESETS } from '@/theme/appearance';
 import { IconAction } from '@/components/icon-action';
-import { StripAction } from '@/components/title-strip';
 import { FormActions } from '@/components/form-actions';
 import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { usePanelSettings } from '@/stores/panel-settings.store';
 import { settingsLayout } from '@/components/settings-navigation';
-import { DEFAULT_APPEARANCE, THEME_PRESETS } from '@/theme/appearance';
 import { ReadOnlySetting, SettingsCard, SettingsCardState, SettingsField } from '@/components/settings-field';
 
 import { ThemeChoices } from './theme-choices';
@@ -131,17 +130,7 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
         )}
 
         {section === 'appearance' && (
-          <SettingsCard
-            picker={picker}
-            actions={(
-              <StripAction
-                icon={<RotateCcw aria-hidden='true' data-icon='inline-start' />}
-                label={t('panelSettings.reset')}
-                onClick={() => appearance({ color: DEFAULT_APPEARANCE.color, radius: DEFAULT_APPEARANCE.radius })}
-              />
-            )}
-            title={t('panelSettings.appearanceGroup')}
-          >
+          <SettingsCard picker={picker} title={t('panelSettings.appearanceGroup')}>
             <SettingsField {...field('theme')} help={t('panelSettings.themeHelp')} label={t('panelSettings.theme')} stacked>
               <ThemeChoices value={preferences.appearance.theme} onChange={theme => appearance({ theme })} />
             </SettingsField>

@@ -9,9 +9,9 @@ const sections = [
   { id: 'appearance', label: 'appearanceGroup', heading: 'general', icon: Palette, fields: ['theme', 'accent-color', 'radius', 'language'] },
   { id: 'service', label: 'access', icon: Server, fields: ['listen-host', 'listen-port', 'origin', 'base-path'] },
   { id: 'account', label: 'account', icon: UserRound, fields: ['admin-email', 'new-password'] },
-  { id: 'retention', label: 'retention', heading: 'maintenance', icon: Database, fields: ['sample-retention', 'runtime-history-retention', 'core-log-retention', 'core-log-max-files', 'core-log-size'] },
+  { id: 'updates', label: 'updates', heading: 'maintenance', icon: CircleArrowUp, fields: ['github-token', 'catalog-refresh-interval'] },
+  { id: 'retention', label: 'retention', icon: Database, fields: ['sample-retention', 'runtime-history-retention', 'core-log-retention', 'core-log-max-files', 'core-log-size'] },
   { id: 'backup', label: 'backup', icon: DatabaseBackup, fields: ['backup-interval', 'backup-keep'] },
-  { id: 'updates', label: 'updates', icon: CircleArrowUp, fields: ['github-token', 'catalog-refresh-interval'] },
 ];
 
 export function useSettingsNavigation(changed: ReadonlySet<string>, invalidField: string | null) {

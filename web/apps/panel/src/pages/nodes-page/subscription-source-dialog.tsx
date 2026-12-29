@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { FormEvent, ReactNode } from 'react';
 
-import { Trash2 } from 'lucide-react';
+import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Button } from '@shared/components/ui/button';
@@ -9,8 +9,13 @@ import { toast } from '@shared/components/ui/toast-manager';
 import { formatShortDateTime } from '@shared/lib/format-time';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ListFilter, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@shared/components/ui/alert-dialog';
 
 import type {
   SubscriptionSource,
@@ -28,16 +33,18 @@ import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeRequestError } from '@/components/error-notice';
 
+import type { SourceMethod } from './source-input';
 import type { ReadIssue } from './source-read-issue';
 import type { SourceContent } from './source-content';
 
-import { webURL } from './source-content';
-import { SourceInput } from './source-input';
 import { SourceRuleInput } from './source-rule-input';
 import { useIntervalLabel } from './use-interval-label';
 import { SourceNodeSummary } from './source-node-summary';
 import { SourceContentField } from './source-content-field';
-import { parseReason, requestReason } from './source-read-issue';
+import { SourceInput, SourceMethods } from './source-input';
+import { pastedContent, readContentFile, webURL } from './source-content';
+import { MAX_SOURCE_NAME_BYTES, suggestedSourceName } from './source-name';
+import { canParseAsContent, parseReason, requestReason } from './source-read-issue';
 import { contentProtocols, formatChoiceLabel, SOURCE_FORMATS } from './source-format';
 
 /** What the dialog does: add a source, or edit one's settings and a file source's content together. */
@@ -48,7 +55,7 @@ export type SourceDialogMode
 /** How long typing rests before the preview reads the content again. */
 const PREVIEW_DELAY_MS = 500;
 const INTERVALS = [0, 15, 60, 360, 720, 1440];
-const fieldLabel = 'text-sm';
+const groupTitle = 'flex items-center gap-2 text-sm font-medium after:ms-1 after:h-px after:flex-1 after:bg-border [&>svg]:size-4 [&>svg]:text-muted-foreground';
 /** A refused rule's path in a problem's fields, such as `filter.include[2]`; a whole list has no index. */
 const RULE_PATH = /^filter\.(include|exclude)(?:\[(\d+)\])?$/;
 
@@ -58,6 +65,8 @@ interface Draft {
   refresh: number;
   exclude: string[];
   include: string[];
+  method: SourceMethod;
+  pasted: SourceContent | null;
   /** New content for a file source; null keeps what the source holds. */
   content: SourceContent | null;
   format: SubscriptionSourceFormatChoice;
@@ -74,8 +83,10 @@ interface PreviewResult {
 
 function initialDraft(source: SubscriptionSource | undefined): Draft {
   return {
+    method: source?.kind ?? 'url',
     name: source?.name ?? '',
     url: source?.url ?? '',
+    pasted: null,
     refresh: source?.refresh_minutes ?? 360,
     format: source?.format ?? 'auto',
     include: source?.filter.include ?? [],
@@ -112,33 +123,16 @@ function describeSourceError(error: unknown, filter: SubscriptionSourceFilter, t
   });
 }
 
-/** A name for a source the user has not named: its link's host or its file's name. */
-function suggestedName(url: string, content: SourceContent | null, t: TFunction): string {
-  if (content) return content.origin.kind === 'file' ? content.origin.name.replace(/\.[^.]+$/, '') : t('subscriptions.sources.pastedName');
-  try {
-    return new URL(url).hostname.replace(/^(?:sub|subs|subscribe|www|api)\./i, '');
-  } catch {
-    return '';
-  }
-}
-
-/** One row of the form: the label column with its optional help, then what fills the rest; stacked below 520px. */
-function FieldRow({ children, help, helpLabel, htmlFor, label, labelId }: {
+function FieldRow({ children, htmlFor, label, labelId }: {
   children: ReactNode;
-  help?: string;
-  /** Names the help when it covers more than this row. */
-  helpLabel?: string;
   htmlFor?: string;
   label: string;
   labelId?: string;
 }) {
   return (
     <div className='grid min-w-0 grid-cols-[7rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1.5 max-[520px]:grid-cols-1'>
-      <div className='flex min-h-(--control-height) items-center gap-1'>
-        {htmlFor
-          ? <label className={fieldLabel} htmlFor={htmlFor} id={labelId}>{label}</label>
-          : <span className={fieldLabel} id={labelId}>{label}</span>}
-        {help ? <InfoTooltip label={helpLabel ?? label}>{help}</InfoTooltip> : null}
+      <div className='flex min-h-(--control-height) items-center max-[520px]:min-h-5'>
+        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span id={labelId}>{label}</span>}
       </div>
       <div className='flex min-w-0 flex-col gap-2 *:data-[slot=select-trigger]:w-full'>{children}</div>
     </div>
@@ -155,10 +149,12 @@ function FieldRow({ children, help, helpLabel, htmlFor, label, labelId }: {
  * closes, its field marked until it is edited. An edited source's footer
  * starts with its delete, which the panel confirms.
  */
-export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
+export function SubscriptionSourceDialog({ mode, onClose, onDelete, onRefresh, sources }: {
   mode: SourceDialogMode;
   onClose: () => void;
   onDelete?: (source: SubscriptionSource) => void;
+  onRefresh: (source: SubscriptionSource) => void;
+  sources: readonly SubscriptionSource[];
 }) {
   const { i18n, t } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language ?? 'en';
@@ -182,10 +178,29 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
   const { clear: clearProblem, invalid, report } = useDialogProblem<Field>();
   // The version an edit was read at; a stale save reads the source again and keeps the draft.
   const [version, setVersion] = useState(source?.updated_at ?? '');
-  // A new source is a file source once its field holds content, and a URL source otherwise.
-  const kind = source?.kind ?? (draft.content ? 'file' : 'url');
-  const takesContent = kind === 'file';
+  // Keep each input across method changes. Only the active one can name, preview or save the source.
+  const { method, format } = draft;
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [fileFailure, setFileFailure] = useState<string | null>(null);
+  const [replacement, setReplacement] = useState<SourceContent | null>(null);
+  const failedFile = method === 'file' && !pendingFile ? fileFailure : null;
+  const input = method === 'url' ? 'url' : 'content';
+  const kind = method === 'url' ? 'url' : 'file';
+  const url = kind === 'url' ? draft.url.trim() : '';
+  const content = method === 'url' ? null : method === 'paste' ? draft.pasted : draft.content;
+  const refreshDeferred = source?.kind === 'url' && (url !== source.url || format !== source.format);
+  const notice = refreshDeferred
+    ? t('subscriptions.sources.nextRefresh')
+    : source?.kind === 'file' && !content && format !== source.format ? t('subscriptions.sources.nextReplacement') : undefined;
   const sourceRef = useRef<HTMLInputElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const fields = fieldsRef.current;
+    if (!fields) return;
+    fields.scrollTop = 0;
+    // A direct paste replaces the focused URL input. Keep arrow navigation on the method list otherwise.
+    if (method === 'paste' && document.activeElement === document.body) fields.querySelector('textarea')?.focus();
+  }, [method]);
   const [formatOpen, setFormatOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const dirty = draft.name !== baseline.name
@@ -194,35 +209,70 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
     || draft.format !== baseline.format
     || draft.include.join('\n') !== baseline.include.join('\n')
     || draft.exclude.join('\n') !== baseline.exclude.join('\n')
+    || draft.pasted !== null
     || draft.content !== null;
-  useUnsavedChanges(dirty, onClose);
 
   function update(patch: Partial<Draft>) {
+    if ('method' in patch || 'content' in patch) setPendingFile(null);
+    if ('content' in patch) setFileFailure(null);
     setDraft(current => ({ ...current, ...patch }));
     clearProblem();
   }
+
+  function chooseFile(file: File) {
+    update({ method: 'file' });
+    setPendingFile(file);
+  }
+
+  function changeContent(next: SourceContent | null) {
+    // Editing a saved file replaces its content without changing the source kind.
+    if (source || next?.origin.kind === 'file') update({ content: next });
+    else if (method !== 'paste' && next && draft.pasted && next.text !== draft.pasted.text) setReplacement(next);
+    else if (next || method === 'paste') update({ method: 'paste', pasted: next });
+    else update({ content: null });
+  }
+
+  // A late file read must not replace a newer selection or switch back from another method.
+  const finishRead = useEffectEvent((result: SourceContent | string) => {
+    if (typeof result === 'string') {
+      setPendingFile(null);
+      setFileFailure(result);
+    } else {
+      changeContent(result);
+    }
+  });
+  useEffect(() => {
+    if (!pendingFile) return;
+    let cancelled = false;
+    void readContentFile(pendingFile, t).then((result) => {
+      if (!cancelled) finishRead(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingFile, t]);
 
   const filter = useMemo<SubscriptionSourceFilter>(
     () => ({ include: draft.include, exclude: draft.exclude }),
     [draft.exclude, draft.include],
   );
-  const url = draft.url.trim();
-  const format = draft.format;
-  const content = takesContent ? draft.content : null;
-  // The preview reads what saving would read: the URL or content given here, or the stored content.
+  // A format change only applies to new content. Preview the pool's current format for stored content.
   const request = useMemo<SubscriptionSourcePreviewRequest | null>(() => {
+    if (pendingFile || failedFile) return null;
     if (content) return { content: content.text, filter, format };
     if (!source) return kind === 'url' && webURL(url) ? { filter, format, url } : null;
     if (kind === 'url' && url !== source.url) return webURL(url) ? { filter, format, url } : null;
-    return { filter, format, source_id: source.id };
-  }, [content, filter, format, kind, source, url]);
+    return { filter, source_id: source.id };
+  }, [content, failedFile, filter, format, kind, pendingFile, source, url]);
   const [result, setResult] = useState<PreviewResult | null>(null);
   useEffect(() => {
     if (request === null) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       client.previewSubscriptionSource(request, controller.signal)
-        .then(preview => setResult({ request, preview }))
+        .then((preview) => {
+          if (!controller.signal.aborted) setResult({ request, preview });
+        })
         .catch((error: unknown) => {
           if (!controller.signal.aborted) setResult({ error, request });
         });
@@ -239,18 +289,28 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
   const refusedRules = (list: RuleProblem['list']) => refused.flatMap(problem => problem.list === list && problem.index !== undefined ? [problem.index] : []);
   // Why what was given cannot be read: a refused filter rule, a failed request or fetch, or unreadable content.
   let issue: ReadIssue | null = null;
-  if (current?.error !== undefined) {
+  if (failedFile) {
+    const previous = content?.origin.kind === 'file'
+      ? content.origin.name
+      : content ? t('subscriptions.sources.content.pasted') : source ? t('subscriptions.sources.content.current') : null;
+    issue = previous
+      ? { text: t('subscriptions.sources.fileKept', { failure: failedFile, name: previous }), action: 'keep' }
+      : { text: failedFile };
+  } else if (current?.error !== undefined) {
     issue = refused.length > 0
       ? { text: describeSourceError(current.error, filter, t) }
       : requestReason(current.error, t);
   } else if (current?.preview?.error) {
     issue = parseReason(current.preview.error, format, t);
   }
-  const suggestion = suggestedName(url, content, t);
+  const suggestion = useMemo(
+    () => suggestedSourceName(url, content, t, sources, source?.id),
+    [url, content, t, sources, source?.id],
+  );
+  const name = draft.name.trim() || suggestion;
 
   const save = useMutation({
     mutationFn: async () => {
-      const name = draft.name.trim() || suggestion;
       const location = kind === 'url' ? { refresh_minutes: draft.refresh, url } : {};
       if (source) {
         const changes = { filter, format, name, ...location, ...(content ? { content: content.text } : {}) };
@@ -258,12 +318,29 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
       }
       return client.createSubscriptionSource({ filter, format, kind, name, ...(kind === 'url' ? location : { content: content?.text ?? '' }) });
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       void cache.invalidateQueries({ queryKey: ['sources'] });
-      toast.add({ title: t('subscriptions.sources.saved'), type: 'success' });
+      const toastID = toast.add({
+        title: t('subscriptions.sources.saved'),
+        type: 'success',
+        description: refreshDeferred && !saved.refresh_minutes ? t('subscriptions.sources.manualRefresh') : undefined,
+        actionProps: refreshDeferred
+          ? {
+              children: t('subscriptions.sources.refreshNow'),
+              onClick: () => {
+                toast.close(toastID);
+                onRefresh(saved);
+              },
+            }
+          : undefined,
+      });
       onClose();
     },
     onError: (error) => {
+      if (error instanceof ApiRequestError && error.code === 'subscription_resource_exists') {
+        report(t('subscriptions.sources.validation.nameTaken'), { field: 'name' });
+        return;
+      }
       if (error instanceof ApiRequestError && error.status === 412 && source) {
         report(t('subscriptions.sources.stale'), { description: t('subscriptions.sources.staleDetail'), type: 'warning' });
         void client.getSubscriptionSource(source.id).then(fresh => setVersion(fresh.updated_at)).catch(() => undefined);
@@ -272,27 +349,37 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
       report(t('subscriptions.sources.saveFailed'), { description: describeSourceError(error, filter, t) });
     },
   });
+  useUnsavedChanges(dirty || save.isPending, onClose, save.isPending);
+  // A server-side conflict arrives while the fieldset is still disabled.
+  const nameInvalid = invalid('name');
+  useLayoutEffect(() => {
+    if (nameInvalid && !save.isPending) document.getElementById(ids.name)?.focus();
+  }, [ids.name, nameInvalid, save.isPending]);
 
   /** Says why the form cannot be saved and focuses the field at fault, if one is. */
   function refuse(text: string, field?: Field) {
     report(text, { field });
-    const target = field ?? (takesContent ? 'content' : 'url');
-    // The content field is named by its row's label, which holds the content row's id.
-    const element = target === 'content' ? document.querySelector<HTMLElement>(`[aria-labelledby="${ids.content}"]`) : document.getElementById(ids[target]);
+    const target = field ?? (kind === 'file' ? 'content' : 'url');
+    const element = target === 'content' && method === 'file'
+      ? document.querySelector<HTMLElement>(`[aria-labelledby="${ids.content}"]`)
+      : document.getElementById(ids[target]);
     element?.focus();
   }
 
+  // The preview already explains a blocked read. Stored content is checked on the server.
+  const saveBlocked = save.isPending || !!pendingFile || !!failedFile
+    || (request !== null && request.source_id === undefined && (!current || !!issue));
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (save.isPending) return;
-    if (!source && !content && url === '') return refuse(t('subscriptions.sources.validation.source'), 'url');
-    if (kind === 'url' && !webURL(url)) return refuse(t('subscriptions.sources.validation.url'), 'url');
-    if (!draft.name.trim() && !suggestion) return refuse(t('subscriptions.sources.validation.name'), 'name');
-    // What was given here is read before it is saved; a source's stored content is the server's to check.
-    if (request !== null && request.source_id === undefined) {
-      if (current === null) return refuse(t('subscriptions.sources.saveWaiting'));
-      if (issue) return refuse(t('subscriptions.sources.saveBlocked'));
+    if (saveBlocked || replacement) return;
+    if (!source && kind === 'file' && !content) {
+      return refuse(t(method === 'paste' ? 'subscriptions.sources.validation.paste' : 'subscriptions.sources.validation.file'), 'content');
     }
+    if (kind === 'url' && !url) return refuse(t('subscriptions.sources.validation.source'), 'url');
+    if (kind === 'url' && !webURL(url)) return refuse(t('subscriptions.sources.validation.url'), 'url');
+    if (!name) return refuse(t('subscriptions.sources.validation.name'), 'name');
+    if (new TextEncoder().encode(name).length > MAX_SOURCE_NAME_BYTES) return refuse(t('subscriptions.sources.validation.nameTooLong'), 'name');
     save.mutate();
   }
 
@@ -305,35 +392,93 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
       ].filter(Boolean).join(' · ')
     : '';
 
+  const preview = (
+    <SourceNodeSummary
+      issue={issue}
+      labelId={ids.nodes}
+      loading={pendingFile !== null || (request !== null && current === null)}
+      notice={notice}
+      onParseAsContent={!source && request?.url && canParseAsContent(current?.error, current?.preview)
+        ? () => {
+            const next = pastedContent(draft.url, t);
+            if (typeof next === 'string') return refuse(next, 'url');
+            changeContent(next);
+          }
+        : undefined}
+      onAction={(action) => {
+        if (action === 'keep') {
+          setFileFailure(null);
+          clearProblem();
+          return;
+        }
+        if (action === 'format') {
+          document.getElementById(ids.format)?.focus();
+          setFormatOpen(true);
+          return;
+        }
+        setResult(null);
+        setAttempt(value => value + 1);
+      }}
+      preview={current?.preview}
+      waiting={!pendingFile && !failedFile && request === null ? t(`subscriptions.sources.preview.waiting.${method}`) : null}
+    />
+  );
+
   return (
     <Dialog open onOpenChange={(open) => {
       if (!open && !save.isPending) onClose();
     }}>
-      <DialogContent className='flex max-h-[min(48rem,calc(100dvh-2rem))] flex-col overflow-hidden' initialFocus={source ? undefined : sourceRef} size='wide'>
-        <form className='flex min-h-0 min-w-0 flex-1 flex-col gap-5' noValidate onSubmit={submit}>
-          <DialogHeader className='gap-1'>
+      <DialogContent
+        className={cn(
+          'flex max-h-[min(48rem,calc(100dvh-2rem))] flex-col overflow-hidden p-0 max-sm:[--dialog-inset:1rem] [@media(max-height:440px)]:[--dialog-inset:1rem]',
+          !source && 'sm:max-w-[min(52rem,calc(100%-2rem))]',
+        )}
+        initialFocus={source ? undefined : sourceRef}
+        showCloseButton={!save.isPending}
+        size={source ? 'wide' : 'workspace'}
+      >
+        <form className='flex min-h-0 min-w-0 flex-1 flex-col' noValidate onSubmit={submit}>
+          <DialogHeader className='flex-none gap-1 border-b px-(--dialog-inset) pt-(--dialog-inset) pb-4 [@media(max-height:440px)]:pb-3'>
             <DialogTitle className='truncate'>{source ? source.name : t('subscriptions.sources.add')}</DialogTitle>
             {source
-              ? (
-                  <DialogDescription className='truncate font-[family-name:var(--font-data)] text-xs text-[var(--color-text-secondary)]' title={summary}>
-                    {summary}
-                  </DialogDescription>
-                )
+              ? <DialogDescription className='truncate font-mono text-xs text-[var(--color-text-secondary)]' title={summary}>{summary}</DialogDescription>
               : <DialogDescription className='sr-only'>{t('subscriptions.sources.description')}</DialogDescription>}
           </DialogHeader>
-          <ScrollArea className='-mx-6 min-h-0 flex-1' contentClassName='flex flex-col px-6 py-0.5'>
-            <div className='flex min-w-0 flex-col gap-3'>
-              {kind === 'url'
-                ? (
-                    // The link and how often it is fetched share one row; a new source shows the interval for a link.
-                    <FieldRow htmlFor={ids.url} label={t(source ? 'subscriptions.sources.field.url' : 'subscriptions.sources.field.source')}>
-                      <div className='flex min-w-0 flex-wrap gap-2'>
+          <div className='flex min-h-0 flex-1 max-md:flex-col' inert={save.isPending}>
+            <fieldset className='contents' disabled={save.isPending}>
+              {!source && <SourceMethods value={method} onChange={method => update({ method })} />}
+              <ScrollArea
+                className='min-w-0 flex-1'
+                contentClassName='flex flex-col gap-3 px-(--dialog-inset) py-5 max-sm:py-4 [@media(max-height:440px)]:py-2'
+                viewportRef={fieldsRef}
+              >
+                <h3 className={cn(groupTitle, '[@media(max-height:440px)]:sr-only')}>
+                  <SlidersHorizontal aria-hidden='true' />
+                  {t('subscriptions.sources.settings')}
+                </h3>
+                {method === 'file'
+                  ? (
+                      <FieldRow label={t(source ? 'subscriptions.sources.field.content' : 'subscriptions.sources.kind.file')} labelId={ids.content}>
+                        <SourceContentField
+                          current={source}
+                          invalid={!!failedFile || invalid('content')}
+                          labelId={ids.content}
+                          onChange={changeContent}
+                          onError={text => report(text, { field: 'content' })}
+                          onFile={chooseFile}
+                          protocols={storedProtocols}
+                          value={draft.content}
+                        />
+                      </FieldRow>
+                    )
+                  : (
+                      <FieldRow htmlFor={ids[input]} label={t(source ? 'subscriptions.sources.field.url' : method === 'paste' ? 'subscriptions.sources.field.content' : 'subscriptions.sources.field.source')}>
                         {source
                           ? (
                               <Input
                                 aria-invalid={invalid('url')}
                                 autoComplete='off'
-                                className='min-w-48 flex-1 font-[family-name:var(--font-data)]'
+                                className='font-mono'
                                 id={ids.url}
                                 maxLength={4096}
                                 onChange={event => update({ url: event.target.value })}
@@ -344,114 +489,89 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
                               />
                             )
                           : (
-                              <div className='min-w-48 flex-1'>
-                                <SourceInput
-                                  id={ids.url}
-                                  inputRef={sourceRef}
-                                  invalid={invalid('url')}
-                                  onContent={next => update({ content: next, url: '' })}
-                                  onError={text => report(text, { field: 'url' })}
-                                  onURL={next => update({ url: next })}
-                                  url={draft.url}
-                                />
-                              </div>
-                            )}
-                        {source || webURL(url)
-                          ? (
-                              <SelectField<number>
-                                aria-label={t('subscriptions.sources.field.refresh')}
-                                className='w-36 flex-none max-[520px]:w-full'
-                                id={ids.refresh}
-                                items={intervals.map(value => ({ label: intervalLabel(value), value }))}
-                                onValueChange={value => update({ refresh: value })}
-                                value={draft.refresh}
+                              <SourceInput
+                                id={ids[input]}
+                                inputRef={sourceRef}
+                                invalid={invalid(input)}
+                                method={method}
+                                onContent={changeContent}
+                                onError={text => report(text, { field: input })}
+                                onFile={chooseFile}
+                                onURL={next => update({ url: next })}
+                                pasted={draft.pasted}
+                                url={draft.url}
                               />
-                            )
-                          : null}
-                      </div>
-                    </FieldRow>
-                  )
-                : (
-                    <FieldRow label={t(source ? 'subscriptions.sources.field.content' : 'subscriptions.sources.field.source')} labelId={ids.content}>
-                      <SourceContentField
-                        current={source}
-                        invalid={invalid('content')}
-                        labelId={ids.content}
-                        onChange={next => update({ content: next })}
-                        onError={text => report(text, { field: 'content' })}
-                        protocols={storedProtocols}
-                        value={draft.content}
-                      />
-                    </FieldRow>
-                  )}
-              <FieldRow htmlFor={ids.name} label={t('subscriptions.sources.field.name')}>
-                <Input
-                  aria-invalid={invalid('name')}
-                  autoComplete='off'
-                  id={ids.name}
-                  maxLength={128}
-                  onChange={event => update({ name: event.target.value })}
-                  placeholder={suggestion || t('subscriptions.sources.namePlaceholder')}
-                  value={draft.name}
-                />
-              </FieldRow>
-              <FieldRow htmlFor={ids.format} label={t('subscriptions.sources.field.format')}>
-                <SelectField<SubscriptionSourceFormatChoice>
-                  id={ids.format}
-                  items={SOURCE_FORMATS.map(value => ({ label: formatChoiceLabel(value, t), value }))}
-                  onOpenChange={setFormatOpen}
-                  onValueChange={value => update({ format: value })}
-                  open={formatOpen}
-                  value={draft.format}
-                />
-              </FieldRow>
-              <FieldRow
-                help={t('subscriptions.sources.filterHelp')}
-                helpLabel={t('subscriptions.sources.field.filter')}
-                htmlFor={ids.include}
-                label={t('subscriptions.sources.field.include')}
-              >
-                <SourceRuleInput
-                  id={ids.include}
-                  invalidRules={refusedRules('include')}
-                  onChange={rules => update({ include: rules })}
-                  value={draft.include}
-                />
-              </FieldRow>
-              <FieldRow htmlFor={ids.exclude} label={t('subscriptions.sources.field.exclude')}>
-                <SourceRuleInput
-                  id={ids.exclude}
-                  invalidRules={refusedRules('exclude')}
-                  onChange={rules => update({ exclude: rules })}
-                  value={draft.exclude}
-                />
-              </FieldRow>
-              <FieldRow label={t('subscriptions.sources.field.nodes')} labelId={ids.nodes}>
-                <SourceNodeSummary
-                  issue={issue}
-                  labelId={ids.nodes}
-                  onAction={(action) => {
-                    if (action === 'format') {
-                      document.getElementById(ids.format)?.focus();
-                      setFormatOpen(true);
-                      return;
-                    }
-                    setResult(null);
-                    setAttempt(value => value + 1);
-                  }}
-                  loading={request !== null && current === null}
-                  preview={current?.preview}
-                  waiting={request === null}
-                />
-              </FieldRow>
-            </div>
-          </ScrollArea>
-          <DialogFooter className='flex-nowrap'>
+                            )}
+                      </FieldRow>
+                    )}
+                {method === 'url' && (
+                  <FieldRow htmlFor={ids.refresh} label={t('subscriptions.sources.field.refresh')}>
+                    <SelectField<number>
+                      id={ids.refresh}
+                      items={intervals.map(value => ({ label: intervalLabel(value), value }))}
+                      onValueChange={value => update({ refresh: value })}
+                      value={draft.refresh}
+                    />
+                  </FieldRow>
+                )}
+                <FieldRow htmlFor={ids.name} label={t('subscriptions.sources.field.name')}>
+                  <Input
+                    aria-invalid={nameInvalid}
+                    autoComplete='off'
+                    id={ids.name}
+                    onChange={event => update({ name: event.target.value })}
+                    placeholder={suggestion || t('subscriptions.sources.namePlaceholder')}
+                    value={draft.name}
+                  />
+                </FieldRow>
+                <FieldRow htmlFor={ids.format} label={t('subscriptions.sources.field.format')}>
+                  <SelectField<SubscriptionSourceFormatChoice>
+                    id={ids.format}
+                    items={SOURCE_FORMATS.map(value => ({ label: formatChoiceLabel(value, t), value }))}
+                    onOpenChange={setFormatOpen}
+                    onValueChange={value => update({ format: value })}
+                    open={formatOpen}
+                    value={draft.format}
+                  />
+                </FieldRow>
+                <h3 className={cn(groupTitle, 'mt-2')}>
+                  <ListFilter aria-hidden='true' />
+                  {t('subscriptions.sources.filters')}
+                  <InfoTooltip label={t('subscriptions.sources.field.filter')}>{t('subscriptions.sources.filterHelp')}</InfoTooltip>
+                </h3>
+                <FieldRow htmlFor={ids.include} label={t('subscriptions.sources.field.include')}>
+                  <SourceRuleInput
+                    id={ids.include}
+                    invalidRules={refusedRules('include')}
+                    onChange={rules => update({ include: rules })}
+                    value={draft.include}
+                  />
+                </FieldRow>
+                <FieldRow htmlFor={ids.exclude} label={t('subscriptions.sources.field.exclude')}>
+                  <SourceRuleInput
+                    id={ids.exclude}
+                    invalidRules={refusedRules('exclude')}
+                    onChange={rules => update({ exclude: rules })}
+                    value={draft.exclude}
+                  />
+                </FieldRow>
+                {source && <FieldRow label={t('subscriptions.sources.field.nodes')} labelId={ids.nodes}>{preview}</FieldRow>}
+              </ScrollArea>
+            </fieldset>
+          </div>
+          <DialogFooter className='mt-0 flex-none border-t px-(--dialog-inset) py-4 max-sm:py-3 max-sm:[&>button]:min-w-0 [@media(max-height:440px)]:py-2'>
+            {!source && (
+              <div className='me-3 min-w-0 flex-1 max-[560px]:me-0 max-[560px]:basis-full' inert={save.isPending}>
+                <span className='sr-only' id={ids.nodes}>{t('subscriptions.sources.field.nodes')}</span>
+                {preview}
+              </div>
+            )}
             {/* Shaped as Cancel, only its text in danger; below 520px its icon alone keeps the footer on one line. */}
             {source && onDelete
               ? (
                   <Button
                     className='me-auto text-[var(--color-danger-text)] hover:border-[var(--color-danger-border)] hover:text-[var(--color-danger-text)] max-[520px]:w-(--control-height) max-[520px]:px-0'
+                    disabled={save.isPending}
                     onClick={() => onDelete(source)}
                     type='button'
                     variant='outline'
@@ -461,11 +581,36 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete }: {
                   </Button>
                 )
               : null}
-            <Button onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
-            <Button aria-busy={save.isPending || undefined} type='submit'>{t('subscriptions.sources.save')}</Button>
+            <Button disabled={save.isPending} onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
+            <Button aria-busy={save.isPending || undefined} disabled={saveBlocked} type='submit'>
+              <span className='grid'>
+                <span className={cn('col-start-1 row-start-1', save.isPending && 'invisible')} aria-hidden={save.isPending}>{t('subscriptions.sources.save')}</span>
+                <span className={cn('col-start-1 row-start-1', !save.isPending && 'invisible')} aria-hidden={!save.isPending}>{t('common.saving')}</span>
+              </span>
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      <AlertDialog open={replacement !== null} onOpenChange={open => !open && setReplacement(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('subscriptions.sources.replaceTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptions.sources.replacePrompt')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                update({ method: 'paste', pasted: replacement });
+                setReplacement(null);
+              }}
+              variant='destructive'
+            >
+              {t('subscriptions.sources.replace')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

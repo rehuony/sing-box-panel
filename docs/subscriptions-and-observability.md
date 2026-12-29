@@ -256,12 +256,26 @@ requests never fetch upstream data. A URL the policy refuses answers 422
 `body_too_large`, `http_status_<status>` or `request_failed`, the codes
 `last_error` records.
 
-In the Web UI a new source has one field: a link typed or pasted on one line
-makes a URL source, and content pasted, dropped or read from a file makes a file
-source. Its name may stay empty, and then it is the link's host without a
-leading `sub.`, `www.` or `api.`, or the file's name. The dialog reads what was
-given before saving it, says why it cannot be read with the step that may fix
-it, choosing a format or retrying the fetch, and saves only what it could read.
+In **Add source**, choose **URL** for a subscription that the panel can refresh,
+**Paste** to edit share links or configuration text, or **File** to choose or drop
+a local file. Paste and File both create file sources. The initial URL field also
+accepts a file drop or a direct paste. Pasting content into the empty field opens
+Paste unless the text is a single HTTP or HTTPS URL. To import a single HTTP
+proxy link, use Paste or choose **Parse as node content** if reading the URL
+fails. The dialog asks before replacing a different Paste draft.
+
+Switching methods keeps each input until the dialog closes. The name, format and
+filters are shared. Only the selected input is previewed and saved. A blank name
+uses the URL host without a leading `sub.`, `subs.`, `subscribe.`, `www.` or `api.`,
+the filename without its last extension, or a default name for pasted content.
+Suggestions add a number starting at 2 when needed and fit within 128 UTF-8
+bytes, including the suffix. A typed name over that limit stays intact for editing.
+
+The preview distinguishes content with no nodes from a filter that excludes
+every node. Both can be saved. A read failure offers a format choice or a retry
+where applicable. If a replacement file cannot be read, choose another file or
+keep the previous content before saving. The dialog locks during a save and
+keeps the draft if it fails.
 
 The imported tab's rail lists every source in its saved order, without pagination; a
 new source joins the end, and dragging one saves the order with
@@ -278,9 +292,12 @@ regular expression, which matches in time linear in its input. A nonempty
 include list keeps only matching nodes, and the exclude list then removes
 matching ones. A refused rule answers 422 `subscription_source_invalid` whose
 fields map the rule's path, such as `filter.include[1]`, to its code. Only kept
-nodes enter the pool. A changed filter applies to the stored content at once, while a changed format
-applies to the next fetch unless the edit gives new content; `POST /subscription/sources/preview` shows which nodes a
-filter keeps before it is saved.
+nodes enter the pool. A changed filter applies to the stored content at once.
+`POST /subscription/sources/preview` shows which nodes the filter keeps. Editing
+a URL previews the new address, but the pool keeps the current content until
+the next successful refresh. A format change also applies on refresh or when
+file content is replaced. For URL sources, the save notification offers
+**Refresh now** for these edits. Saving alone does not request a refresh.
 
 Sources and node display names use their `updated_at` timestamp as
 their version: RFC 3339 with nanoseconds, strictly increasing for each record.
@@ -364,19 +381,35 @@ For sing-box 1.13.19 and 1.14.0 the rendered remote rule sets use
 `GET /rules/match?target=` answers the sets whose lines, lists included, match a
 domain or an address, each with its first matching line.
 
-The rules window lists the sets in their kept order, which dragging changes,
-each with its entry count; updating the lists and adding a set, from a library
-of common services, blank or from imported rule text, sit at the foot of the
-list. A set opens beside the list with its entries, each with its kind, the
-source it comes from and the other sets that hold it too, an entry another of
-its sources repeats marked; its sources, its own lines and then each list, in an
-order dragging changes; or all of it as rule text with line numbers and
-highlighting that reads classic, mihomo and domain-per-line rules as they are
-pasted, keeping a line it cannot read in place and marked. A domain or address
-typed in the search finds the sets that hold it and marks the entry. A set's way
-opens on the network's topology. The window saves the whole list at once,
-counting the unsaved changes; when the rules changed elsewhere the draft stays
-and saving again replaces them.
+The rules window shows each set with its entry count. Dragging a set saves
+the order of the saved sets immediately. A failed or conflicting reorder
+returns to the saved order and keeps local edits. At the foot of the rail
+you can update lists or create a set from the library, a blank set or rule text.
+
+Switching sets keeps the selected view. Entries shows a single source once
+above the list, or the source of each entry when several are present. Filtering
+shows the matching count alongside the total. Follow an overlap to the matching
+or covering entry in another set, or a subscription name to its row in Sources.
+Downloaded entries are read-only. To edit a custom rule value, double-click it or
+choose the pencil. Enter or leaving the field keeps a valid change in the
+current draft, preserving its type and position. Escape cancels the edit.
+
+Sources counts all configured subscriptions, including pending downloads, and
+counts custom rules as one source when present. Pick a source to see its entries
+or clear the filter to see them all. The empty Custom rules row opens Add rules.
+Entries and Sources both accept custom rules and subscription references in
+one batch. Rule definition summarises the two counts and edits only the custom
+rules and references. It shows line numbers and highlights classic, mihomo and
+domain-per-line input. An unreadable line stays marked until fixed or reverted.
+Searching across sets highlights a matching entry. Show route opens the set
+on the network topology.
+
+Save and Revert changes apply only to the open set, including its name, icon
+and source order. Each new or duplicated set stays local until saved. Deleting
+a saved set leaves it selected until you save, undo the deletion or switch
+sets. The panel builds each write from the saved list and its version, keeping
+other sets’ drafts separate. A stale save keeps the draft and reloads the list.
+Saving again applies the current set to the latest saved list.
 
 ## Subscription configuration
 

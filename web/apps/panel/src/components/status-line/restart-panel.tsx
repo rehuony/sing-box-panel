@@ -1,8 +1,5 @@
-import type { ReactNode } from 'react';
-
 import { useState } from 'react';
 import { Power } from 'lucide-react';
-import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
 import { useQueryClient } from '@tanstack/react-query';
@@ -80,7 +77,7 @@ export function RestartPanelAction() {
   );
 }
 
-/** The phone's restart in the more menu; while a restart runs it says so, as the phone line has no readout. */
+/** The phone's more menu shows restart progress in the same item. */
 export function RestartPanelMenuItem({ onSelect }: { onSelect: () => void }) {
   const { t } = useTranslation();
   const restarting = usePanelRestart(state => state.restarting);
@@ -93,35 +90,5 @@ export function RestartPanelMenuItem({ onSelect }: { onSelect: () => void }) {
       {restarting ? <Spinner aria-hidden='true' /> : <Power aria-hidden='true' />}
       {t(restarting ? 'shell.restart.running' : 'shell.restart.action')}
     </DropdownMenuItem>
-  );
-}
-
-/**
- * The readout's slot: the fleet readout, or while the panel restarts a
- * spinner and what is happening in its place. The slot is as wide as the
- * wider of the two at all times, so nothing beside it moves.
- */
-export function ReadoutSlot({ children }: { children: ReactNode }) {
-  const { t } = useTranslation();
-  const restarting = usePanelRestart(state => state.restarting);
-  const text = 'inline-flex h-(--control-height-xs) items-center gap-2 px-2 whitespace-nowrap text-muted-foreground [grid-area:1/1]';
-  return (
-    <div className='grid flex-none justify-items-end'>
-      <div className={cn('[grid-area:1/1]', restarting && 'invisible')}>{children}</div>
-      <span aria-hidden='true' className={cn(text, 'invisible')}>
-        <span className='size-3.5' />
-        {t('shell.restart.running')}
-      </span>
-      <span className={text} role='status'>
-        {restarting
-          ? (
-              <>
-                <Spinner aria-hidden='true' className='size-3.5' />
-                {t('shell.restart.running')}
-              </>
-            )
-          : null}
-      </span>
-    </div>
   );
 }

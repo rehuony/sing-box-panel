@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
-import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
 import { Spinner } from '@shared/components/ui/spinner';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@shared/components/ui/popover';
+import { ChevronDown, CircleAlert, CircleCheck, ListChecks, TriangleAlert } from 'lucide-react';
 
 import type { SubscriptionSourcePreview } from '@/api/api-client';
 
@@ -14,67 +14,87 @@ import type { ReadIssue } from './source-read-issue';
 
 import { contentLabel, contentProtocols } from './source-format';
 
-/**
- * One line saying which nodes the content holds and the filter keeps, with an
- * action that lists them in a floating panel; or why they cannot be read, in
- * danger, with the step that may fix it in the action's place. The line keeps
- * its height in every state, so the form never moves.
- */
-export function SourceNodeSummary({ issue, labelId, loading, onAction, preview, waiting }: {
+/** Node counts and a list of results, or a read error and the action that can resolve it. */
+export function SourceNodeSummary({ issue, labelId, loading, notice, onAction, onParseAsContent, preview, waiting }: {
   labelId: string;
-  waiting: boolean;
+  waiting: string | null;
   loading: boolean;
+  notice?: string;
   /** Why the content, its fetch or the filter could not be read. */
   issue: ReadIssue | null;
   onAction: (action: NonNullable<ReadIssue['action']>) => void;
+  onParseAsContent?: () => void;
   preview: SubscriptionSourcePreview | undefined;
 }) {
   const { t } = useTranslation();
   const problem = preview?.error;
+  const action = issue?.action;
+  const items = loading || waiting || action ? [] : preview?.items ?? [];
+  const kept = items.filter(item => item.kept).length;
+  let icon: ReactNode;
   let status: ReactNode;
   if (waiting) {
-    status = <span className='text-muted-foreground'>{t('subscriptions.sources.preview.waiting')}</span>;
+    icon = <ListChecks aria-hidden='true' className='size-4 flex-none text-muted-foreground' />;
+    status = <span className='text-muted-foreground'>{waiting}</span>;
   } else if (loading) {
-    status = (
-      <span className='flex items-center gap-2 text-muted-foreground'>
-        <Spinner className='size-3.5' />
-        {t('subscriptions.sources.preview.loading')}
-      </span>
-    );
+    icon = <Spinner className='size-3.5 text-muted-foreground' />;
+    status = <span className='text-muted-foreground'>{t('subscriptions.sources.preview.loading')}</span>;
   } else if (issue) {
-    status = <span className='text-[var(--color-danger-text)]' title={issue.detail}>{issue.text}</span>;
+    icon = <CircleAlert aria-hidden='true' className='size-4 flex-none text-[var(--color-danger-text)]' />;
+    status = (
+      <ScrollArea contentClassName='pe-2 wrap-anywhere' viewportClassName='max-h-10 @max-[21rem]/summary:max-h-12'>
+        <span className='text-[var(--color-danger-text)]' title={issue.detail}>{issue.text}</span>
+      </ScrollArea>
+    );
+  } else if (preview && kept === 0) {
+    icon = <TriangleAlert aria-hidden='true' className='size-4 flex-none text-[var(--color-warning-text)]' />;
+    status = items.length
+      ? t('subscriptions.sources.preview.filtered', { total: items.length })
+      : t('subscriptions.sources.preview.empty');
   } else if (preview) {
-    const label = contentLabel(preview.format, contentProtocols(preview.items), t);
+    icon = <CircleCheck aria-hidden='true' className='size-4 flex-none text-[var(--color-success-text)]' />;
+    const label = contentLabel(preview.format, contentProtocols(items), t);
     status = (
       <>
         <span className='tabular-nums'>
-          {t('subscriptions.sources.preview.summary', { kept: preview.items.filter(item => item.kept).length, total: preview.items.length })}
+          {t('subscriptions.sources.preview.summary', { kept, total: items.length })}
         </span>
         {label
           ? (
               <>
-                <span aria-hidden='true' className='mx-1.5 text-[var(--color-text-faint)]'>·</span>
-                <span className='font-[family-name:var(--font-data)] text-xs text-[var(--color-text-secondary)]'>{label}</span>
+                <span aria-hidden='true' className='mx-1.5 text-[var(--color-text-faint)] @max-[21rem]/summary:hidden'>·</span>
+                <span className='font-mono text-xs text-[var(--color-text-secondary)] @max-[21rem]/summary:block @max-[21rem]/summary:truncate' title={label}>{label}</span>
               </>
             )
           : null}
       </>
     );
   }
-  const items = loading || waiting || issue?.action ? [] : preview?.items ?? [];
 
   return (
-    <div className='flex min-h-(--control-height) min-w-0 items-center gap-2'>
-      <p aria-busy={loading || undefined} aria-labelledby={labelId} className='min-w-0 flex-1 truncate text-sm' role='status'>
-        {status}
-      </p>
-      {issue?.action && !loading && !waiting
-        ? (
-            <Button className='flex-none text-primary' onClick={() => onAction(issue.action!)} size='sm' type='button' variant='ghost'>
-              {t(issue.action === 'format' ? 'subscriptions.sources.actions.format' : 'subscriptions.sources.actions.retry')}
-            </Button>
-          )
-        : null}
+    <div className='@container/summary flex min-h-(--control-height) min-w-0 flex-wrap items-center justify-end gap-x-2 max-sm:min-h-12'>
+      <div
+        aria-busy={loading || undefined}
+        aria-labelledby={labelId}
+        className={cn('flex min-w-0 flex-1 items-center gap-2 text-sm @max-[21rem]/summary:text-xs', (onParseAsContent || action === 'keep') && '@max-[29rem]/summary:basis-full')}
+        role='status'
+      >
+        {icon}
+        <div className='min-w-0 flex-1'>
+          <div className={cn(kept > 0 && !issue && 'truncate')}>{status}</div>
+          {notice && <p className='text-xs text-[var(--color-warning-text)]'>{notice}</p>}
+        </div>
+      </div>
+      {action && (
+        <Button className='text-primary @max-[21rem]/summary:px-2' onClick={() => onAction(action)} size='sm' type='button' variant='ghost'>
+          {t(`subscriptions.sources.actions.${action}`)}
+        </Button>
+      )}
+      {onParseAsContent && (
+        <Button className='text-primary @max-[21rem]/summary:px-2' onClick={onParseAsContent} size='sm' type='button' variant='ghost'>
+          {t('subscriptions.sources.actions.parseAsContent')}
+        </Button>
+      )}
       {items.length > 0
         ? (
             <Popover>

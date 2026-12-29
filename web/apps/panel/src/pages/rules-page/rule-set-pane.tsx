@@ -2,10 +2,10 @@ import type { EditorView } from '@codemirror/view';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
-import { ClipboardCopy, CopyPlus, ListFilter, PencilLine, Route, Trash2, TriangleAlert } from 'lucide-react';
+import { ClipboardCopy, CopyPlus, ListFilter, PencilLine, Route, Trash2, TriangleAlert, X } from 'lucide-react';
 
 import type { RuleLine, RuleListStatus } from '@/api/api-client';
 import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
@@ -23,16 +23,12 @@ import { SourceList } from './rule-sources';
 import { RuleAddDialog } from './rule-add-dialog';
 import { RuleSetIconMenu } from './rule-set-icon-menu';
 import { EntryTable, EntryTools } from './rule-entries';
-import { entryKey, noFilter } from './rule-entry-filter';
-import { readLines, selectLine, textOf, unreadLines } from './rule-lines';
+import { entryKey, filterRows, noFilter } from './rule-entry-filter';
+import { readLines, sameLines, selectLine, textOf } from './rule-lines';
 
-type Tab = 'entries' | 'sources' | 'text';
+export type RuleTab = 'entries' | 'sources' | 'text';
 
 const dataFace = 'font-[family-name:var(--font-data)]';
-/** A header action that keeps only its icon where the pane runs short of room. */
-const squeezed = '@max-[40rem]/pane:w-(--control-height-sm) @max-[40rem]/pane:px-0';
-const squeezedLabel = '@max-[40rem]/pane:sr-only';
-
 /**
  * The set's name as text with a rename action after it; double-clicking the
  * name renames it too. On a touch screen a tap on the name renames it, and
@@ -168,8 +164,8 @@ function compose(lists: readonly string[], own: readonly RuleLine[]): RuleLine[]
  * marked, until it is fixed.
  */
 export function RuleSetPane({
-  analysis, entryCount, highlight, loading, onChange, onDelete, onDuplicate, onRefresh, onRenameEnd, onRoute,
-  onTextInvalid, refreshing, set, sets, startRenaming = false, statuses, takenNames,
+  analysis, entryCount, highlight, loading, onChange, onDelete, onDuplicate, onOverlap, onRefresh, onRenameEnd, onRoute,
+  onTabChange, refreshing, set, sets, startRenaming = false, statuses, tab, takenNames,
 }: {
   set: DraftSet;
   sets: ReadonlyMap<string, DraftSet>;
@@ -186,53 +182,73 @@ export function RuleSetPane({
   /** Whether its name opens for renaming at once, as for a set just made. */
   startRenaming?: boolean;
   onRenameEnd: () => void;
-  onChange: (patch: Partial<DraftSet>) => void;
+  onChange: (patch: Partial<DraftSet>, invalid?: boolean) => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  onOverlap: (key: string, row: EntryRow) => void;
   onRoute: () => void;
   onRefresh: (source: string) => void;
-  onTextInvalid: (invalid: boolean) => void;
+  tab: RuleTab;
+  onTabChange: (tab: RuleTab) => void;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<Tab>('entries');
+  const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState<EntryFilter>(noFilter);
-  const [text, setText] = useState('');
-  const [unread, setUnread] = useState<number[]>([]);
+  const [sourceFocus, setSourceFocus] = useState<string | null>(null);
+  const [definition, setDefinition] = useState<{ value: string; lines: RuleLine[]; unread: number[] } | null>(null);
+  // Keep what the user typed, but follow a newly fetched definition when the set is clean.
+  const raw = definition && sameLines(definition.lines, set.lines) ? definition : null;
+  const text = raw?.value ?? (tab === 'text' ? textOf(set) : '');
+  const unread = raw?.unread ?? [];
   const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
+  const [addedSources, setAddedSources] = useState<ReadonlySet<string>>(() => new Set());
   const editorRef = useRef<EditorView | null>(null);
   const lists = listsOf(set);
   const own = ownOf(set);
+  const sources = own.length ? [OWN, ...lists] : lists;
+  const single = filter.source ?? (sources.length === 1 ? sources[0]! : null);
+  const filtered = filter.source !== null || !!filter.overlap || !!filter.query.trim();
+  const rows = useMemo(() => {
+    if (tab !== 'entries' || !analysis) return [];
+    return filtered ? filterRows(analysis.rows, filter) : analysis.rows;
+  }, [analysis, tab, filtered, filter]);
+  const showCount = tab === 'entries' && filtered && analysis && !loading;
   const sourceName = (source: string) => source === OWN ? t('rules.sources.own') : source;
 
-  useEffect(() => {
-    onTextInvalid(tab === 'text' && unread.length > 0);
-  }, [onTextInvalid, tab, unread.length]);
-  useEffect(() => () => onTextInvalid(false), [onTextInvalid]);
+  function canFinishEdit() {
+    if (set.editing) toast.add({ title: t('rules.entries.finishEdit'), type: 'warning' });
+    return !set.editing;
+  }
 
-  function switchTab(next: Tab) {
-    if (next === tab) return;
+  function switchTab(next: RuleTab) {
+    if (next === tab || !canFinishEdit()) return;
     if (tab === 'text' && unread.length > 0) {
       toast.add({ title: t('rules.text.stay', { line: unread[0], text: text.split(/\r?\n/)[unread[0]! - 1]?.trim() ?? '' }), type: 'error' });
       return;
     }
-    if (next === 'text') {
-      setText(textOf(set));
-      setUnread([]);
-    }
-    setTab(next);
+    setDefinition(null);
+    setSourceFocus(null);
+    onTabChange(next);
   }
 
   function editText(value: string) {
-    setText(value);
-    const bad = unreadLines(value);
-    setUnread(bad);
-    if (bad.length === 0) onChange({ lines: readLines(value).lines });
+    const parsed = readLines(value);
+    const invalid = parsed.refused.length > 0;
+    const lines = invalid ? set.lines : parsed.lines;
+    setDefinition({ value, lines, unread: parsed.refused });
+    if (!invalid) setFilter(noFilter);
+    onChange({ lines }, invalid);
   }
 
   /** Adds new lines: entries to its own lines, lists to its sources; the entries are marked in the list. */
   function add(lines: readonly RuleLine[]) {
     const entries = lines.filter(line => line.kind !== 'list');
-    onChange({ lines: compose([...lists, ...lines.filter(line => line.kind === 'list').map(line => line.value)], [...own, ...entries]) });
+    const sources = lines.filter(line => line.kind === 'list').map(line => line.value);
+    onChange({ lines: compose([...lists, ...sources], [...own, ...entries]) });
+    setFilter(noFilter);
+    setSourceFocus(null);
+    onTabChange(sources.length ? 'sources' : 'entries');
+    setAddedSources(new Set(sources));
     setAdded(new Set(entries.map(line => entryKey({ source: OWN, ...line }))));
   }
 
@@ -242,7 +258,20 @@ export function RuleSetPane({
     toast.add({ title: t('rules.copied', { count: value.split('\n').filter(line => line.trim()).length }), type: 'success' });
   }
 
+  function finishEdit(lines: RuleLine[] | null) {
+    if (filtered && lines && lines !== set.lines) {
+      const changed = lines.find((line, i) => line !== set.lines[i])!;
+      if (filter.overlap || !changed.value.includes(filter.query.trim().toLowerCase())) {
+        setFilter({ ...noFilter, source: filter.source });
+        setAdded(new Set([entryKey({ source: OWN, ...changed })]));
+      }
+    }
+    onChange({ editing: false, lines: lines ?? set.lines });
+  }
+
   function removeRow(row: EntryRow) {
+    if (!canFinishEdit()) return;
+    if (own.length === 1 && filter.source === OWN) setFilter(noFilter);
     onChange({ lines: set.lines.filter(line => !(line.kind === row.kind && line.value === row.value)) });
   }
 
@@ -261,6 +290,21 @@ export function RuleSetPane({
     toast.add({ title: t('rules.sources.removed', { source }), type: 'success' });
   }
 
+  const overlapSet = sets.get(filter.overlap);
+  const overlapValue = filter.overlap === '*' ? t('rules.entries.overlapping') : overlapSet?.name ?? null;
+  const overlapLabel = overlapSet ? t('rules.entries.with', { name: overlapSet.name }) : overlapValue;
+  const filterLabel = [overlapLabel, filter.query.trim()].filter(Boolean).join(' · ');
+  const clearFilters = (
+    <IconAction
+      label={t('rules.entries.clearFilters')}
+      onClick={() => canFinishEdit() && setFilter(noFilter)}
+      size='icon-xs'
+      variant='flat'
+    >
+      <X aria-hidden='true' />
+    </IconAction>
+  );
+
   // Keep all three tabs on the same baseline, including where their filters need a popover.
   let filters = null;
   let action = null;
@@ -269,20 +313,26 @@ export function RuleSetPane({
       <EntryTools
         analysis={analysis}
         filter={filter}
-        onFilter={setFilter}
-        set={set}
+        onFilter={next => canFinishEdit() && setFilter(next)}
+        overlapValue={overlapValue}
+        sources={sources}
         sets={sets}
         sourceName={sourceName}
       />
     );
+  }
+  if (tab !== 'text') {
     action = (
       <>
-        <StripDivider className='@max-[48rem]/pane:hidden' />
-        <RuleAddDialog current={set.lines} label={t('rules.entries.addLabel')} onAdd={add} />
+        {filters && <StripDivider className='@max-[48rem]/pane:hidden' />}
+        <RuleAddDialog
+          current={set.lines}
+          onAdd={add}
+          onOpenChange={open => (!open || canFinishEdit()) && setAdding(open)}
+          open={adding}
+        />
       </>
     );
-  } else if (tab === 'sources') {
-    action = <RuleAddDialog current={set.lines} label={t('rules.sources.add')} listsOnly onAdd={add} />;
   } else {
     const first = unread[0];
     if (first !== undefined) {
@@ -294,12 +344,20 @@ export function RuleSetPane({
           onClick={() => selectLine(editorRef.current, first)}
         />
       );
+    } else {
+      action = (
+        <span className='text-xs text-muted-foreground tabular-nums'>
+          {t('rules.text.subscriptions', { count: lists.length })}
+          {' · '}
+          {t('rules.text.manual', { count: own.length })}
+        </span>
+      );
     }
   }
 
   return (
-    <section aria-label={set.name} className='@container/pane flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
-      <CardToolbar className='flex-nowrap gap-1 @max-[40rem]/pane:px-2'>
+    <section aria-label={set.name} className='@container/pane flex min-h-0 min-w-0 flex-1 flex-col'>
+      <CardToolbar className='flex-nowrap gap-1 @max-[30rem]/pane:gap-0 @max-[40rem]/pane:px-2'>
         <RuleSetIconMenu onChange={icon => onChange({ icon })} value={set.icon} variant='toolbar' />
         <RuleSetName
           name={set.name}
@@ -308,47 +366,91 @@ export function RuleSetPane({
           startRenaming={startRenaming}
           takenNames={takenNames}
         />
-        <StripAction className={squeezed} icon={<Route aria-hidden='true' data-icon='inline-start' />} label={t('rules.route')} labelClassName={squeezedLabel} onClick={onRoute} />
-        <StripAction className={squeezed} icon={<ClipboardCopy aria-hidden='true' data-icon='inline-start' />} label={t('rules.copyText')} labelClassName={squeezedLabel} onClick={copy} />
-        <StripAction className={squeezed} icon={<CopyPlus aria-hidden='true' data-icon='inline-start' />} label={t('rules.duplicate')} labelClassName={squeezedLabel} onClick={onDuplicate} />
-        <StripDivider />
-        <StripAction className={cn(squeezed, 'text-[var(--color-danger-text)]')} icon={<Trash2 aria-hidden='true' data-icon='inline-start' />} label={t('rules.delete')} labelClassName={squeezedLabel} onClick={onDelete} />
+        <IconAction label={t('rules.route')} onClick={onRoute} variant='flat'>
+          <Route aria-hidden='true' />
+        </IconAction>
+        <IconAction label={t('rules.copyText')} onClick={copy} variant='flat'>
+          <ClipboardCopy aria-hidden='true' />
+        </IconAction>
+        <IconAction label={t('rules.duplicate')} onClick={onDuplicate} variant='flat'>
+          <CopyPlus aria-hidden='true' />
+        </IconAction>
+        <StripDivider className='mx-1' />
+        <IconAction className='text-[var(--color-danger-text)]' label={t('rules.delete')} onClick={onDelete} variant='flat'>
+          <Trash2 aria-hidden='true' />
+        </IconAction>
       </CardToolbar>
-      <CardToolbar className='flex-nowrap gap-1 border-b-0 @max-[40rem]/pane:px-2'>
-        <Tabs className='min-w-0' onValueChange={value => switchTab(value as Tab)} value={tab}>
-          <TabsList aria-label={t('rules.tabs.label')} className='max-w-full flex-none justify-start overflow-x-auto [scrollbar-width:none] *:data-[slot=tabs-trigger]:flex-none @max-[24rem]/pane:*:data-[slot=tabs-trigger]:px-1.5' variant='pill'>
+      <CardToolbar className='gap-1 border-b-0 @max-[56rem]/pane:px-3 @max-[40rem]/pane:px-2 @min-[48rem]/pane:flex-nowrap'>
+        <Tabs className='max-w-full min-w-0 @max-[48rem]/pane:flex-[1_0_auto]' onValueChange={value => switchTab(value as RuleTab)} value={tab}>
+          <TabsList aria-label={t('rules.tabs.label')} className='max-w-full flex-none justify-start overflow-x-auto [scrollbar-width:none] *:data-[slot=tabs-trigger]:flex-none @max-[56rem]/pane:*:data-[slot=tabs-trigger]:px-1.5 @max-[24rem]/pane:*:data-[slot=tabs-trigger]:min-w-11 @max-[24rem]/pane:*:data-[slot=tabs-trigger]:px-1 @max-[24rem]/pane:*:data-[slot=tabs-trigger]:text-compact' variant='pill'>
             <TabsTrigger value='entries'>
               {t('rules.tabs.entries')}
-              <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums', dataFace)}>{entryCount.toLocaleString()}</span>
+              <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums', !showCount && '@max-[20rem]/pane:sr-only', dataFace)}>
+                {showCount
+                  ? t('rules.entries.shown', { shown: rows.length.toLocaleString(), total: entryCount.toLocaleString() })
+                  : entryCount.toLocaleString()}
+              </span>
             </TabsTrigger>
             <TabsTrigger value='sources'>
               {t('rules.tabs.sources')}
-              <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums', dataFace)}>{1 + lists.length}</span>
+              <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums @max-[20rem]/pane:sr-only', dataFace)}>{sources.length}</span>
             </TabsTrigger>
             <TabsTrigger value='text'>{t('rules.tabs.text')}</TabsTrigger>
           </TabsList>
         </Tabs>
-        {filters && (
-          <div className='ms-auto flex min-w-0 flex-1 items-center justify-end @max-[48rem]/pane:flex-none'>
-            <div className='flex min-w-0 flex-1 items-center gap-0.5 ps-2 @max-[48rem]/pane:hidden'>{filters}</div>
-            <FilterPopover
-              active={filter.source !== null || filter.query.trim() !== '' || filter.overlap !== ''}
-              className='@min-[48rem]/pane:hidden'
-              icon={<ListFilter aria-hidden='true' />}
-              label={t('rules.entries.filters')}
+        <div
+          className={cn(
+            'ms-auto flex min-w-0 flex-1 items-center justify-end gap-1 @max-[48rem]/pane:flex-none',
+            filters && filterLabel && '@max-[48rem]/pane:basis-full',
+          )}
+        >
+          {filters && filterLabel && (
+            <div
+              className={cn(
+                'flex min-w-0 items-center gap-1 @max-[48rem]/pane:flex-1 @max-[48rem]/pane:ps-2',
+                filter.source === null && !overlapValue && '@min-[48rem]/pane:hidden',
+              )}
             >
-              {filters}
-            </FilterPopover>
-          </div>
-        )}
-        {action === null ? null : <div className={cn('flex flex-none items-center gap-0.5', !filters && 'ms-auto')}>{action}</div>}
+              <span className='min-w-0 flex-1 truncate text-compact text-muted-foreground @min-[48rem]/pane:hidden' title={filterLabel}>
+                {filterLabel}
+              </span>
+              {clearFilters}
+            </div>
+          )}
+          {filters && (
+            <>
+              <div className='@container/filters flex min-w-0 flex-1 items-center gap-1 ps-2 @max-[48rem]/pane:hidden'>{filters}</div>
+              <FilterPopover
+                active={filtered}
+                className='@min-[48rem]/pane:hidden'
+                icon={<ListFilter aria-hidden='true' />}
+                label={t('rules.entries.filters')}
+              >
+                {filters}
+              </FilterPopover>
+            </>
+          )}
+          {action}
+        </div>
       </CardToolbar>
       {tab === 'entries'
         ? (
             <EntryTable
               added={added}
               analysis={analysis}
+              clearSource={filter.source !== null && !filterLabel ? clearFilters : null}
               filter={filter}
+              lines={set.lines}
+              onEdit={finishEdit}
+              onEditing={() => onChange({ editing: true })}
+              onLocate={(source) => {
+                if (!canFinishEdit()) return;
+                setSourceFocus(source);
+                onTabChange('sources');
+              }}
+              onOverlap={onOverlap}
+              rows={rows}
+              single={single}
               highlight={highlight}
               loading={loading}
               onRemove={removeRow}
@@ -360,13 +462,20 @@ export function RuleSetPane({
       {tab === 'sources'
         ? (
             <SourceList
+              added={addedSources}
+              highlight={sourceFocus}
               lists={lists}
               onMove={moveList}
               onRefresh={onRefresh}
               onRemove={removeList}
               onShow={(source) => {
+                if (source === OWN && own.length === 0) {
+                  setAdding(true);
+                  return;
+                }
+                setSourceFocus(null);
                 setFilter({ ...noFilter, source });
-                setTab('entries');
+                onTabChange('entries');
               }}
               ownCount={own.length}
               refreshing={refreshing}

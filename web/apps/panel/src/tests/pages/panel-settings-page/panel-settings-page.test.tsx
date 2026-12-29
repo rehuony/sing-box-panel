@@ -55,7 +55,6 @@ describe('panel settings', () => {
     const user = userEvent.setup();
     const client = setup();
     expect(await screen.findByRole('radio', { name: 'System' })).toBeChecked();
-    expect(await screen.findByText('linux/amd64')).toBeVisible();
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
 
@@ -80,20 +79,41 @@ describe('panel settings', () => {
     expect(window.localStorage.getItem('sing-box-panel.theme')).toBe('system');
   });
 
-  it('resets appearance without replacing the traffic draft, and reverts every change', async () => {
+  it('shows the running build and a pending service restart once across sections', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    const view = await client.getPanelSettings();
+    client.getPanelSettings.mockResolvedValue({ ...view, restart_required: true });
+    const status = await client.getSystemStatus();
+    const build = 'v1.0.0-0.20261126051431-9230819beb95+dirty';
+    client.getSystemStatus.mockResolvedValue({ ...status, panel_version: build });
+    setup(client);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Panel settings' })).toBeInTheDocument();
+    const version = await screen.findByText('v1.0.0…9230819');
+    screen.getByRole('link', { name: 'Open settings' }).focus();
+    await user.tab();
+    expect(version).toHaveFocus();
+    expect(await screen.findByText(`${build} · linux/amd64`)).toBeVisible();
+    expect(screen.getByText('Service settings apply after restart')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Service access' }));
+    expect(screen.queryByText('Service settings apply after restart')).not.toBeInTheDocument();
+    expect(screen.getByText('Restart pending')).toBeVisible();
+    expect(client.restartPanel).not.toHaveBeenCalled();
+  });
+
+  it('keeps appearance and retention drafts across sections and reverts both from the footer', async () => {
     const user = userEvent.setup();
     setup(undefined, '/settings/retention');
     fireEvent.change(await screen.findByRole('spinbutton', { name: 'Traffic metrics' }), { target: { value: '30' } });
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Corner radius' }), { target: { value: '24' } });
     expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Reset defaults' }));
-    expect(screen.getByRole('spinbutton', { name: 'Corner radius' })).toHaveValue(12);
     await user.click(screen.getByRole('button', { name: /Data retention/ }));
     expect(screen.getByRole('spinbutton', { name: 'Traffic metrics' })).toHaveValue(30);
-    expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Revert changes' }));
     expect(screen.getByRole('spinbutton', { name: 'Traffic metrics' })).toHaveValue(90);
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    expect(screen.getByRole('spinbutton', { name: 'Corner radius' })).toHaveValue(12);
     expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
   });

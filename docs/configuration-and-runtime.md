@@ -409,9 +409,11 @@ The API's revision is an opaque JSON-safe fingerprint of the exact file bytes,
 not a sequence number. Manual edits, including formatting changes, invalidate
 older forms; stale writes return a conflict without changing either resource.
 The Web settings window opens on Appearance. A rail or a compact picker selects
-Appearance, Service access, Administrator, Data retention, Backup and restore
-or Version updates. Each section has its own URL. Reloading restores the section.
-The title strip reports the panel version, host platform and process uptime.
+Appearance, Service access, Administrator, Version updates, Data retention
+or Backup and restore. Each section has its own URL. Reloading restores the section.
+The title strip reports the running version, start time and uptime. Hover over
+the version or focus it for the full build and host platform. If saved service
+settings need a restart, the strip says so outside the Service access section.
 Service access shows the data directory in a selectable, read-only field.
 Change it on the panel host.
 
@@ -607,8 +609,7 @@ Preview changes page, controls, charts and dialogs immediately while semantic
 status colors and the logo stay independent. Card/dialog radius is R, controls
 R/2, and the shell min(32,7R/6). Saving persists preferences. Leaving the page with unsaved edits requires confirmation: Cancel
 retains the current view and preview; Discard changes restores saved settings
-before navigating. Reset changes only theme color/radius and still requires
-saving. Help is in hover/click tips.
+before navigating. Help is in hover/click tips.
 
 The theme selected in panel settings is the server default. The status line's theme
 button (the More menu on phones) applies and persists a browser-only override immediately, without making
