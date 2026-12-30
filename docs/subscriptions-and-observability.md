@@ -657,25 +657,35 @@ draft stays open and applying again replaces the newer routing.
 
 ### Places, traces and link measurements
 
-The network window shows the network on a map and as a topology. It places each
-fleet node at its reported public IP, or at its public host without one; each
-imported node the routing sends traffic to at its server; and each key at the address it last downloaded the
-subscription from. Zoom in to separate nearby places. Nodes and users at
-identical coordinates keep a shared marker. Select a single marker to open
-its details. Hover over a group to preview names and state dots by city or
-select it to keep the list open. Places come from DB-IP's free City Lite and ASN Lite
-databases (CC BY 4.0), which the panel downloads into `geo` in its data
-directory: it looks every hour, takes a month's release once it is out, falls
-back to the previous month's while nothing is held, keeps what it holds when a
-download fails, and tries again after six hours. A failed download is recorded
-as an operation. Private addresses are not placed, and host names are resolved
-by the panel and kept for an hour. Place names in detail panels link to DB-IP.
+The network window shows the network on a map and as a topology. Starting
+with protocol 1.8, each fleet node locates its own public IP and reports the
+address and location together. If the lookup fails, the IP remains available
+without a location. If the IP is missing, both are absent. The panel uses only that
+report for the node's map position, even if a peer or public host is configured.
+For older nodes the panel looks up the reported IP itself, falling back to the
+peer host and then the public host when the IP is missing. It also locates
+each imported exit at its server and each key at the address of its last
+subscription download. The panel caches host name resolutions for an hour.
+Private addresses have no map position.
+
+The panel and each node download DB-IP's free City Lite and ASN Lite databases
+(CC BY 4.0) into `geo` in their own data directories. Each checks at startup
+and hourly for the month's release. If the release is unavailable and there
+is no local copy, it tries the previous month. A failed download keeps the
+last good copy and delays the next attempt for six hours. The panel records
+its failures as operations and a node logs its own as warnings.
+
+Zoom in to separate nearby places. Nodes and users at identical coordinates
+keep a shared marker. Select a single marker to open its details. Hover over
+a group to preview names and state dots by city or select it to keep the list
+open. A place name in the details links to DB-IP for the displayed IP.
 Select an AS number in the network details to open its public BGP routing
 information on [peer.as](https://peer.as/AS11172). The panel's link measurements
 show latency and reachability between specific nodes.
-`GET /network/places` answers the places and the databases' state. The optional
-`exits` parameter takes up to 128 comma-separated IDs to locate imported exits
-used in a draft. This returns only matching pool nodes, once each, without keys.
+`GET /network/places` returns the places and the state of the panel's own
+databases in `geo`. The optional `exits` parameter takes up to 128
+comma-separated IDs to locate imported exits used in a draft. This returns
+only matching pool nodes, once each, without keys.
 
 The map draws links between nodes. A short loop represents links whose ends
 share a marker. Select a line or loop to inspect the link, choosing a node
@@ -1277,7 +1287,9 @@ must arrive before closure, heartbeats must arrive about every ten seconds, and
 a control event/renewal must occur before one minute. A successful direct local
 connection alone does not establish CDN or reverse-proxy buffering behavior.
 
-Fleet views show the public IP each node last reported. A node reports only its
-cached public IP hint, which it refreshes in the background; an expired or
-missing hint is reported empty. A node's `public_host` setting takes precedence
-over that hint in subscriptions, as [Fleet inbounds](#fleet-inbounds) describes.
+Fleet views show the public IP each node last reported. The node probes
+`https://api.ipify.org` directly in the background, bypassing HTTP proxies
+from the environment. It caches a successful result for five minutes and
+reports an empty address if that hint expires or is missing. A node's
+`public_host` setting takes precedence over that hint in subscriptions, as
+[Fleet inbounds](#fleet-inbounds) describes.

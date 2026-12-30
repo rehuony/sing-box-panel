@@ -32,6 +32,25 @@ func (handler *Handler) previewConfiguration(w http.ResponseWriter, request *htt
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (handler *Handler) checkConfigurationDraft(w http.ResponseWriter, request *http.Request) {
+	var input struct {
+		CoreArtifactID string `json:"core_artifact_id"`
+		Content        string `json:"content"`
+	}
+	if !decodeStrictRequest(w, request, maximumConfigurationRequestBytes, &input) {
+		return
+	}
+	if !store.ValidIdentifier(input.CoreArtifactID) {
+		writeProblem(w, request, http.StatusUnprocessableEntity, "configuration_invalid", "Configuration invalid", "A valid core_artifact_id is required.")
+		return
+	}
+	if err := handler.services.Fleet.CheckConfigurationDraft(request.Context(), requestNodeID(request), input.CoreArtifactID, input.Content); err != nil {
+		writeNodeProblem(w, request, "configuration_check_failed", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (handler *Handler) compileConfiguration(w http.ResponseWriter, request *http.Request) {
 	var input struct {
 		CoreArtifactID string `json:"core_artifact_id"`

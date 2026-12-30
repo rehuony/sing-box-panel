@@ -124,10 +124,6 @@ export function RuleSetRail({
           <Plus aria-hidden='true' />
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='w-auto min-w-44' side='top'>
-          <DropdownMenuItem onClick={onLibrary}>
-            <BookOpen aria-hidden='true' />
-            {t('rules.newMenu.library')}
-          </DropdownMenuItem>
           <DropdownMenuItem onClick={onBlank}>
             <Plus aria-hidden='true' />
             {t('rules.newMenu.blank')}
@@ -135,6 +131,10 @@ export function RuleSetRail({
           <DropdownMenuItem onClick={onImport}>
             <FileDown aria-hidden='true' />
             {t('rules.newMenu.import')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onLibrary}>
+            <BookOpen aria-hidden='true' />
+            {t('rules.newMenu.library')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

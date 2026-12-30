@@ -40,7 +40,7 @@ export function ServerPathPicker({ initialValue, mode, open, onSelect }: {
   const currentPath = (pending ? query.path : data?.path) ?? query.path ?? initialValue;
   const errorCode = error instanceof ApiRequestError ? error.code : 'filesystem_failed';
   const root = picker.root ?? '/';
-  const outside = errorCode === 'filesystem_invalid' && !data;
+  const outside = errorCode === 'filesystem_invalid' && !data && picker.root !== '/';
   const prefix = root === '/' ? '' : root;
   const parts = currentPath.slice(prefix.length).split('/').filter(Boolean);
   const breadcrumbs = outside
@@ -51,7 +51,9 @@ export function ServerPathPicker({ initialValue, mode, open, onSelect }: {
       ];
   const parentPath = data?.path === currentPath ? data.parent : breadcrumbs.at(-2)?.path;
   const errorKey = `filesystem.errors.${errorCode}`;
-  const errorMessage = t(errorKey, { defaultValue: describeProblem(errorCode, t('filesystem.errors.filesystem_failed')) });
+  const errorMessage = errorCode === 'filesystem_invalid' && (prefix || (data && mode !== 'file' && mode !== 'directory'))
+    ? t('filesystem.resourcesOnly')
+    : t(errorKey, { defaultValue: describeProblem(errorCode, t('filesystem.errors.filesystem_failed')) });
 
   useEffect(() => {
     if (editingLocation) {
@@ -94,7 +96,7 @@ export function ServerPathPicker({ initialValue, mode, open, onSelect }: {
   }
 
   function canSelect(entry: FilesystemEntry) {
-    return entry.available && (entry.kind === 'directory' || entry.kind === (mode === 'output-file' ? 'file' : mode));
+    return entry.available && (entry.kind === 'directory' || entry.kind === picker.kind);
   }
 
   function confirm() {

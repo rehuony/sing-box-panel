@@ -149,6 +149,8 @@ message Command {
     PreviewHostNetwork preview_host_network = 36;
     ApplyHostNetwork apply_host_network = 37;
     ResolveHostNetwork resolve_host_network = 38;
+    // Since minor version 8.
+    CheckDraft check_draft = 39;
   }
 }
 
@@ -296,6 +298,9 @@ message BrowseFilesystem {
 message ResolveFilesystemPath {
   string path = 1;
   FilesystemMode mode = 2;
+  // Keep directory selections for outputs and served assets under resources.
+  // Nodes before minor 8 already enforce this for every directory.
+  bool resource_only = 3;
 }
 
 enum FilesystemMode {
@@ -376,6 +381,7 @@ message Problem {
 }
 
 message CheckOutcome {
+  // Absent for a successful CheckDraft.
   StartupArtifact startup = 1;
 }
 
@@ -579,6 +585,9 @@ message Host {
   Platform platform = 2;
   // The node's detected public IP address, empty when unknown.
   string public_ip = 3;
+  // The node's local DB-IP lookup of public_ip in this report, absent
+  // when no location is available. Since minor version 8.
+  PublicLocation public_location = 4;
 }
 
 enum ProcessState {
@@ -809,4 +818,23 @@ message HostNetworkStatus {
   HostNetworkPlan pending = 8;
   string last_plan_id = 9;
   string last_result = 10;
+}
+
+message PublicLocation {
+  double latitude = 1;
+  double longitude = 2;
+  string country_code = 3;
+  string country_en = 4;
+  string country_zh = 5;
+  string city_en = 6;
+  string city_zh = 7;
+  uint32 asn = 8;
+  string organization = 9;
+}
+
+// CheckDraft checks the editor's effective configuration with the selected
+// core without recording a revision or startup artifact.
+message CheckDraft {
+  string artifact_id = 1;
+  bytes content = 2;
 }

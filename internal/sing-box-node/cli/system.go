@@ -6,14 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/cliui"
+	"github.com/rehuony/sing-box-panel/internal/instancefiles"
 	"github.com/rehuony/sing-box-panel/internal/pathguard"
 	"github.com/rehuony/sing-box-panel/internal/procctl"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
@@ -24,14 +23,6 @@ import (
 
 // stopTimeout bounds how long prune waits for a manually started node.
 const stopTimeout = 30 * time.Second
-
-// instanceEntry is one file or directory of the selected node.
-type instanceEntry struct {
-	Path  string `json:"path"`
-	Role  string `json:"role"`
-	State string `json:"state"`
-	Bytes int64  `json:"bytes"`
-}
 
 // instanceReport is everything the selected settings own: the settings
 // file, its data directory with every entry in it, the service whose unit
@@ -44,8 +35,10 @@ type instanceReport struct {
 	// ServiceState is how the service was found: inspected (its unit names
 	// these settings), other_settings, unknown_settings (its unit file or a
 	// drop-in hides them), not_installed, unsupported or unavailable.
-	ServiceState string          `json:"service_state"`
-	Entries      []instanceEntry `json:"entries"`
+	ServiceState string                `json:"service_state"`
+	Entries      []instancefiles.Entry `json:"entries"`
+	Warnings     []string              `json:"warnings,omitempty"`
+	preview      bool
 }
 
 func newSystemCommand(state *options, service systemdService) *cobra.Command {
@@ -56,11 +49,7 @@ func newSystemCommand(state *options, service systemdService) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			report, err := inspectInstance(cmd.Context(), state.settingsPath, service)
-			if err != nil {
-				return cliui.Fail(cliui.ErrorValidation, "instance_files_unavailable", err)
-			}
-			style := cliui.NewStyle(cmd.OutOrStdout(), state.format)
-			return cliui.Write(cmd.OutOrStdout(), state.format, report, report.text(false, style))
+			return cliui.WriteInventory(cmd.OutOrStdout(), state.format, report, err)
 		},
 	}
 
@@ -74,13 +63,11 @@ func newSystemCommand(state *options, service systemdService) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			report, err := inspectInstance(cmd.Context(), state.settingsPath, service)
-			if err != nil {
-				return cliui.Fail(cliui.ErrorValidation, "instance_files_unavailable", err)
+			if err != nil || !yes {
+				report.preview = err == nil
+				return cliui.WriteInventory(cmd.OutOrStdout(), state.format, report, err)
 			}
 			style := cliui.NewStyle(cmd.OutOrStdout(), state.format)
-			if !yes {
-				return cliui.Write(cmd.OutOrStdout(), state.format, report, report.text(true, style))
-			}
 			removed, err := pruneInstance(cmd.Context(), report, service)
 			if outputErr := cliui.Write(cmd.OutOrStdout(), state.format, map[string]any{"removed": removed}, pruneText(removed, err, style)); outputErr != nil {
 				return errors.Join(err, outputErr)
@@ -117,39 +104,18 @@ func inspectInstance(ctx context.Context, settingsPath string, service systemdSe
 	if err != nil {
 		return instanceReport{}, err
 	}
-	report := instanceReport{SettingsPath: path}
-	if executable, err := os.Executable(); err == nil {
-		report.Executable = executable
-		if entry, ok := inspectEntry(executable, "executable"); ok {
-			report.Entries = append(report.Entries, entry)
+	report := instanceReport{SettingsPath: path, ServiceState: "unavailable"}
+	err = report.inspectFiles(ctx)
+	// Preserve the node's "link" spelling in structured output.
+	for i := range report.Entries {
+		if report.Entries[i].State == "symlink" {
+			report.Entries[i].State = "link"
 		}
 	}
-	for _, file := range []struct{ path, role string }{{path, "settings"}, {path + ".lock", "settings lock"}} {
-		if entry, ok := inspectEntry(file.path, file.role); ok {
-			report.Entries = append(report.Entries, entry)
-		}
+	if err != nil {
+		report.Warnings = append(report.Warnings, err.Error())
+		return report, err
 	}
-	dataDir, err := settings.LoadDataDir(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return instanceReport{}, err
-	default:
-		report.DataDir = dataDir
-		if entry, ok := inspectEntry(dataDir, "data directory"); ok {
-			report.Entries = append(report.Entries, entry)
-			children, err := os.ReadDir(dataDir)
-			if err != nil {
-				return instanceReport{}, fmt.Errorf("read the data directory: %w", err)
-			}
-			for _, child := range children {
-				if entry, ok := inspectEntry(filepath.Join(dataDir, child.Name()), "data"); ok {
-					report.Entries = append(report.Entries, entry)
-				}
-			}
-		}
-	}
-	report.ServiceState = "unavailable"
 	if service != nil {
 		status, err := service.Status(ctx, systemd.ScopeAuto)
 		switch {
@@ -165,96 +131,114 @@ func inspectInstance(ctx context.Context, settingsPath string, service systemdSe
 		default:
 			report.ServiceState = "inspected"
 			report.Service = &status
-			if files, err := service.Files(ctx, status.Scope); err == nil {
-				for _, file := range files.Files {
-					if file.State != "missing" {
-						report.Entries = append(report.Entries, instanceEntry{Path: file.Path, Role: "service", State: file.State})
+			files, err := service.Files(ctx, status.Scope)
+			if err != nil {
+				report.Warnings = append(report.Warnings, err.Error())
+			}
+			for _, file := range files.Files {
+				if file.State != "missing" {
+					entry := instancefiles.Entry{Path: file.Path, Role: "service", State: file.State}
+					if file.Retained {
+						entry.Cleanup = "retain"
 					}
+					report.Entries = append(report.Entries, entry)
 				}
 			}
+			return report, err
 		}
 	}
 	return report, nil
 }
 
-// inspectEntry describes path without following a symbolic link at it; a
-// directory's size counts every regular file beneath it.
-func inspectEntry(path, role string) (instanceEntry, bool) {
-	info, err := os.Lstat(path)
+func (report *instanceReport) inspectFiles(ctx context.Context) error {
+	executable, err := os.Executable()
 	if err != nil {
-		return instanceEntry{}, false
+		return err
 	}
-	entry := instanceEntry{Path: path, Role: role, State: "file", Bytes: info.Size()}
-	switch {
-	case info.Mode()&os.ModeSymlink != 0:
-		entry.State, entry.Bytes = "link", 0
-	case info.Mode()&os.ModeSocket != 0:
-		entry.State, entry.Bytes = "socket", 0
-	case info.IsDir():
-		entry.State, entry.Bytes = "directory", 0
-		_ = filepath.WalkDir(path, func(_ string, item fs.DirEntry, err error) error {
-			if err == nil && item.Type().IsRegular() {
-				if info, err := item.Info(); err == nil {
-					entry.Bytes += info.Size()
-				}
+	report.Executable = executable
+	path := report.SettingsPath
+	defer func() { instancefiles.SumDirectories(report.Entries) }()
+	for _, file := range []struct{ path, role string }{
+		{executable, "executable"}, {path, "settings"}, {path + ".lock", "settings lock"},
+	} {
+		entry, err := instancefiles.Inspect(file.path)
+		if err != nil {
+			return err
+		}
+		if entry.State == "missing" && file.role != "settings" {
+			continue
+		}
+		entry.Role = file.role
+		report.Entries = append(report.Entries, entry)
+		if file.role == "settings" && entry.State != "missing" {
+			if entry.State != "file" {
+				return errors.New("settings path must be a regular file")
 			}
-			return nil
-		})
+			report.DataDir, err = settings.LoadDataDir(path)
+			if err != nil {
+				return err
+			}
+		}
 	}
-	return entry, true
+	var root *os.Root
+	if report.DataDir != "" {
+		var entry instancefiles.Entry
+		entry, root, err = instancefiles.OpenDataDir(report.DataDir)
+		if entry.State != "missing" {
+			entry.Role = "data directory"
+			report.Entries = append(report.Entries, entry)
+		}
+		if err != nil {
+			return err
+		}
+		if root != nil {
+			defer root.Close()
+		}
+	}
+	report.Entries, err = instancefiles.AppendSettingsDir(report.Entries, path, report.DataDir, "sing-box-node")
+	if err != nil || root == nil {
+		return err
+	}
+	report.Entries, err = instancefiles.AppendData(ctx, root, report.Entries, func(_ string, entry *instancefiles.Entry) {
+		entry.Role = "data"
+	})
+	return err
 }
 
-// text lists the selected node's files as a tree, or, for a preview of
+// InventoryText lists the selected node's files as a tree, or, for a preview of
 // prune, what prune would delete.
-func (report instanceReport) text(preview bool, style cliui.Style) string {
-	heading := style.Title("Instance files")
-	if preview {
-		heading = style.Warning("Cleanup preview — no changes")
-	}
+func (report instanceReport) InventoryText(style cliui.Style) string {
 	service := map[string]string{
-		"other_settings": "installed for other settings", "unknown_settings": "installed; its settings are unknown (check drop-ins)",
+		"other_settings": "installed for other settings", "unknown_settings": "installed with unknown settings (check drop-ins)",
 		"not_installed": "not installed",
 		"unsupported":   "unsupported on this platform", "unavailable": "inspection unavailable",
 	}[report.ServiceState]
 	if report.Service != nil {
-		service = string(report.Service.Scope) + ", uses these settings, " + report.Service.ActiveState
+		service = string(report.Service.Scope) + ", uses these settings"
 	}
-	entries := make([]cliui.TreeEntry, 0, len(report.Entries))
-	removable := false
+	view := cliui.Inventory{
+		Config: style.Path(report.SettingsPath), Executable: report.Executable, Service: service,
+		Preview: report.preview, Warnings: report.Warnings, Entries: make([]cliui.TreeEntry, 0, len(report.Entries)),
+	}
 	for _, entry := range report.Entries {
-		var labels []string
-		switch entry.State {
-		case "link", "socket":
-			labels = append(labels, entry.State)
-		}
-		switch entry.Role {
-		case "executable":
-			labels = append(labels, "executable", "retained")
-		case "settings", "data directory":
-			labels = append(labels, map[string]string{"settings": "settings", "data directory": "data"}[entry.Role])
-		case "service":
-			labels = append(labels, "service", string(report.Service.Scope))
-			if entry.State == "enablement link" {
-				labels = append(labels, "enablement link")
+		if entry.State == "missing" {
+			if entry.Role == "settings" {
+				view.Config += " (missing)"
 			}
+			continue
 		}
-		removable = removable || entry.Role != "executable"
-		entries = append(entries, cliui.TreeEntry{Path: entry.Path, Label: strings.Join(labels, ", "),
-			Directory: entry.State == "directory", Size: entry.Bytes, Sized: entry.State == "file" || entry.State == "directory"})
+		if entry.Role == "service" {
+			file := systemd.FileStatus{Path: entry.Path, State: entry.State, Managed: entry.State == "managed", Retained: entry.Cleanup == "retain"}
+			view.Entries = append(view.Entries, cliui.ServiceEntry(file, report.Service.Scope, true))
+			view.Removable = view.Removable || file.Managed
+			continue
+		}
+		view.Entries = append(view.Entries, cliui.InstanceEntry(entry))
+		if entry.Role != "executable" && entry.Cleanup != "retain" && (entry.Role != "settings directory" || *entry.Empty) {
+			view.Removable = true
+		}
 	}
-	note := ""
-	switch {
-	case !removable:
-		note = "No files remain for these settings."
-	case preview:
-		note = style.Warning("Pass --yes to stop the node and permanently delete its service, settings and data.")
-	}
-	fields := cliui.Fields(
-		cliui.Field{Label: "Config", Value: style.Path(report.SettingsPath)},
-		cliui.Field{Label: "Executable", Value: style.Path(report.Executable)},
-		cliui.Field{Label: "Service", Value: service},
-	)
-	return cliui.Section(heading, fields, style.Tree(entries), note)
+	return style.Inventory(view)
 }
 
 // pruneText lists what prune removed, which is everything it confirmed even
@@ -288,7 +272,11 @@ func pruneInstance(ctx context.Context, report instanceReport, service systemdSe
 		if info, err := os.Lstat(report.DataDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("refusing to delete the data directory %s: it is a symbolic link", report.DataDir)
 		}
-		if report.Executable != "" && pathguard.Within(report.Executable, report.DataDir) {
+		containsExecutable, err := pathguard.Contains(report.DataDir, report.Executable)
+		if err != nil {
+			return nil, err
+		}
+		if containsExecutable {
 			return nil, fmt.Errorf("refusing to delete the data directory %s: it holds the running executable", report.DataDir)
 		}
 	}

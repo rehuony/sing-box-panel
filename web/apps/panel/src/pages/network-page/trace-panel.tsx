@@ -95,6 +95,7 @@ export function TracePanel({ onClose, trace, ...way }: Way & { onClose: () => vo
   return (
     <>
       <PanelHead
+        address={trace.address}
         copy={trace.address ? { label: t('network.trace.address'), value: trace.address } : undefined}
         mark={<StateMark tone='site' />}
         onClose={onClose}

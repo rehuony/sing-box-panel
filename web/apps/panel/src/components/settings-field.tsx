@@ -97,8 +97,8 @@ export function SettingsGroupHeading({ icon: Icon, children }: { icon: LucideIco
 }
 
 /**
- * One field row: the label column, then the control filling the rest;
- * stacked in narrow groups. A changed row marks its start edge in the accent.
+ * Short controls align with the end of full-width fields. Narrow groups
+ * stack the label above the control. A changed row marks its start edge.
  */
 export function SettingsField({ id, label, help, invalid, changed, stacked, children }: {
   id: string;
@@ -125,7 +125,7 @@ export function SettingsField({ id, label, help, invalid, changed, stacked, chil
         </FieldLabel>
         {help && <InfoTooltip label={label}>{help}</InfoTooltip>}
       </div>
-      <div className='min-w-0 *:data-[slot=input]:w-full *:data-[slot=select-trigger]:w-full'>{children}</div>
+      <div className='min-w-0 @lg/field-group:flex @lg/field-group:justify-end *:not-data-[slot=button]:w-full'>{children}</div>
     </Field>
   );
 }

@@ -110,6 +110,28 @@ func (service *Service) DisableCore(ctx context.Context, nodeID, artifactID stri
 	return service.runtimeCommand(ctx, nodeID, &nodeapi.Command_DisableCore{DisableCore: &nodeapi.DisableCore{ArtifactId: artifactID}})
 }
 
+// CheckConfigurationDraft sends only the effective draft. The node checks it
+// without installing a new revision or recording a startup artifact.
+func (service *Service) CheckConfigurationDraft(ctx context.Context, nodeID, artifactID, content string) error {
+	document, err := service.configs.EffectiveDraft(ctx, nodeID, content)
+	if err != nil {
+		return err
+	}
+	if err := service.configs.ValidateForCore(ctx, nodeID, document, artifactID); err != nil {
+		return err
+	}
+	outcome, err := service.run(ctx, nodeID, &nodeapi.Command_CheckDraft{CheckDraft: &nodeapi.CheckDraft{
+		ArtifactId: artifactID, Content: document,
+	}})
+	if err != nil {
+		return err
+	}
+	if outcome.GetCheck() == nil {
+		return errUnexpectedResult
+	}
+	return nil
+}
+
 // CompileConfiguration checks the node's saved configuration with a core and
 // records the checked startup artifact on the node.
 func (service *Service) CompileConfiguration(ctx context.Context, nodeID, artifactID string) (result ConfigurationCompile, err error) {
@@ -266,7 +288,7 @@ func (service *Service) Browse(ctx context.Context, nodeID string, query PathQue
 // Resolve resolves a path on the node for a field of the given mode.
 func (service *Service) Resolve(ctx context.Context, nodeID, path, mode string) (PathSelection, error) {
 	outcome, err := service.run(ctx, nodeID, &nodeapi.Command_ResolveFilesystemPath{ResolveFilesystemPath: &nodeapi.ResolveFilesystemPath{
-		Path: path, Mode: filesystemModeProto(mode),
+		Path: path, Mode: filesystemModeProto(mode), ResourceOnly: mode == "output-directory",
 	}})
 	if err != nil {
 		return PathSelection{}, err
@@ -347,7 +369,7 @@ func (service *Service) validateEnabled(ctx context.Context, nodeID string, enab
 	if enabled == nil {
 		return nil
 	}
-	err := service.configs.ValidateForCore(ctx, nodeID, revision, enabled.CoreArtifactID)
+	err := service.configs.ValidateForCore(ctx, nodeID, revision.Document, enabled.CoreArtifactID)
 	if errors.Is(err, store.ErrCachedArtifactNotFound) {
 		return nil
 	}
@@ -357,7 +379,7 @@ func (service *Service) validateEnabled(ctx context.Context, nodeID string, enab
 // forCore validates a revision against the schema of a cached core.
 func (service *Service) forCore(ctx context.Context, nodeID, artifactID string) func(store.CanonicalRevision) error {
 	return func(revision store.CanonicalRevision) error {
-		return service.configs.ValidateForCore(ctx, nodeID, revision, artifactID)
+		return service.configs.ValidateForCore(ctx, nodeID, revision.Document, artifactID)
 	}
 }
 
@@ -450,7 +472,7 @@ func filesystemModeProto(mode string) nodeapi.FilesystemMode {
 	switch mode {
 	case "file":
 		return nodeapi.FilesystemMode_FILESYSTEM_MODE_FILE
-	case "directory":
+	case "directory", "output-directory":
 		return nodeapi.FilesystemMode_FILESYSTEM_MODE_DIRECTORY
 	case "output-file":
 		return nodeapi.FilesystemMode_FILESYSTEM_MODE_OUTPUT_FILE

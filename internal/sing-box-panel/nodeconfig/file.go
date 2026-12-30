@@ -131,6 +131,22 @@ func (application *Service) CurrentRevision(ctx context.Context, nodeID string) 
 	return revision, file.Revision, err
 }
 
+// EffectiveDraft prepares the same bytes as a saved file without creating a revision.
+func (application *Service) EffectiveDraft(ctx context.Context, nodeID, content string) ([]byte, error) {
+	document, err := configuration.Parse([]byte(content))
+	if err != nil {
+		return nil, err
+	}
+	return application.composeNetwork(ctx, nodeID, document.CanonicalJSON())
+}
+
+func (application *Service) composeNetwork(ctx context.Context, nodeID string, document []byte) ([]byte, error) {
+	if application.network == nil {
+		return document, nil
+	}
+	return application.network.ComposeNetwork(ctx, nodeID, document)
+}
+
 // EffectiveRevision returns the revision the panel sends nodeID: its saved
 // revision with the network's part, recorded once, or the saved revision
 // when the network adds nothing; and the file revision it belongs to.
@@ -140,10 +156,10 @@ func (application *Service) EffectiveRevision(ctx context.Context, nodeID string
 
 func (application *Service) effectiveRevision(ctx context.Context, nodeID string, record bool) (store.CanonicalRevision, int64, error) {
 	base, fileRevision, err := application.CurrentRevision(ctx, nodeID)
-	if err != nil || application.network == nil {
+	if err != nil {
 		return base, fileRevision, err
 	}
-	composed, err := application.network.ComposeNetwork(ctx, nodeID, base.Document)
+	composed, err := application.composeNetwork(ctx, nodeID, base.Document)
 	if err != nil {
 		return store.CanonicalRevision{}, 0, err
 	}

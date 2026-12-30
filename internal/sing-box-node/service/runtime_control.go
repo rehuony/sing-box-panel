@@ -3,7 +3,11 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+
+	"github.com/rehuony/sing-box-panel/internal/coreartifact"
+	coreruntime "github.com/rehuony/sing-box-panel/internal/sing-box-node/runtime"
 )
 
 // RuntimeController serializes runtime changes; Start installs it.
@@ -17,6 +21,7 @@ type RuntimeRequest struct {
 	CoreID            string `json:"core_id,omitempty"`
 	BundleID          string `json:"bundle_id,omitempty"`
 	StartupArtifactID string `json:"startup_artifact_id,omitempty"`
+	draft             *coreruntime.AppliedBundle
 }
 type RuntimeResponse struct {
 	Status  RuntimeStatus           `json:"status"`
@@ -60,6 +65,22 @@ func (a *Node) RollbackRuntime(ctx context.Context, id string) (RuntimeStatus, e
 	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "rollback", BundleID: id})
 	return r.Status, err
 }
+
+// CheckDraft runs the selected core's check without recording a revision
+// or creating a startup artifact that could later be activated.
+func (a *Node) CheckDraft(ctx context.Context, coreID string, content []byte) error {
+	core, err := a.database.GetCoreArtifact(ctx, coreID)
+	if err != nil {
+		return err
+	}
+	bundle, err := runtimeBundle("draft", core, content, coreartifact.NewSHA256(sha256.Sum256(content)))
+	if err != nil {
+		return err
+	}
+	_, err = a.ExecuteRuntime(ctx, RuntimeRequest{Action: "check", CoreID: coreID, draft: &bundle})
+	return err
+}
+
 func (a *Node) CheckStartup(ctx context.Context, id string) (StartupArtifactSummary, error) {
 	r, err := a.ExecuteRuntime(ctx, RuntimeRequest{Action: "check", StartupArtifactID: id})
 	if err != nil {

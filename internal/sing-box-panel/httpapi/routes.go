@@ -91,6 +91,7 @@ var routes = []route{
 	{http.MethodGet, "/nodes/{nodeId}/config/file", "getConfigurationFile", accessNode, (*Handler).configurationFile},
 	{http.MethodPut, "/nodes/{nodeId}/config/file", "saveConfigurationFile", accessNode, (*Handler).saveConfigurationFile},
 	{http.MethodPost, "/nodes/{nodeId}/config/preview", "previewConfiguration", accessNode, (*Handler).previewConfiguration},
+	{http.MethodPost, "/nodes/{nodeId}/config/check", "checkConfigurationDraft", accessNode, (*Handler).checkConfigurationDraft},
 	{http.MethodPost, "/nodes/{nodeId}/config/compile", "compileConfiguration", accessNode, (*Handler).compileConfiguration},
 
 	{http.MethodGet, "/nodes/{nodeId}/core/artifacts", "listCoreArtifacts", accessNode, (*Handler).listCoreArtifacts},

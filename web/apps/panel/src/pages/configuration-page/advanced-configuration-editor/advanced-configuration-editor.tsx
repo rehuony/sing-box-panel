@@ -17,6 +17,18 @@ import { chineseEditorPhrases, EditorSearchPanel, editorTheme, EditorTools, Sear
 
 import { encodeCanonicalDraft, parseCanonicalDraft } from '../use-canonical-configuration';
 
+const configurationTheme = EditorView.theme({
+  '&.cm-editor': { backgroundColor: 'transparent' },
+  '&.cm-editor .cm-scroller': { lineHeight: '1.65em' },
+  // Keep the fixed gutter opaque when long lines scroll behind it.
+  '&.cm-editor .cm-gutters': { backgroundColor: 'var(--color-surface)', borderInlineEnd: '1px solid var(--border)', paddingInline: '8px 4px' },
+  '&.cm-editor .cm-lineNumbers': { color: 'var(--color-text-faint)', fontSize: 'var(--text-xs)' },
+  '&.cm-editor .cm-activeLineGutter': { backgroundColor: 'transparent' },
+  '&.cm-focused .cm-activeLineGutter': { color: 'var(--foreground)' },
+  '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
+  '&.cm-editor .cm-line': { paddingInlineStart: '12px' },
+});
+
 export interface AdvancedConfigurationEditorProps {
   text: string;
   error: unknown;
@@ -71,7 +83,7 @@ export function AdvancedConfigurationEditor({
             if (!disposed) setSearchPanel(null);
           }),
         }),
-        basicSetup, json(), indentUnit.of('  '), editorTheme,
+        basicSetup, json(), indentUnit.of('  '), editorTheme, configurationTheme,
         optionsRef.current.of([]),
         EditorView.updateListener.of(update => {
           if (update.docChanged) latestRef.current.onChange(update.state.doc.toString());

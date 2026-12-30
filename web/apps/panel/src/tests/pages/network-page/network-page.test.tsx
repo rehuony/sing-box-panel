@@ -63,7 +63,7 @@ describe('network page', () => {
     const asn = within(screen.getByRole('complementary')).getByRole('link', { name: 'AS13335' });
     expect(asn).toHaveAttribute('href', 'https://peer.as/AS13335');
     expect(asn).toHaveAttribute('target', '_blank');
-    expect(within(screen.getByRole('complementary')).getByRole('link', { name: /Tokyo/ })).toHaveAttribute('href', 'https://db-ip.com');
+    expect(within(screen.getByRole('complementary')).getByRole('link', { name: /Tokyo/ })).toHaveAttribute('href', 'https://db-ip.com/203.0.113.1');
 
     // A link opened with the mouse leaves the keyboard on the page, outside the network window.
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -75,7 +75,7 @@ describe('network page', () => {
     const place = { city: { en: 'Tokyo' }, latitude: 35.7, longitude: 139.7 };
     const client = createMockApiClient({
       getNetworkPlaces: async () => ({
-        geo: {}, nodes: [{ address: '203.0.113.1', node_id: testNode.id, place }], users: [{ address: '203.0.113.2', key_id: 'k', place }],
+        geo: {}, nodes: [{ address: '203.0.113.1', node_id: testNode.id, place }], users: [{ address: '2001:db8::2', key_id: 'k', place }],
       }),
       listSubscriptionTokens: async () => ({ items: [key] }),
     });
@@ -90,7 +90,9 @@ describe('network page', () => {
     await user.click(mark);
     expect(mark).toHaveAttribute('aria-expanded', 'true');
     await user.click(within(screen.getByRole('group', { name: 'Tokyo' })).getByRole('button', { name: /^Phone/ }));
-    expect(screen.getByRole('complementary')).toHaveTextContent('Phone');
+    const phone = screen.getByRole('complementary', { name: 'Phone' });
+    expect(phone).toHaveTextContent('2001:db8::2');
+    expect(within(phone).getByRole('link', { name: 'Tokyo' })).toHaveAttribute('href', 'https://db-ip.com/2001:db8::2');
     expect(screen.queryByRole('group', { name: 'Tokyo' })).not.toBeInTheDocument();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -156,7 +158,7 @@ describe('network page', () => {
     expect(details.queryByRole('button', { name: new RegExp(testNode.name) })).not.toBeInTheDocument();
   });
 
-  it('keeps the map and route tracing available without nodes', async () => {
+  it('keeps the map, full legend and route tracing available without nodes', async () => {
     const user = userEvent.setup();
     const target = 'example.org';
     const client = createMockApiClient({
@@ -170,6 +172,9 @@ describe('network page', () => {
       </TestRouter>,
     );
     expect(await screen.findByText('No nodes yet')).toBeVisible();
+    for (const label of ['Users', 'Healthy', 'Attention', 'Failed', 'Offline', 'Imported']) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
     expect(screen.getByRole('group', { name: 'Users and nodes on the map' })).toBeVisible();
     expect(screen.getByRole('toolbar', { name: 'View tools' })).toBeVisible();
     await user.type(screen.getByRole('searchbox'), `${target}{Enter}`);

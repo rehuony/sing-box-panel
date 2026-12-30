@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -15,13 +16,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
+	"github.com/rehuony/sing-box-panel/internal/netguard"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
-// errStateReportInvalid rejects a state report whose identifiers are too
-// long or contain control characters.
+// errStateReportInvalid rejects a malformed state report before storage.
 var errStateReportInvalid = errors.New("the state report is malformed")
 
 // LiveMetricsInterval is a node's metrics interval while a browser views its
@@ -78,7 +79,7 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 			ConfigSHA256: applied.GetConfigurationSha256(), ExactCoreVersion: applied.GetExactCoreVersion(),
 		}
 	}
-	if !boundedText(summary.PublicIP, 64) || !boundedText(summary.Applied.ID, 256) || !boundedText(summary.Applied.RevisionID, 256) ||
+	if !validPublicLocation(report.GetHost()) || !boundedText(summary.Applied.ID, 256) || !boundedText(summary.Applied.RevisionID, 256) ||
 		!boundedText(summary.Applied.ConfigSHA256, 64) || !boundedText(summary.Applied.ExactCoreVersion, 64) {
 		return errStateReportInvalid
 	}
@@ -104,6 +105,19 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 		service.connected()
 	}
 	return nil
+}
+
+func validPublicLocation(host *nodeapi.Host) bool {
+	location := host.GetPublicLocation()
+	if location == nil {
+		return boundedText(host.GetPublicIp(), 64)
+	}
+	ip, err := netip.ParseAddr(host.PublicIp)
+	return err == nil && ip.Zone() == "" && netguard.Public(ip) &&
+		location.Latitude >= -90 && location.Latitude <= 90 && location.Longitude >= -180 && location.Longitude <= 180 &&
+		boundedText(location.CountryCode, 2) && boundedText(location.Organization, 512) &&
+		boundedText(location.CountryEn, 256) && boundedText(location.CountryZh, 256) &&
+		boundedText(location.CityEn, 256) && boundedText(location.CityZh, 256)
 }
 
 // seedConfiguration saves the configuration a node already runs as its

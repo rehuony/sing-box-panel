@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/rehuony/sing-box-panel/internal/configuration"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
+	"github.com/rehuony/sing-box-panel/internal/geo"
+	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/schema"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
@@ -243,6 +246,51 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	if strings.Contains(composed, "sbp:"+exit) || strings.Contains(encoded(compose(exit)), networkTagPrefix) ||
 		!strings.Contains(composed, `"outbounds":["sbp:`+imported+`"],"tag":"sbp:group_imported","tolerance":50,"type":"urltest"`) {
 		t.Fatalf("after the group: entry = %s", composed)
+	}
+}
+
+func TestNetworkPlacesKeepsTheNodesAddressAndLocationTogether(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	app.SetLocator(testLocator{})
+	id := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "imported.example", "")
+	node, err := db.Node(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordNodeSession(ctx, id, node.PublicKey, store.NodeSession{
+		ID: node.SessionID, InstanceID: node.InstanceID, ProtocolMinor: 8, SeenAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(ip string, location *nodeapi.PublicLocation) *geo.Place {
+		t.Helper()
+		data, err := proto.Marshal(&nodeapi.StateReport{Host: &nodeapi.Host{PublicIp: ip, PublicLocation: location}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		node.Report.PublicIP = ip
+		if _, err := db.RecordNodeStateReport(ctx, id, node.SessionID, data, node.Report, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		places, err := app.NetworkPlaces(ctx)
+		if err != nil || len(places.Nodes) != 1 || places.Nodes[0].NodeID != id || places.Nodes[0].Address != ip {
+			t.Fatalf("places for %q = %+v, %v", ip, places.Nodes, err)
+		}
+		return places.Nodes[0].Place
+	}
+	place := report("1.1.1.1", &nodeapi.PublicLocation{
+		CountryCode: "AU", CountryEn: "Australia", CityZh: "悉尼", Latitude: -33.86, Longitude: 151.2,
+		Asn: 13335, Organization: "Cloudflare",
+	})
+	if place == nil || place.CountryCode != "AU" || place.Country["en"] != "Australia" || place.City["zh-CN"] != "悉尼" ||
+		place.Latitude != -33.86 || place.Longitude != 151.2 || place.ASN != 13335 || place.Organization != "Cloudflare" {
+		t.Fatalf("reported place = %+v", place)
+	}
+	for _, ip := range []string{"2606:4700:4700::1111", ""} {
+		if place := report(ip, nil); place != nil {
+			t.Fatalf("missing location for %q was replaced with %+v", ip, place)
+		}
 	}
 }
 

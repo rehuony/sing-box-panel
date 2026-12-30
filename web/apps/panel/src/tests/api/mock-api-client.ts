@@ -29,6 +29,7 @@ import type {
 } from '@/api/api-client';
 
 import { DEFAULT_APPEARANCE } from '@/theme/appearance';
+import { selectionKind } from '@/tests/api/fake-filesystem';
 import { configurationSchemaContract } from '@/tests/fixtures/configuration-schemas';
 
 export const testSession: Session = { email: 'admin@example.com', csrfToken: 'csrf-test', expiresAt: '2099-01-01T00:00:00Z', displayName: 'Panel administrator' };
@@ -330,7 +331,7 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     createNodeEnrollment: vi.fn<ApiClient['createNodeEnrollment']>(),
     cancelNodeEnrollment: vi.fn<ApiClient['cancelNodeEnrollment']>(async () => undefined),
     listFilesystemEntries: vi.fn<ApiClient['listFilesystemEntries']>().mockResolvedValue({ root: '/', path: '/', parent: '/', requested_path: '/', fallback: false, items: [], total: 0, offset: 0, limit: 50 }),
-    resolveFilesystemPath: vi.fn<ApiClient['resolveFilesystemPath']>().mockImplementation(async input => ({ path: input.path, parent: '/', kind: input.mode === 'output-file' ? 'file' : input.mode, exists: true, symlink: false })),
+    resolveFilesystemPath: vi.fn<ApiClient['resolveFilesystemPath']>().mockImplementation(async input => ({ path: input.path, parent: '/', kind: selectionKind(input.mode), exists: true, symlink: false })),
     enableCore: vi.fn<ApiClient['enableCore']>().mockResolvedValue(testRuntimeStatus),
     disableCore: vi.fn<ApiClient['disableCore']>().mockResolvedValue(testRuntimeStatus),
     getConfigurationFile: vi.fn<ApiClient['getConfigurationFile']>().mockResolvedValue({
@@ -398,6 +399,7 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     removeCoreArtifact: vi.fn<ApiClient['removeCoreArtifact']>().mockResolvedValue(undefined),
     getConfigurationSchema: vi.fn<ApiClient['getConfigurationSchema']>(async () =>
       configurationSchemaContract(testArtifacts.items[0].exact_version)),
+    checkConfigurationDraft: vi.fn<ApiClient['checkConfigurationDraft']>().mockResolvedValue(undefined),
     compileConfiguration: vi.fn<ApiClient['compileConfiguration']>().mockResolvedValue({
       support,
       artifact: testStartupArtifact,

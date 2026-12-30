@@ -168,6 +168,10 @@ func TestEffectiveRevisionCarriesTheNetwork(t *testing.T) {
 	}
 
 	network.add = true
+	preview, err := app.EffectiveDraft(ctx, nodeID, `{"outbounds": [{"type":"direct","tag":"draft"}]}`)
+	if err != nil || string(preview) != `{"outbounds":[{"tag":"sbp:exit","type":"direct"},{"tag":"draft","type":"direct"}]}` {
+		t.Fatalf("effective draft = %s, %v", preview, err)
+	}
 	file, err := app.ConfigurationFile(ctx, nodeID)
 	if err != nil || file.EffectiveRevisionID == file.CanonicalRevisionID {
 		t.Fatalf("with the network: %+v, %v", file, err)

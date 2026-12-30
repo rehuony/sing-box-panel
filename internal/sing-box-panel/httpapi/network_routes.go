@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rehuony/sing-box-panel/internal/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/fleet"
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/subscription"
 )

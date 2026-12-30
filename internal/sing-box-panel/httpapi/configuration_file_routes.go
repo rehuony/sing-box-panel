@@ -11,6 +11,9 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
 
+// JSON escaping can expand one input byte into six wire bytes.
+const maximumConfigurationRequestBytes = configuration.MaximumBytes*6 + 1024
+
 func (handler *Handler) configurationFile(w http.ResponseWriter, request *http.Request) {
 	if _, ok := strictCoreQuery(w, request); !ok {
 		return
@@ -29,8 +32,7 @@ func (handler *Handler) saveConfigurationFile(w http.ResponseWriter, request *ht
 		return
 	}
 	var input nodeconfig.ConfigurationFileWrite
-	// JSON escaping can expand one input byte into six wire bytes.
-	if !decodeStrictRequest(w, request, configuration.MaximumBytes*6+1024, &input) {
+	if !decodeStrictRequest(w, request, maximumConfigurationRequestBytes, &input) {
 		return
 	}
 	result, err := handler.services.Configs.SaveConfigurationFile(request.Context(), requestNodeID(request), input)

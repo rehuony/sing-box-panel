@@ -17,7 +17,7 @@ import (
 // protobuf package; the minor version grows with additive changes.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 7
+	ProtocolMinor = 8
 )
 
 // NetworkTagPrefix starts every tag the panel's network adds to a fleet
@@ -152,7 +152,7 @@ type CommandBody = isCommand_Body
 // the panel lets them finish even when the client that asked goes away.
 func ChangesState(body CommandBody) bool {
 	switch body.(type) {
-	case *Command_GetRuntimeStatus, *Command_ListCores, *Command_GetCoreSchema, *Command_TraceRoute,
+	case *Command_GetRuntimeStatus, *Command_ListCores, *Command_GetCoreSchema, *Command_TraceRoute, *Command_CheckDraft,
 		*Command_BrowseFilesystem, *Command_ResolveFilesystemPath,
 		*Command_ListCoreLogs, *Command_ReadCoreLog, *Command_GetHostNetwork, *Command_PreviewHostNetwork:
 		return false

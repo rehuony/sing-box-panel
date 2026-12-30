@@ -220,9 +220,11 @@ saves this minimal document as its first configuration:
 ```
 
 You can install and enable a core on the node immediately without first saving
-a configuration manually. Edit and save the configuration in the Web editor,
-then use Validate configuration to check the saved text and Start or Restart
-to load it. The saved text, including invalid or unfinished text, is kept
+a configuration manually. In the Web editor, use
+[Validate](configuration-and-runtime.md#validate-and-load-configuration) to
+check your draft before saving on nodes with protocol 1.8 or later. Use Save
+to keep your edits, then Start or Restart to load the saved configuration.
+The saved text, including invalid or unfinished text, is kept
 across panel and node restarts.
 Concurrent saves use the current file revision and reject stale edits instead
 of merging implicitly. Invalid JSON can be saved as text but blocks validation,

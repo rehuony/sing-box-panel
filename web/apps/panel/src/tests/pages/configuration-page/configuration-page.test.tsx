@@ -90,6 +90,8 @@ describe('configurationPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save configuration' }));
     await waitFor(() => expect(client.saveConfigurationFile).toHaveBeenCalledOnce());
     expect(JSON.parse(client.saveConfigurationFile.mock.calls[0][0].content)).toEqual({ log: { level: 'debug' } });
+    expect(client.checkConfigurationDraft).not.toHaveBeenCalled();
+    expect(client.compileConfiguration).not.toHaveBeenCalled();
   });
 
   it('keeps a visual draft that breaks a schema limit unsaved and opens the problem', async () => {
@@ -104,7 +106,12 @@ describe('configurationPage', () => {
     await user.click(screen.getByRole('combobox', { name: 'Log level' }));
     await user.click(await screen.findByRole('option', { name: 'debug' }));
     expect(screen.getByText('1 unsaved change')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Save and validate' }));
+    await user.click(screen.getByRole('button', { name: 'Validate configuration' }));
+    expect(client.checkConfigurationDraft).not.toHaveBeenCalled();
+    expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Configuration validation failed', description: 'Listen port must be between 0 and 65535', type: 'error',
+    }));
+    await user.click(screen.getByRole('button', { name: 'Save configuration' }));
     expect(client.saveConfigurationFile).not.toHaveBeenCalled();
     expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Configuration was not saved', description: 'Listen port must be between 0 and 65535', type: 'error',
@@ -272,6 +279,32 @@ describe('configurationPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.hover(visual.parentElement!);
     expect(await screen.findByText(/^Visual editor unavailable\./)).toBeInTheDocument();
+  });
+
+  it('checks the exact JSON draft without saving it, even after a failed check', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    client.checkConfigurationDraft.mockRejectedValueOnce(new ApiRequestError('Update required', {
+      code: 'node_upgrade_required', status: 409,
+    }));
+    renderPage(client, '/configuration#configuration-advanced');
+    const editor = await screen.findByLabelText('sing-box configuration JSON');
+    const content = '{"log":{"level":"debug"},"future":9007199254740993}';
+    changeEditor(editor, content);
+    const validate = screen.getByRole('button', { name: 'Validate configuration' });
+    await user.click(validate);
+    await waitFor(() => expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'error', description: 'Update the node from Node profile and try again.',
+    })));
+    expect(client.checkConfigurationDraft).toHaveBeenCalledWith({ coreArtifactID: 'core_1', content }, expect.any(AbortSignal));
+    await user.click(validate);
+    await waitFor(() => expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' })));
+    expect(editorView(editor).state.doc.toString()).toBe(content);
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
+    expect(editorView(editor).state.doc.toString()).toBe(savedFile.content);
+    expect(client.saveConfigurationFile).not.toHaveBeenCalled();
+    expect(client.compileConfiguration).not.toHaveBeenCalled();
   });
 
   it.each(['ready', 'failed'] as const)('shows a %s validation result without launching the core', async state => {

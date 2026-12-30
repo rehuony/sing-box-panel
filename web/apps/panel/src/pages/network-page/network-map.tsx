@@ -293,10 +293,9 @@ export function NetworkMap({
     broken: lines.some(line => line.bad),
     cut: lines.some(line => line.cut),
     preview: lines.some(line => line.preview),
-    tones: new Set(marks.flatMap(({ spots }) => spots.map(spot => spot.tone))),
     tracing: lines.some(line => line.path),
     traffic: lines.some(line => line.arrows),
-  }), [lines, marks]);
+  }), [lines]);
   const refit = useCallback(() => mapRef.current?.refresh(), []);
   // The panel grows as what it shows arrives, and what it comes to cover makes room.
   useEffect(() => {

@@ -58,23 +58,23 @@ func TestInstanceFilesTextShowsExistingContentsWithoutCleanupLabels(t *testing.T
   Executable  /opt/bin/panel
   Service     system, uses these settings
 
-  /
-  ├── etc/systemd/
-  │   ├── other.service [service, system, outside scope]
-  │   └── panel.service [service, system]
-  ├── opt/bin/panel [executable, retained, 0 B]
-  └── srv/
-      ├── config/custom.json [settings, 0 B]
-      └── panel/ [data, 0 B]
-          ├── empty/ [empty]
-          ├── imports/
-          │   └── link [link]
-          ├── notes [0 B]
-          └── panel.db [0 B]`
-	if got := instanceFilesText(report, cliui.Style{}); got != want {
+        Size  /
+              ├── etc/systemd/
+              │   ├── other.service [service, system, outside scope]
+              │   └── panel.service [service, system]
+         0 B  ├── opt/bin/panel [executable, retained]
+              └── srv/
+         0 B      ├── config/custom.json [settings]
+         0 B      └── panel/ [data]
+         0 B          ├── empty/ [empty]
+         0 B          ├── imports/
+                      │   └── link [link]
+         0 B          ├── notes
+         0 B          └── panel.db`
+	if got := report.InventoryText(cliui.Style{}); got != want {
 		t.Fatalf("output:\n%s\nwant:\n%s", got, want)
 	}
-	colored := instanceFilesText(report, cliui.Style{Color: true})
+	colored := report.InventoryText(cliui.Style{Color: true})
 	ansi := regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	if got := ansi.ReplaceAllString(colored, ""); got != want {
 		t.Fatalf("color changed the report content:\n%s", got)
@@ -90,32 +90,32 @@ func TestInstanceFilesTextShowsExistingContentsWithoutCleanupLabels(t *testing.T
 	}
 	slices.Reverse(report.Entries)
 	slices.Reverse(report.Service.Files)
-	if got := instanceFilesText(report, cliui.Style{}); got != want {
+	if got := report.InventoryText(cliui.Style{}); got != want {
 		t.Fatalf("report order changed the tree:\n%s", got)
 	}
 	report.Preview = true
 	warning := "Pass --yes to stop this instance and permanently delete its settings and all data."
 	wantPreview := strings.Replace(want, "Instance files", "Cleanup preview — no changes", 1) + "\n\n  " + warning
-	if got := instanceFilesText(report, cliui.Style{}); got != wantPreview {
+	if got := report.InventoryText(cliui.Style{}); got != wantPreview {
 		t.Fatalf("preview warning is not after the complete tree:\n%s", got)
 	}
-	colored = instanceFilesText(report, cliui.Style{Color: true})
+	colored = report.InventoryText(cliui.Style{Color: true})
 	if ansi.ReplaceAllString(colored, "") != wantPreview || strings.Count(colored, "\x1b[1;33m") != 2 {
 		t.Fatalf("preview warning color changed content or position: %q", colored)
 	}
 	report.Preview = false
 	report.ServiceMatches = false
-	if got := instanceFilesText(report, cliui.Style{}); !strings.Contains(got, "panel.service [service, system, outside scope]") {
+	if got := report.InventoryText(cliui.Style{}); !strings.Contains(got, "panel.service [service, system, outside scope]") {
 		t.Fatalf("unrelated service would be uninstalled:\n%s", got)
 	}
 	report.DatabaseIdentity = "unknown"
-	if got := instanceFilesText(report, cliui.Style{}); strings.Contains(got, "blocked") || strings.Contains(got, "Policies") {
+	if got := report.InventoryText(cliui.Style{}); strings.Contains(got, "blocked") || strings.Contains(got, "Policies") {
 		t.Fatalf("obsolete identity restriction or footer:\n%s", got)
 	}
 	report.SettingsPath = "/srv/panel/custom.json"
 	for _, preview := range []bool{false, true} {
 		report.Preview = preview
-		if got := instanceFilesText(report, cliui.Style{Home: "/srv"}); !strings.Contains(got, "  Config      ~/panel/custom.json\n  Executable  /opt/bin/panel\n") {
+		if got := report.InventoryText(cliui.Style{Home: "/srv"}); !strings.Contains(got, "  Config      ~/panel/custom.json\n  Executable  /opt/bin/panel\n") {
 			t.Fatalf("overlapping config/data or home abbreviation changed:\n%s", got)
 		}
 	}
@@ -317,7 +317,10 @@ func TestSystemDFAndPruneShowServiceFiles(t *testing.T) {
 				{Path: "/etc/sysusers.d/sing-box-panel.conf", State: "managed", Managed: true},
 				{Path: "/etc/tmpfiles.d/sing-box-panel.conf", State: "managed", Managed: true},
 			}
-			wantTree = "  ├── etc/\n  │   ├── systemd/system/sing-box-panel.service [service, system]\n  │   ├── sysusers.d/sing-box-panel.conf [service, system]\n  │   └── tmpfiles.d/sing-box-panel.conf [service, system]"
+			wantTree = `              ├── etc/
+              │   ├── systemd/system/sing-box-panel.service [service, system]
+              │   ├── sysusers.d/sing-box-panel.conf [service, system]
+              │   └── tmpfiles.d/sing-box-panel.conf [service, system]`
 		}
 		files = append(files, systemd.FileStatus{Path: "/absent-services/missing.service", State: "missing"})
 		for _, matches := range []bool{true, false} {
@@ -473,7 +476,7 @@ func TestSystemDFAndPreviewAfterPruneWithoutSettings(t *testing.T) {
 					}
 					if format == "text" {
 						style := cliui.NewStyle(&bytes.Buffer{}, cliui.Text)
-						for _, want := range []string{"  Config      " + style.Path(path) + " (missing)\n", "[executable, retained, "} {
+						for _, want := range []string{"  Config      " + style.Path(path) + " (missing)\n", "[executable, retained]"} {
 							if !strings.Contains(stdout, want) {
 								t.Fatalf("missing %q from output:\n%s", want, stdout)
 							}

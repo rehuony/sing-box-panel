@@ -301,6 +301,36 @@ func TestCleanupProtectsSharedPathsAndExecutable(t *testing.T) {
 	}
 }
 
+func TestInspectTotalsIncludeNestedSettingsOnce(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "nested", "sing-box-panel")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(config, "setting.json")
+	settings := []byte(`{"data_dir":"../.."}`)
+	if err := os.WriteFile(path, settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, path+".lock")
+	putFile(t, filepath.Join(dir, "other"))
+	report, err := Inspect(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := make(map[string]int64)
+	for _, entry := range report.Entries {
+		if _, exists := sizes[entry.Path]; exists {
+			t.Fatalf("duplicate path %s", entry.Path)
+		}
+		sizes[entry.Path] = entry.Bytes
+	}
+	want := int64(len(settings) + len("fixture"))
+	if sizes[config] != want || sizes[filepath.Dir(config)] != want || sizes[dir] != want+int64(len("fixture")) {
+		t.Fatalf("incorrect directory totals: %v", sizes)
+	}
+}
+
 func TestCleanupRemovesSettingsInsideDataDirectory(t *testing.T) {
 	for _, name := range []string{"setting.json", "nested/sing-box-panel/setting.json"} {
 		t.Run(name, func(t *testing.T) {

@@ -146,9 +146,11 @@ boundary against an untrusted executable.
 
 Only enroll with a trusted panel. Core version detection, configuration checks
 and execution all run programs with the node's permissions. Use trusted
-archives and limit administrative access. The resource picker and native
-configuration use `<data_dir>/runtime/resources`. Stage certificates and other
-inputs there. A foreground process run as root lacks the unit's protections.
+archives and limit administrative access. With node protocol 1.8 or later,
+[read-only inputs](configuration-and-runtime.md#selecting-server-paths) such
+as certificates can use absolute paths visible to the node service. The unit
+still hides home directories with `ProtectHome=true` and uses a private
+`/tmp`. A foreground process run as root lacks the unit's protections.
 
 ### Upgrading an existing installation
 
@@ -182,9 +184,10 @@ Fix the reported conflict locally. `--force` does not override these checks.
 Only marked legacy sysusers and tmpfiles declarations are retired. Existing
 accounts are retained so unrelated resources keep their owner. Database,
 enrollment, password and core state stay on disk. After migration, inspect
-`service status` and verify that the node reconnects. Old configurations
-using paths outside the resource directory need a local move and a path
-update before their next validation or start.
+`service status` and verify that the node reconnects. Before the next
+validation or start, move any writable resources and directories served as
+static files into `<data_dir>/runtime/resources` and update their paths.
+Nodes on protocol 1.6 and 1.7 also require read-only inputs there.
 
 ## Node host network settings
 

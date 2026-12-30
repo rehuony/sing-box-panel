@@ -25,8 +25,10 @@ export function FormActions({ dirty, canSave = dirty, saving, status, onRevert, 
         </div>
         <div
           className={cn(
-            'grid grid-cols-[auto_5rem] items-center gap-3 @max-[32rem]/actions:grid-cols-2 @max-[32rem]/actions:gap-1.5',
-            validation && 'grid-cols-[auto_10rem_5rem] @max-[32rem]/actions:grid-cols-[1fr_1.35fr_0.65fr] @max-[24rem]/actions:grid-cols-[0.8fr_1.45fr_0.65fr] @max-[32rem]/actions:*:px-1 @max-[24rem]/actions:*:text-compact',
+            'grid items-center gap-3 @max-[32rem]/actions:gap-1.5',
+            validation
+              ? 'shrink-0 grid-cols-3 @max-[32rem]/actions:*:px-1 @max-[24rem]/actions:*:text-compact'
+              : 'grid-cols-[auto_5rem] @max-[32rem]/actions:grid-cols-2',
           )}
         >
           <Button aria-label={t('common.revert')} disabled={!dirty || saving} onClick={onRevert} type='button' variant='outline'>

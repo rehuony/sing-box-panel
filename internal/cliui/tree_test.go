@@ -59,17 +59,17 @@ func TestTree(t *testing.T) {
 			name: "sizes of files and the totals of reported directories",
 			entries: []TreeEntry{
 				{Path: "/etc/node/setting.json", Label: "settings", Size: 396, Sized: true},
-				{Path: "/var/lib/node", Label: "data", Directory: true},
+				{Path: "/var/lib/node", Label: "data", Directory: true, Size: (3 << 20) + 2048, Sized: true},
 				{Path: "/var/lib/node/node.db", Size: 2048, Sized: true},
 				{Path: "/var/lib/node/artifacts", Directory: true, Size: 3 << 20, Sized: true},
 				{Path: "/var/lib/node/control.sock", Label: "socket"},
 			},
-			want: "/\n" +
-				"├── etc/node/setting.json [settings, 396 B]\n" +
-				"└── var/lib/node/ [data, 3.0 MiB]\n" +
-				"    ├── artifacts/ [3.0 MiB]\n" +
-				"    ├── control.sock [socket]\n" +
-				"    └── node.db [2.0 KiB]",
+			want: `      Size  /
+     396 B  ├── etc/node/setting.json [settings]
+   3.0 MiB  └── var/lib/node/ [data]
+   3.0 MiB      ├── artifacts/
+                ├── control.sock [socket]
+   2.0 KiB      └── node.db`,
 		},
 		{
 			name:    "relative fixture paths",

@@ -59,6 +59,8 @@ func (failure *NodeUpdateFailure) Error() string {
 // command's current behavior. Other commands work from minor version 0.
 func commandMinor(body nodeapi.CommandBody) uint32 {
 	switch command := body.(type) {
+	case *nodeapi.Command_CheckDraft:
+		return 8
 	case *nodeapi.Command_RestartRuntime:
 		if command.RestartRuntime.GetConfiguration().GetVerifyNetwork() {
 			return 7
@@ -78,7 +80,7 @@ func commandMinor(body nodeapi.CommandBody) uint32 {
 	case *nodeapi.Command_TraceRoute:
 		return 5
 	case *nodeapi.Command_BrowseFilesystem, *nodeapi.Command_ResolveFilesystemPath:
-		// Earlier nodes resolve paths against the entire host filesystem.
+		// Earlier nodes lack a browse root and do not confine outputs.
 		return 6
 	case *nodeapi.Command_GetHostNetwork, *nodeapi.Command_PreviewHostNetwork, *nodeapi.Command_ApplyHostNetwork, *nodeapi.Command_ResolveHostNetwork:
 		return 6

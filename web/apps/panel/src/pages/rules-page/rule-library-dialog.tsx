@@ -1,13 +1,15 @@
-import { Check } from 'lucide-react';
 import { cn } from '@shared/lib/utils';
 import { useMemo, useState } from 'react';
+import { Check, SearchX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
+import { RegionState } from '@/components/region-state';
 import { SearchField } from '@/components/search-field';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
+import { HeightTransition } from '@/components/height-transition';
 
 import type { LibrarySet } from './rule-library';
 
@@ -15,7 +17,7 @@ import { RULE_LIBRARY } from './rule-library';
 
 /**
  * Adds rule sets from the library, several at once. A set whose name the
- * list already uses shows as added and cannot be picked.
+ * list already uses cannot be picked, even when its sources differ.
  */
 export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   /** Names the list uses, compared ignoring case. */
@@ -29,7 +31,8 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   const used = useMemo(() => new Set(taken.map(name => name.toLowerCase())), [taken]);
   const nameOf = (set: LibrarySet) => t(`rules.library.${set.key}`);
   const query = search.trim().toLowerCase();
-  const shown = RULE_LIBRARY.filter(set => nameOf(set).toLowerCase().includes(query) || set.key.includes(query));
+  const shown = RULE_LIBRARY.filter(set => nameOf(set).toLowerCase().includes(query)
+    || set.key.includes(query) || set.lines.some(line => line.value.includes(query)));
 
   function toggle(key: string) {
     setPicked((current) => {
@@ -39,48 +42,76 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
     });
   }
 
+  function renderSet(set: LibrarySet) {
+    const name = nameOf(set);
+    const reserved = used.has(name.toLowerCase());
+    const checked = picked.has(set.key);
+    const icon = ruleSetIcon(set.icon);
+    const sources = set.lines.map(line => line.value);
+    return (
+      <button
+        aria-checked={checked}
+        aria-description={sources.join(', ')}
+        aria-label={reserved ? `${name} ${t('rules.libraryNameTaken')}` : name}
+        className={cn(
+          'grid min-h-14 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] content-start items-center gap-x-2 gap-y-0.5 border-t px-3 py-2 text-start text-sm transition-colors outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-sm:content-center sm:odd:border-e',
+          checked ? 'bg-accent' : 'enabled:hover:bg-[var(--color-hover)]',
+        )}
+        disabled={reserved}
+        key={set.key}
+        onClick={() => toggle(set.key)}
+        role='checkbox'
+        type='button'
+      >
+        <icon.Icon aria-hidden='true' className={cn('size-4', checked ? 'text-primary' : 'text-[var(--color-text-secondary)]')} />
+        <span className='truncate font-medium'>{name}</span>
+        {reserved
+          ? <span className='text-xs'>{t('rules.libraryNameTaken')}</span>
+          : (
+              <span
+                aria-hidden='true'
+                className={cn(
+                  'flex size-3.5 items-center justify-center rounded-[4px] border',
+                  checked ? 'border-primary bg-primary text-primary-foreground' : 'border-[var(--color-border-strong)]',
+                )}
+              >
+                {checked && <Check className='size-3' strokeWidth={3} />}
+              </span>
+            )}
+        <span className='col-span-2 col-start-2 flex flex-wrap gap-x-2 font-[family-name:var(--font-data)] text-2xs text-muted-foreground'>
+          {sources.map(source => <span className='wrap-anywhere' key={source}>{source}</span>)}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent size='wide'>
+      {/* Keep search in place as the matching rows change the height below it. */}
+      <DialogContent className='top-[max(1rem,calc(50dvh-25rem))] flex translate-y-0 flex-col sm:max-w-[min(52rem,calc(100%-2rem))]' size='wide'>
         <DialogHeader>
           <DialogTitle>{t('rules.libraryTitle')}</DialogTitle>
+          <DialogDescription>{t('rules.libraryDescription')}</DialogDescription>
         </DialogHeader>
-        <SearchField className='flex-none' label={t('rules.librarySearch')} onValueChange={setSearch} value={search} />
-        <ScrollArea className='h-80 max-sm:h-[50dvh]'>
-          {shown.length === 0
-            ? <p className='flex h-80 items-center justify-center text-sm text-muted-foreground max-sm:h-[50dvh]'>{t('rules.noMatch')}</p>
-            : (
-                <div className='grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-1.5'>
-                  {shown.map((set) => {
-                    const name = nameOf(set);
-                    const added = used.has(name.toLowerCase());
-                    const checked = added || picked.has(set.key);
-                    const icon = ruleSetIcon(set.icon);
-                    return (
-                      <button
-                        aria-checked={checked}
-                        aria-disabled={added || undefined}
-                        className={cn(
-                          'flex h-10 min-w-0 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border px-3 text-start text-sm outline-none select-none hover:bg-[var(--color-hover)] focus-visible:border-primary',
-                          checked && !added && 'bg-accent',
-                          added && 'cursor-default text-[var(--color-text-secondary)] hover:bg-transparent',
-                        )}
-                        key={set.key}
-                        onClick={() => !added && toggle(set.key)}
-                        role='checkbox'
-                        type='button'
-                      >
-                        <icon.Icon aria-hidden='true' className='size-4 flex-none text-[var(--color-text-secondary)]' />
-                        <span className='min-w-0 flex-1 truncate font-medium'>{name}</span>
-                        {added
-                          ? <span className='flex-none text-xs'>{t('rules.added')}</span>
-                          : checked ? <Check aria-hidden='true' className='size-4 flex-none text-primary' /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-        </ScrollArea>
+        <div className='flex min-h-0 flex-col overflow-hidden rounded-md border'>
+          <div className='flex flex-none items-center gap-3 bg-[var(--color-surface-raised)] p-2 pe-3'>
+            <SearchField label={t('rules.librarySearch')} onValueChange={setSearch} value={search} />
+            <span className='flex-none text-xs text-muted-foreground tabular-nums max-[520px]:hidden'>
+              {t('rules.libraryCount', { count: shown.length })}
+            </span>
+          </div>
+          <ScrollArea className='max-h-[38rem]'>
+            <HeightTransition>
+              {shown.length === 0
+                ? <RegionState className='border-t' icon={SearchX} title={t('rules.noMatch')} />
+                : (
+                    <div className={cn('grid auto-rows-fr sm:grid-cols-2', shown.length % 2 === 1 && 'sm:after:border-t sm:after:border-border')}>
+                      {shown.map(renderSet)}
+                    </div>
+                  )}
+            </HeightTransition>
+          </ScrollArea>
+        </div>
         <DialogFooter className='flex-nowrap'>
           <Button onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
           <Button

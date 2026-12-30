@@ -13,6 +13,8 @@ import { ServerPathInput } from '@/components/server-path-input';
 import { createMockApiClient } from '@/tests/api/mock-api-client';
 import { createFakeFilesystemApi } from '@/tests/api/fake-filesystem';
 
+const resources = '/var/lib/sing-box-panel/runtime/resources';
+
 function Harness({ mode = 'file', initial = '', readOnly = false }: { mode?: FilesystemMode; initial?: string; readOnly?: boolean }) {
   const [value, setValue] = useState(initial);
   return <ServerPathInput aria-label='Certificate path' value={value} mode={mode} readOnly={readOnly} onValueChange={setValue} />;
@@ -73,13 +75,13 @@ describe('server path input', () => {
     const folder = dialog.getByRole('button', { name: 'logs/' });
     folder.focus();
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', '/var/lib/sing-box-panel/runtime/logs'));
+    await waitFor(() => expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', `${resources}/logs`));
     await user.click(dialog.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue('/var/lib/sing-box-panel/runtime/logs'));
+    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue(`${resources}/logs`));
   });
 
-  it('selects a directory without entering it and waits for explicit confirmation', async () => {
-    const { api, user } = setup('directory');
+  it.each(['directory', 'output-directory'] as const)('selects a child for %s without entering it and waits for explicit confirmation', async mode => {
+    const { api, user } = setup(mode);
     const dialog = await openPicker(user);
     const folder = dialog.getByRole('button', { name: 'rules/' });
     await user.click(folder);
@@ -89,11 +91,40 @@ describe('server path input', () => {
     expect(api.resolveFilesystemPath).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Certificate path')).toHaveValue('');
     await user.click(dialog.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue('/var/lib/sing-box-panel/runtime/rules'));
-    expect(api.resolveFilesystemPath).toHaveBeenCalledWith({ path: '/var/lib/sing-box-panel/runtime/rules', mode: 'directory' }, expect.any(AbortSignal));
+    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue(`${resources}/rules`));
+    expect(api.resolveFilesystemPath).toHaveBeenCalledWith({ path: `${resources}/rules`, mode }, expect.any(AbortSignal));
   });
 
-  it('starts the breadcrumb at the resource directory returned by the node', async () => {
+  it('starts in resources and lets a directory input navigate up to the filesystem root', async () => {
+    const { api, user } = setup('directory');
+    const dialog = await openPicker(user);
+    const breadcrumb = dialog.getByRole('navigation', { name: 'Directory breadcrumb' });
+    expect(breadcrumb).toHaveAttribute('title', resources);
+    await user.click(dialog.getByRole('button', { name: 'Parent directory' }));
+    expect(await dialog.findByRole('button', { name: 'resources/' })).toBeVisible();
+    await user.click(within(breadcrumb).getByRole('button', { name: '/' }));
+    await user.click(await dialog.findByRole('button', { name: 'etc/' }));
+    await user.click(dialog.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue('/etc'));
+    expect(api.resolveFilesystemPath).toHaveBeenCalledWith({ path: '/etc', mode: 'directory' }, expect.any(AbortSignal));
+  });
+
+  it.each(['output-file', 'output-directory'] as const)('lets a %s browse outside resources but keeps the draft if the node rejects it', async mode => {
+    const { api, user } = setup(mode, '/etc/sing-box');
+    const dialog = await openPicker(user);
+    if (mode === 'output-file') await user.click(dialog.getByRole('button', { name: 'private.key' }));
+    await user.click(dialog.getByRole('button', { name: 'Confirm' }));
+    expect(api.resolveFilesystemPath).toHaveBeenCalledWith({
+      path: mode === 'output-file' ? '/etc/sing-box/private.key' : '/etc/sing-box', mode,
+    }, expect.any(AbortSignal));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('runtime/resources');
+    expect(screen.getByLabelText('Certificate path')).toHaveValue('/etc/sing-box');
+    await user.click(dialog.getByRole('button', { name: 'Parent directory' }));
+    expect(await dialog.findByRole('button', { name: 'sing-box/' })).toBeVisible();
+    expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('starts the breadcrumb at the resource directory returned by an older node', async () => {
     const { api, user } = setup('directory');
     const root = '/some/local/data/runtime/resources';
     api.listFilesystemEntries.mockResolvedValueOnce({
@@ -144,13 +175,13 @@ describe('server path input', () => {
 
   it('accepts new output paths in the form field without a filename area in the picker', async () => {
     const { api, user } = setup('output-file');
-    const path = '/var/lib/sing-box-panel/runtime/logs/新 日志.log';
+    const path = `${resources}/logs/新 日志.log`;
     await user.type(screen.getByLabelText('Certificate path'), path);
     const dialog = await openPicker(user);
     expect(dialog.queryByText('File name')).not.toBeInTheDocument();
     expect(dialog.queryByText('Choose a directory and enter a file name without /. This selects a path without creating a file.')).not.toBeInTheDocument();
     expect(dialog.queryAllByRole('textbox')).toEqual([]);
-    expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', '/var/lib/sing-box-panel/runtime/logs');
+    expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', `${resources}/logs`);
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await user.click(dialog.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -240,9 +271,9 @@ describe('server path input', () => {
 
   it.each([
     ['file', '/etc/sing-box/certificate.pem', 'private.key'],
-    ['socket', '/var/lib/sing-box-panel/runtime', 'protect.sock'],
-    ['output-file', '/var/lib/sing-box-panel/runtime', 'cache.db'],
-    ['directory', '/var/lib/sing-box-panel/runtime', 'logs/'],
+    ['socket', resources, 'protect.sock'],
+    ['output-file', resources, 'cache.db'],
+    ['directory', resources, 'logs/'],
   ] as const)('keeps the dialog and draft after a %s fails validation and allows retry', async (mode, initial, button) => {
     const { api, user } = setup(mode, initial);
     api.resolveFilesystemPath.mockRejectedValueOnce(new ApiRequestError('gone', { code: 'filesystem_not_found', status: 404 }));
@@ -348,8 +379,8 @@ describe('server path input', () => {
     expect(api.resolveFilesystemPath).not.toHaveBeenCalled();
     expect(dialog.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
     await user.click(dialog.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue(`/var/lib/sing-box-panel/runtime/${name}`));
-    expect(api.resolveFilesystemPath).toHaveBeenCalledWith({ path: `/var/lib/sing-box-panel/runtime/${name}`, mode }, expect.any(AbortSignal));
+    await waitFor(() => expect(screen.getByLabelText('Certificate path')).toHaveValue(`${resources}/${name}`));
+    expect(api.resolveFilesystemPath).toHaveBeenCalledWith({ path: `${resources}/${name}`, mode }, expect.any(AbortSignal));
   });
 
   it('confirms the visible file after filtering', async () => {
@@ -367,24 +398,28 @@ describe('server path input', () => {
   });
 
   it('clears the selected output file when navigating to another directory', async () => {
-    const { api, user } = setup('output-file', '/var/lib/sing-box-panel/runtime/cache.db');
+    const { api, user } = setup('output-file', `${resources}/cache.db`);
     const dialog = await openPicker(user);
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await user.click(dialog.getByRole('button', { name: 'cache.db' }));
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeEnabled();
     await user.dblClick(dialog.getByRole('button', { name: 'logs/' }));
-    await waitFor(() => expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', '/var/lib/sing-box-panel/runtime/logs'));
+    await waitFor(() => expect(dialog.getByRole('navigation', { name: 'Directory breadcrumb' })).toHaveAttribute('title', `${resources}/logs`));
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
-    expect(screen.getByLabelText('Certificate path')).toHaveValue('/var/lib/sing-box-panel/runtime/cache.db');
+    expect(screen.getByLabelText('Certificate path')).toHaveValue(`${resources}/cache.db`);
     expect(api.resolveFilesystemPath).not.toHaveBeenCalled();
   });
 
-  it.each(['breadcrumb', 'parent'])('returns from an unreadable directory using the %s', async navigation => {
+  it.each([
+    ['breadcrumb', 'filesystem_forbidden', 403, 'permission'],
+    ['parent', 'filesystem_forbidden', 403, 'permission'],
+    ['breadcrumb', 'filesystem_invalid', 400, 'Check the path'],
+  ] as const)('returns using the %s after a %s error', async (navigation, code, status, message) => {
     const { api, user } = setup('directory', '/etc');
     const dialog = await openPicker(user);
-    api.listFilesystemEntries.mockRejectedValueOnce(new ApiRequestError('denied', { code: 'filesystem_forbidden', status: 403 }));
+    api.listFilesystemEntries.mockRejectedValueOnce(new ApiRequestError('denied', { code, status }));
     await user.dblClick(dialog.getByRole('button', { name: 'sing-box/' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent('permission');
+    expect(await dialog.findByRole('alert')).toHaveTextContent(message);
     expect(dialog.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     const back = navigation === 'parent'
       ? dialog.getByRole('button', { name: 'Parent directory' })

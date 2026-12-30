@@ -10,7 +10,10 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/rehuony/sing-box-panel/internal/geo"
+	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 )
 
 // Locator answers where an address is and which network holds it.
@@ -20,8 +23,7 @@ type Locator interface {
 	Status() geo.Status
 }
 
-// SetLocator gives the service the locator places come from; without one
-// nothing is placed.
+// SetLocator supplies the panel's lookups for addresses without a reporting agent.
 func (application *Service) SetLocator(locator Locator) {
 	application.locator = locator
 }
@@ -104,15 +106,28 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 	if err != nil {
 		return NetworkPlaces{}, err
 	}
-	for _, node := range input.nodes {
+	nodes, err := application.database.Nodes(ctx)
+	if err != nil {
+		return NetworkPlaces{}, err
+	}
+	for _, node := range nodes {
 		if !input.router.fleet[node.ID] {
 			continue
 		}
-		host := node.ReportedPublicIP
-		if _, err := netip.ParseAddr(host); err != nil {
-			host = networkHost(node)
+		if node.ProtocolMinor < 8 {
+			// Older agents only reported an address.
+			host := node.Report.PublicIP
+			if _, err := netip.ParseAddr(host); err != nil {
+				host = input.hosts[node.ID]
+			}
+			places.Nodes = append(places.Nodes, application.placeNode(ctx, node.ID, host))
+			continue
 		}
-		places.Nodes = append(places.Nodes, application.placeNode(ctx, node.ID, host))
+		var report nodeapi.StateReport
+		if err := proto.Unmarshal(node.StateReport, &report); err != nil {
+			return NetworkPlaces{}, fmt.Errorf("decode state report for node %s: %w", node.ID, err)
+		}
+		places.Nodes = append(places.Nodes, reportedNode(node.ID, report.GetHost()))
 	}
 	for _, table := range input.routing.Tables {
 		for _, target := range table.targets() {
@@ -132,6 +147,21 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 		places.Users = append(places.Users, user)
 	}
 	return places, nil
+}
+
+// A public host override or an inter-node address may lead to a different
+// machine. Only the IP in this report belongs with the reported location.
+func reportedNode(id string, host *nodeapi.Host) PlacedNode {
+	node := PlacedNode{NodeID: id, Address: host.GetPublicIp()}
+	if location := host.GetPublicLocation(); location != nil {
+		node.Place = &geo.Place{
+			Latitude: location.Latitude, Longitude: location.Longitude, CountryCode: location.CountryCode,
+			Country: geo.LocalizedNames(location.CountryEn, location.CountryZh),
+			City:    geo.LocalizedNames(location.CityEn, location.CityZh),
+			ASN:     uint(location.Asn), Organization: location.Organization,
+		}
+	}
+	return node
 }
 
 func (application *Service) placeNode(ctx context.Context, id, host string) PlacedNode {

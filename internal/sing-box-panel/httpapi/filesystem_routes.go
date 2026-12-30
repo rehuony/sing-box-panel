@@ -45,7 +45,7 @@ func (handler *Handler) resolveFilesystemPath(w http.ResponseWriter, request *ht
 		return
 	}
 	switch query.Get("mode") {
-	case "file", "directory", "output-file", "socket":
+	case "file", "directory", "output-file", "output-directory", "socket":
 	default:
 		writeInvalidFilesystemQuery(w, request)
 		return

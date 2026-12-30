@@ -20,6 +20,7 @@ export function NodeHead({ node, onClose }: { node: NetNode; onClose: () => void
   const { text, tone } = useNodeState()(node);
   return (
     <PanelHead
+      address={node.address}
       mark={<StateMark tone={tone} />}
       onClose={onClose}
       open={node.imported ? undefined : nodeWindowPath(node.id, 'overview')}
