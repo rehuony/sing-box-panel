@@ -386,10 +386,17 @@ the order of the saved sets immediately. A failed or conflicting reorder
 returns to the saved order and keeps local edits. At the foot of the rail
 you can update lists or create a set from the library, a blank set or rule text.
 
-Switching sets keeps the selected view. Entries shows a single source once
-above the list, or the source of each entry when several are present. Filtering
-shows the matching count alongside the total. Follow an overlap to the matching
-or covering entry in another set, or a subscription name to its row in Sources.
+Switching sets keeps the selected view and clears filters. In Entries and
+Sources, choose Add rules in the top bar to add rules or subscription references.
+
+Entries shows Type, Entry, Overlap and Source for every set. Search beside the
+tabs and use the Type and Source headings to narrow the list when several
+choices exist. Select Overlap to see shared or repeated entries. When other
+sets cover different entries, the same heading lets you choose a specific
+set. The Entry heading shows the number of matches and the Entries tab keeps
+the total. Each row keeps its source visible after filtering. Follow an
+overlap to the matching or covering entry in another set, or a subscription
+name to its row in Sources.
 Downloaded entries are read-only. To edit a custom rule value, double-click it or
 choose the pencil. Enter or leaving the field keeps a valid change in the
 current draft, preserving its type and position. Escape cancels the edit.

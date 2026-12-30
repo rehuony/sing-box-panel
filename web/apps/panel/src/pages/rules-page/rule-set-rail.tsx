@@ -2,9 +2,9 @@ import { cn } from '@shared/lib/utils';
 import { CSS } from '@dnd-kit/utilities';
 import { useTranslation } from 'react-i18next';
 import { useLayoutEffect, useRef } from 'react';
-import { BookOpen, Cloud, FileDown, Plus, RefreshCw } from 'lucide-react';
 import { useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { formatDateTime, formatShortDateTime } from '@shared/lib/format-time';
+import { BookOpen, Cloud, FileDown, Plus, RefreshCw, SquarePlus } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
 
 import { IconAction } from '@/components/icon-action';
@@ -121,7 +121,7 @@ export function RuleSetRail({
         <DropdownMenuTrigger
           render={<IconAction className='focus-visible:text-foreground' label={t('rules.new')} />}
         >
-          <Plus aria-hidden='true' />
+          <SquarePlus aria-hidden='true' />
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='w-auto min-w-44' side='top'>
           <DropdownMenuItem onClick={onBlank}>

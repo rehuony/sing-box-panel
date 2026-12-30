@@ -21,10 +21,10 @@ export function RuleAddDialog({ current, onAdd, onOpenChange, open }: {
       <DialogTrigger
         render={(
           <StripAction
-            className='@max-[30rem]/pane:w-(--control-height-sm) @max-[30rem]/pane:px-0'
+            className='@max-[38rem]/pane:w-(--control-height-sm) @max-[38rem]/pane:px-0'
             icon={<Plus aria-hidden='true' data-icon='inline-start' />}
             label={t('rules.entries.addLabel')}
-            labelClassName='@max-[30rem]/pane:sr-only'
+            labelClassName='@max-[38rem]/pane:sr-only'
           />
         )}
       />
