@@ -1,15 +1,14 @@
 import { cn } from '@shared/lib/utils';
-import { useMemo, useState } from 'react';
-import { Check, SearchX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useMemo, useRef, useState } from 'react';
 import { Button } from '@shared/components/ui/button';
+import { ArrowUpRight, Check, SearchX } from 'lucide-react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
 import { RegionState } from '@/components/region-state';
 import { SearchField } from '@/components/search-field';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
-import { HeightTransition } from '@/components/height-transition';
 
 import type { LibrarySet } from './rule-library';
 
@@ -26,6 +25,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const searchRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const used = useMemo(() => new Set(taken.map(name => name.toLowerCase())), [taken]);
@@ -54,7 +54,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
         aria-description={sources.join(', ')}
         aria-label={reserved ? `${name} ${t('rules.libraryNameTaken')}` : name}
         className={cn(
-          'grid min-h-14 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] content-start items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-start text-sm ring-1 ring-border transition-colors outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-sm:content-center max-sm:px-3',
+          'grid min-h-16.5 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] content-start items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-start text-sm ring-1 ring-border transition-colors outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-sm:content-center max-sm:px-3',
           checked ? 'bg-accent' : 'enabled:hover:bg-[var(--color-hover)]',
         )}
         disabled={reserved}
@@ -87,29 +87,41 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      {/* Keep search in place as the matching rows change the height below it. */}
-      <DialogContent className='top-[max(1rem,calc(50dvh-18rem))] flex w-[calc(100%-2rem)] translate-y-0 flex-col' size='workspace'>
+      <DialogContent
+        className='flex w-[calc(100%-2rem)] flex-col'
+        initialFocus={type => type === 'touch' ? true : searchRef.current}
+        size='workspace'
+      >
         <DialogHeader>
-          <DialogTitle>{t('rules.libraryTitle')}</DialogTitle>
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-1 pe-9'>
+            <DialogTitle className='pr-0'>{t('rules.libraryTitle')}</DialogTitle>
+            <a
+              className='inline-flex h-6 items-center gap-0.5 rounded-sm text-xs text-primary underline-offset-2 hover:underline focus-visible:underline'
+              href='https://github.com/MetaCubeX/meta-rules-dat#数据内容说明'
+              rel='noopener noreferrer'
+              target='_blank'
+            >
+              {t('rules.libraryDocs')}
+              <ArrowUpRight aria-hidden className='size-3.5' />
+            </a>
+          </div>
           <DialogDescription>{t('rules.libraryDescription')}</DialogDescription>
         </DialogHeader>
         <div className='flex min-h-0 flex-col overflow-hidden rounded-md border'>
           <div className='flex flex-none items-center gap-3 bg-[var(--color-surface-raised)] p-2 pe-3'>
-            <SearchField label={t('rules.librarySearch')} onValueChange={setSearch} value={search} />
+            <SearchField label={t('rules.librarySearch')} onValueChange={setSearch} ref={searchRef} value={search} />
             <span className='flex-none text-xs text-muted-foreground tabular-nums max-[520px]:hidden'>
               {t('rules.libraryCount', { count: shown.length })}
             </span>
           </div>
-          <ScrollArea className='max-h-[21.5rem]'>
-            <HeightTransition>
-              {shown.length === 0
-                ? <RegionState className='border-t' icon={SearchX} title={t('rules.noMatch')} />
-                : (
-                    <div className='grid auto-rows-fr gap-px overflow-hidden border-t sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]'>
-                      {shown.map(renderSet)}
-                    </div>
-                  )}
-            </HeightTransition>
+          <ScrollArea className='h-[21.5rem] border-t' contentClassName='flex flex-col'>
+            {shown.length === 0
+              ? <RegionState icon={SearchX} title={t('rules.noMatch')} />
+              : (
+                  <div className='grid shrink-0 auto-rows-fr gap-px sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]'>
+                    {shown.map(renderSet)}
+                  </div>
+                )}
           </ScrollArea>
         </div>
         <DialogFooter className='flex-nowrap'>
