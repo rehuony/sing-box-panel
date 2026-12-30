@@ -29,6 +29,7 @@ import { readLines, sameLines, selectLine, textOf } from './rule-lines';
 export type RuleTab = 'entries' | 'sources' | 'text';
 
 const dataFace = 'font-[family-name:var(--font-data)]';
+const tabCount = cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums @max-[20rem]/pane:sr-only', dataFace);
 /**
  * The set's name as text with a rename action after it; double-clicking the
  * name renames it too. On a touch screen a tap on the name renames it, and
@@ -212,7 +213,7 @@ export function RuleSetPane({
     if (tab !== 'entries' || !analysis) return [];
     return filtered ? filterRows(analysis.rows, filter) : analysis.rows;
   }, [analysis, tab, filtered, filter]);
-  const showCount = tab === 'entries' && filtered && analysis && !loading;
+  const total = entryCount.toLocaleString();
   const sourceName = (source: string) => source === OWN ? t('rules.sources.own') : source;
 
   function canFinishEdit() {
@@ -385,15 +386,11 @@ export function RuleSetPane({
           <TabsList aria-label={t('rules.tabs.label')} className='max-w-full flex-none justify-start overflow-x-auto [scrollbar-width:none] *:data-[slot=tabs-trigger]:flex-none @max-[56rem]/pane:*:data-[slot=tabs-trigger]:px-1.5 @max-[24rem]/pane:*:data-[slot=tabs-trigger]:min-w-11 @max-[24rem]/pane:*:data-[slot=tabs-trigger]:px-1 @max-[24rem]/pane:*:data-[slot=tabs-trigger]:text-compact' variant='pill'>
             <TabsTrigger value='entries'>
               {t('rules.tabs.entries')}
-              <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums', !showCount && '@max-[20rem]/pane:sr-only', dataFace)}>
-                {showCount
-                  ? t('rules.entries.shown', { shown: rows.length.toLocaleString(), total: entryCount.toLocaleString() })
-                  : entryCount.toLocaleString()}
-              </span>
+              <span className={tabCount}>{total}</span>
             </TabsTrigger>
             <TabsTrigger value='sources'>
               {t('rules.tabs.sources')}
-              <span className={cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums @max-[20rem]/pane:sr-only', dataFace)}>{sources.length}</span>
+              <span className={tabCount}>{sources.length}</span>
             </TabsTrigger>
             <TabsTrigger value='text'>{t('rules.tabs.text')}</TabsTrigger>
           </TabsList>
@@ -440,6 +437,7 @@ export function RuleSetPane({
               analysis={analysis}
               clearSource={filter.source !== null && !filterLabel ? clearFilters : null}
               filter={filter}
+              filteredCount={filtered && analysis && !loading ? t('rules.entries.shown', { shown: rows.length.toLocaleString(), total }) : null}
               lines={set.lines}
               onEdit={finishEdit}
               onEditing={() => onChange({ editing: true })}

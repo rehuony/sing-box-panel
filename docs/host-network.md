@@ -76,18 +76,22 @@ it off on a stopped core clears the preference immediately.
 The editor shows one `name = value` per line. Active lines are managed by
 the node. A leading `#` shows the current system value as an example. Remove
 the `#` to manage that setting, or add a line with its full name. To release
-a setting, comment out or remove the line. **Find / replace** locates a
-setting. Press `Ctrl+/` or `Cmd+/` to toggle `#` on the current or selected
-lines. **Copy kernel settings** copies the current text, including comments
-and unsaved edits. The node stores only the active settings.
+a setting, comment out or remove the line. Press `Ctrl+/` or `Cmd+/` to toggle
+`#` on the current or selected lines. **Format kernel settings** puts one space
+on each side of `=` in active and commented settings. Editing preserves your
+spacing and you can undo formatting in one step. **Copy kernel settings** copies
+the current text, including comments and unsaved edits. The node stores only
+the active settings.
 
 ```ini
 # net.ipv4.tcp_congestion_control = cubic
 net.core.somaxconn = 8192
 ```
 
-**Use recommended** fills a draft and keeps additional settings. **Save**
-shows a preview. Review the exact before and after values, then choose **Apply**.
+**Use recommended** works even if the draft contains errors. It replaces values
+for settings with recommendations and keeps other lines. Correct any remaining
+errors to enable **Save** and preview the changes. Review the exact before and
+after values, then choose **Apply**.
 These settings are shared with other applications. Measure throughput, loss,
 latency and memory usage for your own workloads before keeping a change.
 
@@ -129,7 +133,8 @@ approved entry in `/proc/sys`, reads it back and returns fresh readings to the
 panel. This needs no core restart. If a write fails the node attempts to
 restore earlier values and reports conflicts with local edits.
 
-**Use system values for all settings** releases every field and restores the
+**Reset all to system values** prepares a draft that releases every field.
+After you save and confirm, the node restores the
 values recorded before management on this boot. If a local administrator has
 since changed one, the node leaves that value in place. After reboot the
 node reads new baselines before reapplying the confirmed policy. It writes

@@ -262,13 +262,14 @@ function Overlaps({ onOverlap, others, row }: {
 
 /** Keep the active input mounted even when the virtual window scrolls past it. */
 export function EntryTable({
-  added, analysis, clearSource, filter, highlight, lines, loading, onEdit, onEditing, onLocate, onOverlap, onRemove,
-  rows, sets, single, sourceName,
+  added, analysis, clearSource, filter, filteredCount, highlight, lines, loading, onEdit, onEditing, onLocate,
+  onOverlap, onRemove, rows, sets, single, sourceName,
 }: {
   added: ReadonlySet<string>;
   clearSource: ReactNode;
   analysis: SetAnalysis | null;
   filter: EntryFilter;
+  filteredCount: string | null;
   rows: EntryRow[];
   lines: RuleLine[];
   single: string | null;
@@ -314,7 +315,10 @@ export function EntryTable({
     <>
       <div className={cn(columns, 'h-8 flex-none border-y bg-[var(--color-surface-raised)] text-xs whitespace-nowrap text-[var(--color-text-faint)] pointer-coarse:h-11')}>
         <span className={typeColumn}>{t('rules.entries.head.kind')}</span>
-        <span className='flex-1'>{t('rules.entries.head.value')}</span>
+        <span className='flex flex-1 items-baseline gap-1.5'>
+          {t('rules.entries.head.value')}
+          {filteredCount && <span className={cn('tabular-nums', dataFace)} role='status'>{filteredCount}</span>}
+        </span>
         {single === null
           ? total > 0 && <span className={sourceColumn}>{t('rules.entries.head.source')}</span>
           : single === OWN
@@ -322,7 +326,7 @@ export function EntryTable({
             : <SourceLink header onLocate={onLocate} source={single} />}
         {clearSource}
       </div>
-      <ScrollArea className='min-h-0 flex-1' viewportRef={ref}>
+      <ScrollArea className='min-h-0 flex-1' contentClassName='flex flex-col' viewportRef={ref}>
         {state ?? (
           <ul aria-label={t('rules.tabs.entries')} className='relative transition-none' style={{ height: rows.length * height }}>
             {visible.map((index) => {

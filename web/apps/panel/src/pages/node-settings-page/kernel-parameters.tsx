@@ -1,19 +1,18 @@
-import { createPortal } from 'react-dom';
+import { useMemo, useRef } from 'react';
+import { minimalSetup } from 'codemirror';
 import { EditorView } from '@codemirror/view';
 import { useTranslation } from 'react-i18next';
-import { useMemo, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
-import { openSearchPanel, search } from '@codemirror/search';
-import { Copy, RotateCcw, Search, WandSparkles } from 'lucide-react';
+import { Braces, Copy, Lightbulb, ListRestart } from 'lucide-react';
 
 import type { KernelParameter } from '@/api/api-client';
 
+import { CodeEditor } from '@/components/code-editor';
 import { IconAction } from '@/components/icon-action';
 import { FileToolbar } from '@/components/title-strip';
 import { InfoTooltip } from '@/components/info-tooltip';
-import { CodeEditor, EditorSearchPanel, SearchPanelHost } from '@/components/code-editor';
 
-import { kernelEditor } from './kernel-editor';
+import { formatKernel, kernelEditor } from './kernel-editor';
 import { kernelText, recommendedText } from './kernel-policy';
 
 export function KernelParameters({ parameters, edits, update, disabled, invalid }: {
@@ -25,13 +24,8 @@ export function KernelParameters({ parameters, edits, update, disabled, invalid 
 }) {
   const { t } = useTranslation();
   const editorRef = useRef<EditorView | null>(null);
-  const [panel, setPanel] = useState<SearchPanelHost | null>(null);
   const extensions = useMemo(() => [
     kernelEditor,
-    search({
-      top: true, literal: true,
-      createPanel: view => new SearchPanelHost(view, setPanel, () => setPanel(null)),
-    }),
     EditorView.contentAttributes.of({
       'aria-keyshortcuts': 'Control+/ Meta+/',
       ...(invalid && { 'aria-invalid': 'true', 'aria-describedby': 'host-kernel-problem' }),
@@ -60,28 +54,28 @@ export function KernelParameters({ parameters, edits, update, disabled, invalid 
         tools={(
           <>
             <IconAction
-              aria-keyshortcuts='Control+f Meta+f'
-              label={t('configuration.advanced.search')}
-              onClick={() => editorRef.current && openSearchPanel(editorRef.current)}
-              variant='flat'
-            >
-              <Search aria-hidden />
-            </IconAction>
-            <IconAction
-              disabled={disabled || invalid || !canRecommend}
-              label={t('node.host.recommend')}
-              onClick={() => change(recommendedText(parameters, text))}
-              variant='flat'
-            >
-              <WandSparkles aria-hidden />
-            </IconAction>
-            <IconAction
               disabled={disabled || !editable}
               label={t('node.host.restore')}
               onClick={() => change(kernelText(parameters, t, true))}
               variant='flat'
             >
-              <RotateCcw aria-hidden />
+              <ListRestart aria-hidden />
+            </IconAction>
+            <IconAction
+              disabled={disabled || !canRecommend}
+              label={t('node.host.recommend')}
+              onClick={() => change(recommendedText(parameters, text))}
+              variant='flat'
+            >
+              <Lightbulb aria-hidden />
+            </IconAction>
+            <IconAction
+              disabled={disabled || !editable || !text.trim()}
+              label={t('node.host.format')}
+              onClick={() => editorRef.current && formatKernel(editorRef.current)}
+              variant='flat'
+            >
+              <Braces aria-hidden />
             </IconAction>
           </>
         )}
@@ -97,7 +91,7 @@ export function KernelParameters({ parameters, edits, update, disabled, invalid 
         </div>
       </FileToolbar>
       <div
-        className='relative isolate min-h-56 min-w-0 flex-1 text-compact [contain:size] [--kernel-inset:var(--space-sm)] @max-lg/field-group:[--kernel-inset:var(--space-xs)] after:pointer-events-none after:absolute after:inset-0 after:z-10 focus-within:after:border focus-within:after:border-[var(--color-border-strong)] data-invalid:after:border data-invalid:after:border-destructive pointer-coarse:text-base'
+        className='relative isolate min-h-56 min-w-0 flex-1 overflow-hidden rounded-lg text-compact [contain:size] [--kernel-inset:var(--space-sm)] @max-lg/field-group:[--kernel-inset:var(--space-xs)] after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] focus-within:after:border focus-within:after:border-[var(--color-border-strong)] data-invalid:after:border data-invalid:after:border-destructive pointer-coarse:text-base'
         data-invalid={invalid || undefined}
       >
         <CodeEditor
@@ -107,9 +101,9 @@ export function KernelParameters({ parameters, edits, update, disabled, invalid 
           language='plain'
           onChange={change}
           ref={editorRef}
+          setup={minimalSetup}
           value={edits === null && !saved ? `# ${t('node.host.noKernelReadings')}` : text}
         />
-        {panel && createPortal(<EditorSearchPanel host={panel} />, panel.dom)}
       </div>
     </>
   );

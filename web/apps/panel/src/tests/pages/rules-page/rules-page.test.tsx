@@ -113,7 +113,8 @@ describe('rules page', () => {
     expect(source.closest('li')).toHaveAttribute('aria-current', 'true');
     await user.click(source);
     expect(await screen.findByText('nflxvideo.net')).toBeVisible();
-    expect(screen.getByRole('tab', { name: /^Entries\s*2 \/ 3$/, selected: true })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Entries\s*3$/, selected: true })).toBeVisible();
+    expect(screen.getByText('2 / 3')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Remove netflix.com' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add rules' }));
     await addRules(user, 'sample.example.com', 'Add 1 item');
@@ -121,7 +122,8 @@ describe('rules page', () => {
     await user.click(screen.getByRole('tab', { name: /^Sources/ }));
     expect(screen.getByRole('button', { name: 'Show the entries of geosite:netflix' }).closest('li')).not.toHaveAttribute('aria-current');
     await user.click(screen.getByRole('button', { name: 'Show the entries of Custom rules' }));
-    expect(screen.getByRole('tab', { name: /^Entries\s*2 \/ 4$/, selected: true })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Entries\s*4$/, selected: true })).toBeVisible();
+    expect(screen.getByText('2 / 4')).toBeVisible();
     expect(screen.queryByText('nflxvideo.net')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('nflxvideo.net')).toBeVisible();
@@ -146,10 +148,12 @@ describe('rules page', () => {
     await user.click(await screen.findByRole('button', { name: /^Direct/ }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
     await user.click(await screen.findByRole('menuitemradio', { name: /^Custom rules\s*1$/ }));
-    expect(screen.getByRole('tab', { name: /^Entries\s*1 \/ 1$/ })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Entries\s*1$/ })).toBeVisible();
+    expect(screen.getByText('1 / 1')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Source: Custom rules' }));
     await user.click(await screen.findByRole('menuitemradio', { name: /^All sources/ }));
     expect(screen.getByRole('tab', { name: /^Entries\s*1$/ })).toBeVisible();
+    expect(screen.queryByText('1 / 1')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Remove cn' }));
     expect(screen.getByRole('button', { name: 'Overlap' })).toBeVisible();

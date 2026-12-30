@@ -6,7 +6,7 @@ import { Button } from '@shared/components/ui/button';
 import { useDeferredValue, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
-import { ArrowLeftRight, CircleCheck, Copy, Server } from 'lucide-react';
+import { ArrowLeftRight, CircleCheck, Copy, SearchX, Server } from 'lucide-react';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
@@ -166,6 +166,8 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
     list = <RegionError className='flex-1' error={nodesError} reload={() => void nodes.refetch()} title={t('configuration.copy.nodesFailed')} />;
   } else if (others.length === 0) {
     list = <RegionState className='flex-1' icon={Server} title={t('configuration.copy.noNodes')} />;
+  } else if (shown.length === 0) {
+    list = <RegionState icon={SearchX} title={t('configuration.copy.noMatch')} />;
   } else {
     list = (
       // The list scrolls only down: its rows take the panel's width and truncate within it.
@@ -188,7 +190,6 @@ export function ConfigurationCopyDialog({ disabled, draft, onReplace }: Configur
               <span className='min-w-0 flex-1 truncate font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)]'>{item.hostname}</span>
             </button>
           ))}
-          {shown.length === 0 ? <p className='m-0 px-3 py-6 text-center text-sm text-muted-foreground'>{t('configuration.copy.noMatch')}</p> : null}
         </div>
       </ScrollArea>
     );

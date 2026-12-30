@@ -18,11 +18,12 @@ export type CodeEditorLanguage = 'json' | 'yaml' | 'plain';
 const languages = { json: () => [json()], yaml: () => [yaml()], plain: () => [] };
 
 /**
- * A code editor in the panel's editor theme: line numbers, history, search
- * and the language's highlighting. Its text follows value, which it reports
- * on every change.
+ * A code editor in the panel's theme with the language's highlighting.
+ * Its text follows value, which it reports on every change.
  */
-export function CodeEditor({ value, onChange, language, label, disabled = false, extensions, ref }: {
+export function CodeEditor({
+  value, onChange, language, label, disabled = false, setup = basicSetup, extensions, ref,
+}: {
   value: string;
   /** Without a change handler the document is read-only and still searchable. */
   onChange?: (value: string) => void;
@@ -30,6 +31,8 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
   /** The editor's accessible name. */
   label: string;
   disabled?: boolean;
+  /** A smaller editor can supply its own base keymap and tools. */
+  setup?: Extension;
   /** More of the editor's setup, such as a language of the caller's own. */
   extensions?: Extension;
   /** The editor's view, to move its selection from outside. */
@@ -52,7 +55,6 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
       doc: latestRef.current.value,
       extensions: [
         EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name="sing-box-panel-style-nonce"]')?.content ?? ''),
-        basicSetup, indentUnit.of('  '), editorTheme,
         optionsRef.current.of([]),
         EditorView.updateListener.of(update => {
           if (update.transactions.some(tr => tr.docChanged && !tr.annotation(Transaction.remote))) {
@@ -72,6 +74,7 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
 
   useLayoutEffect(() => {
     editorRef.current?.dispatch({ effects: optionsRef.current.reconfigure([
+      setup, indentUnit.of('  '), editorTheme,
       languages[language](),
       extensions ?? [],
       EditorState.readOnly.of(disabled || readOnly),
@@ -79,7 +82,7 @@ export function CodeEditor({ value, onChange, language, label, disabled = false,
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-disabled': String(disabled), ...(readOnly ? { tabindex: '0' } : {}) }),
       EditorState.phrases.of(i18n.language.startsWith('zh') ? chineseEditorPhrases : {}),
     ]) });
-  }, [disabled, extensions, i18n.language, label, language, readOnly]);
+  }, [disabled, extensions, i18n.language, label, language, readOnly, setup]);
 
   // A value set from outside, such as the default restored, replaces the text without an undo step.
   useLayoutEffect(() => {

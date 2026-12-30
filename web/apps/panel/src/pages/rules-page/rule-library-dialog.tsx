@@ -54,7 +54,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
         aria-description={sources.join(', ')}
         aria-label={reserved ? `${name} ${t('rules.libraryNameTaken')}` : name}
         className={cn(
-          'grid min-h-14 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] content-start items-center gap-x-2 gap-y-0.5 border-t px-3 py-2 text-start text-sm transition-colors outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-sm:content-center sm:odd:border-e',
+          'grid min-h-14 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] content-start items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-start text-sm ring-1 ring-border transition-colors outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-sm:content-center max-sm:px-3',
           checked ? 'bg-accent' : 'enabled:hover:bg-[var(--color-hover)]',
         )}
         disabled={reserved}
@@ -78,7 +78,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
                 {checked && <Check className='size-3' strokeWidth={3} />}
               </span>
             )}
-        <span className='col-span-2 col-start-2 flex flex-wrap gap-x-2 font-[family-name:var(--font-data)] text-2xs text-muted-foreground'>
+        <span className='col-span-full flex flex-wrap gap-x-1 font-[family-name:var(--font-data)] text-2xs text-muted-foreground max-sm:col-start-2'>
           {sources.map(source => <span className='wrap-anywhere' key={source}>{source}</span>)}
         </span>
       </button>
@@ -88,7 +88,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       {/* Keep search in place as the matching rows change the height below it. */}
-      <DialogContent className='top-[max(1rem,calc(50dvh-25rem))] flex translate-y-0 flex-col sm:max-w-[min(52rem,calc(100%-2rem))]' size='wide'>
+      <DialogContent className='top-[max(1rem,calc(50dvh-18rem))] flex w-[calc(100%-2rem)] translate-y-0 flex-col' size='workspace'>
         <DialogHeader>
           <DialogTitle>{t('rules.libraryTitle')}</DialogTitle>
           <DialogDescription>{t('rules.libraryDescription')}</DialogDescription>
@@ -100,12 +100,12 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
               {t('rules.libraryCount', { count: shown.length })}
             </span>
           </div>
-          <ScrollArea className='max-h-[38rem]'>
+          <ScrollArea className='max-h-[21.5rem]'>
             <HeightTransition>
               {shown.length === 0
                 ? <RegionState className='border-t' icon={SearchX} title={t('rules.noMatch')} />
                 : (
-                    <div className={cn('grid auto-rows-fr sm:grid-cols-2', shown.length % 2 === 1 && 'sm:after:border-t sm:after:border-border')}>
+                    <div className='grid auto-rows-fr gap-px overflow-hidden border-t sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]'>
                       {shown.map(renderSet)}
                     </div>
                   )}
