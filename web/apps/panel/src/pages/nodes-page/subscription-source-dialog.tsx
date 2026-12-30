@@ -40,6 +40,7 @@ import type { SourceContent } from './source-content';
 import { SourceRuleInput } from './source-rule-input';
 import { useIntervalLabel } from './use-interval-label';
 import { SourceNodeSummary } from './source-node-summary';
+import { refreshSourceLists } from './use-source-refresh';
 import { SourceContentField } from './source-content-field';
 import { SourceInput, SourceMethods } from './source-input';
 import { pastedContent, readContentFile, webURL } from './source-content';
@@ -319,7 +320,7 @@ export function SubscriptionSourceDialog({ mode, onClose, onDelete, onRefresh, s
       return client.createSubscriptionSource({ filter, format, kind, name, ...(kind === 'url' ? location : { content: content?.text ?? '' }) });
     },
     onSuccess: (saved) => {
-      void cache.invalidateQueries({ queryKey: ['sources'] });
+      void refreshSourceLists(cache);
       const toastID = toast.add({
         title: t('subscriptions.sources.saved'),
         type: 'success',

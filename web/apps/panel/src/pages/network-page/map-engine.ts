@@ -208,8 +208,8 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
   /** How far out the reader may zoom, and the meridian in the middle of the network, as it was last framed. */
   let least = 200;
   let middle = 0;
-  /** The view shows the network, or the reader has moved it: later places leave it alone. */
-  let framed = false;
+  /** Whether the last fit framed known places or the world alone. */
+  let framedPlaces = false;
   /** The scale of the whole network, past which the reader has zoomed in. */
   let first = 200;
   /** The scale lines take their bends for: the network's as it was last framed, so none leaps once it has grown. */
@@ -339,11 +339,12 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     const easts = all.map(place => eastOf(place.longitude, middle));
     const span = (list: readonly number[]) => (list.length > 0 ? Math.max(...list) - Math.min(...list) : 0);
     const [width, height] = [span(easts), span(all.map(place => place.height))];
-    const fit = Math.min(across / Math.max(0.01, width), down / Math.max(0.01, height), 700);
+    const world = (size.w + 2 * RIM) / TAU;
+    const fit = all.length ? Math.min(across / Math.max(0.01, width), down / Math.max(0.01, height), 700) : world;
     const fill = (size.h - foot()) / (NORTH - SOUTH);
-    least = Math.max(16, (size.w + 2 * RIM) / TAU, clamp(phone() ? fill * 0.75 : 0, fit, fill));
+    least = Math.max(16, world, clamp(phone() ? fill * 0.75 : 0, fit, fill));
     const k = clamp(least, fit, MAX_SCALE);
-    if (all.length === 0) return hold({ k, x: 150 * RAD, y: 0 });
+    if (all.length === 0) return hold({ k, x: middle, y: (NORTH + SOUTH - foot() / k) / 2 });
     const room = size.w - 2 * RIM;
     const wide = width * k > room ? fullest(all, eastward, room / k) : all;
     const held = height * k > down + 1 ? fullest(wide, upward, down / k) : wide;
@@ -376,7 +377,6 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
   // The reader moves the view, which then stays when what is open closes, and no place found later frames it again.
   const own = () => {
     back = null;
-    framed = true;
     moved = true;
     steered = true;
   };
@@ -1217,7 +1217,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     const { aim } = live.current;
     first = to.k;
     back = aim ? 'home' : null;
-    framed = live.current.places.length > 0;
+    framedPlaces = live.current.places.length > 0;
     steered = false;
     moved = false;
     const wanted = aim ? wantedNow(aim, true) : [];
@@ -1377,12 +1377,13 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     first = camera.k;
     bentAt = first;
     blend = null;
-    framed = live.current.places.length > 0;
+    framedPlaces = live.current.places.length > 0;
   }
 
-  /** The first places known are what there is to frame; later ones leave the view alone. */
+  /** Fit when the first place arrives or the last one goes, unless the reader has moved the view. */
   function start() {
-    if (framed || size.w === 0 || live.current.places.length === 0) return;
+    if (moved || size.w === 0 || framedPlaces === (live.current.places.length > 0)) return;
+    back = null;
     frameNetwork();
     if (live.current.aim) look();
   }
@@ -1401,7 +1402,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     // A view on its way lands: where it goes was found for the window as it was.
     const now = bound();
     const close = first * 1.02;
-    const mine = kept && framed && moved;
+    const mine = kept && moved;
     if (!mine) moved = false;
     frameNetwork();
     const refit = (view: Camera) => hold({ ...view, k: view.k > close ? scaled(view.k) : camera.k });

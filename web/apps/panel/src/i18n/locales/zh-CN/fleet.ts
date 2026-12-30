@@ -58,7 +58,7 @@ export const fleet = {
     used: '已用 {{value}}',
   },
   empty: {
-    title: '暂无节点',
+    title: '暂无受控节点',
   },
   filter: {
     all: '全部',

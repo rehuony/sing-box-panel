@@ -1,12 +1,13 @@
 export const network = {
   views: '视图',
   view: { map: '地图', topology: '拓扑' },
-  empty: '还没有节点',
+  empty: '暂无节点',
   noInbound: '请先为节点设置可达地址并应用一次配置，或导入出口节点',
   geoPending: '正在下载地理位置库',
   geoFailed: '无法下载地理位置库',
   attribution: 'IP Geolocation by DB-IP',
   legend: {
+    noInbound: '节点待配置',
     users: '用户',
     healthy: '正常',
     attention: '注意',

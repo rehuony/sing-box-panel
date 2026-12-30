@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
-
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
@@ -8,29 +6,13 @@ import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { queries } from '@/api/queries';
 import { useHashTab } from '@/hooks/use-hash-tab';
 import { useApiClient } from '@/api/api-client-context';
+import { useFleetView } from '@/stores/fleet-view.store';
 import { FleetPage } from '@/pages/fleet-page/fleet-page';
-import { StripDivider, TitleStrip } from '@/components/title-strip';
-import { WorkspaceToolbarActions } from '@/components/workspace-toolbar';
 
 import { SubscriptionNodePanel } from './subscription-node-panel';
 
 const AREAS = ['own', 'imported'] as const;
-const countFace = 'font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums';
-
-/** The nodes the sources import beside the sources that feed them, under the window's section tabs. */
-function ImportedNodes({ sectionTabs }: { sectionTabs: ReactNode }) {
-  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
-  return (
-    <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'>
-      <TitleStrip className='@container/nodes'>
-        {sectionTabs}
-        <StripDivider className='@max-[48rem]/nodes:hidden' />
-        <WorkspaceToolbarActions className='@max-[48rem]/nodes:basis-full' ref={setToolbarTarget} />
-      </TitleStrip>
-      <SubscriptionNodePanel toolbarTarget={toolbarTarget} />
-    </section>
-  );
-}
+const countFace = 'min-w-[2ch] text-center font-[family-name:var(--font-data)] text-xs text-[var(--color-text-faint)] tabular-nums';
 
 /**
  * The nodes window: the machines that run the node service, with their load
@@ -48,6 +30,10 @@ export function NodesPage() {
     own: fleet.data?.items.length,
     imported: pool.data?.items.filter(node => node.origin.kind !== 'inbound').length,
   };
+  // The selection takes over the status line on both tabs, even when the last node leaves.
+  useEffect(() => {
+    if (counts.own === 0) useFleetView.getState().clearSelection();
+  }, [counts.own]);
   const sectionTabs = (
     <Tabs className='max-w-full min-w-0 flex-none' onValueChange={selectArea} value={area}>
       <TabsList aria-label={t('nodes.tabs.label')} className='max-w-full overflow-x-auto [scrollbar-width:none]' variant='pill'>
@@ -60,5 +46,5 @@ export function NodesPage() {
       </TabsList>
     </Tabs>
   );
-  return area === 'own' ? <FleetPage sectionTabs={sectionTabs} /> : <ImportedNodes sectionTabs={sectionTabs} />;
+  return area === 'own' ? <FleetPage sectionTabs={sectionTabs} /> : <SubscriptionNodePanel sectionTabs={sectionTabs} />;
 }

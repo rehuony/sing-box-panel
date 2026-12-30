@@ -33,7 +33,7 @@ export const rules = {
   refreshedSome: '已更新 {{ok}} 个订阅，{{failed}} 个下载失败',
   refreshFailed: '订阅未更新',
   noLists: '保存后才会下载订阅',
-  empty: '还没有规则集',
+  empty: '暂无规则集',
   loadFailed: '无法读取规则',
   move: '移动 {{name}}',
   name: '规则集名称',

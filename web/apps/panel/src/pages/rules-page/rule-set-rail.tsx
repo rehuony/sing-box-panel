@@ -11,8 +11,7 @@ import { IconAction } from '@/components/icon-action';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
 import { dropSlot, SortContext } from '@/components/sortable';
 import { usePrefersReducedMotion } from '@/hooks/use-prefers-reduced-motion';
-import { Rail, RailCount, RailItem, RailItemOverlay } from '@/components/rail';
-import { SubscriptionContentState } from '@/components/subscription-content-state';
+import { Rail, RailCount, RailHeading, RailItem, RailItemOverlay } from '@/components/rail';
 
 import type { DraftSet } from './use-rules-draft';
 
@@ -154,7 +153,7 @@ export function RuleSetRail({
     >
       <Rail bottom={bottom} label={t('rules.sets')}>
         {sets.length === 0
-          ? <li className='flex h-40'><SubscriptionContentState kind='rules' title={t('rules.empty')} /></li>
+          ? <RailHeading end={<RailCount>{sets.length}</RailCount>}>{t('rules.sets')}</RailHeading>
           : (
               <SortContext
                 ended={t('common.orderUpdated')}

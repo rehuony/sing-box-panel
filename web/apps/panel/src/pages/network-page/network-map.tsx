@@ -43,9 +43,10 @@ const focusOf = ({ id, tone }: Spot): Focus => ({ id, kind: tone === 'user' ? 'u
  * lights up, and it closes as a panel does.
  */
 export function NetworkMap({
-  dark, focus, geo, graph, model, nameOf, names, network, onFocus, onList, onNames, waiting,
+  dark, empty, focus, geo, graph, model, nameOf, names, network, onFocus, onList, onNames, waiting,
 }: {
   dark: boolean;
+  empty?: string;
   focus: Focus | null;
   geo: NetworkPlaces['geo'] | undefined;
   model: NetModel;
@@ -410,6 +411,7 @@ export function NetworkMap({
         />
       )}
       <MapFoot
+        empty={waiting || places.length || unplaced.length ? undefined : empty}
         geo={geo}
         legend={legend}
         onFit={refit}

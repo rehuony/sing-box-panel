@@ -46,9 +46,12 @@ function Item({ children, mark }: { children: string; mark: ReactNode }) {
  * phone starts there, and one too narrow for the states breaks that row. A low
  * window has no height for it, and a panel there stands over the bars.
  */
-export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, sheet, unplaced, unplacedOpen }: {
+export function MapFoot({
+  children, empty, geo, legend, onFit, onUnplaced, phone, ref, sheet, unplaced, unplacedOpen,
+}: {
   /** The tools. */
   children: ReactNode;
+  empty?: string;
   geo: NetworkPlaces['geo'] | undefined;
   legend: Legend;
   /** Its bars have changed their size. */
@@ -68,7 +71,7 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
   const [width, setWidth] = useState(0);
   const tones = ORDER.filter(tone => legend.tones.has(tone));
   // How much the legend gives up starts over whenever what it holds or the room it has changes.
-  const holds = [phone, t('network.legend.users'), ...tones, legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, geo?.city_release, geo?.last_error, width].join();
+  const holds = [phone, t('network.legend.users'), ...tones, legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, empty, geo?.city_release, geo?.last_error, width].join();
   const [fit, setFit] = useState({ holds: '', level: 0 });
   const [least, most] = phone ? [2, 3] : [0, 2];
   const level = fit.holds === holds ? fit.level : least;
@@ -122,14 +125,14 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
         </button>
       )
     : null;
-  const wait = geo && !geo.city_release
+  const status = geo && !geo.city_release
     ? (
         <span className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap', level < 2 && 'flex-none')} key='wait' title={geo.last_error ?? t('network.geoPending')}>
           <i aria-hidden='true' className='size-1.5 flex-none rounded-full bg-[var(--color-warning)]' />
           <span className='truncate'>{t(geo.last_error ? 'network.geoFailed' : 'network.geoPending')}</span>
         </span>
       )
-    : null;
+    : empty && <span className='whitespace-nowrap' key='empty' role='status'>{empty}</span>;
   const filled = (part: ReactNode) => (Array.isArray(part) ? part.length > 0 : Boolean(part));
   // A part's key is its place among all of them, so a button that has the keyboard stays as others come and go.
   const groups = (parts: readonly ReactNode[]) => parts.flatMap((part, index) => (filled(part)
@@ -142,8 +145,8 @@ export function MapFoot({ children, geo, legend, onFit, onUnplaced, phone, ref, 
       ]
     : []));
   const own = level >= 2;
-  const upper = groups([!own && states, !own && lines, !own && directions, button, !own && wait]);
-  const lower = own ? groups([states, directions, wait]) : [];
+  const upper = groups([!own && states, !own && lines, !own && directions, button, !own && status]);
+  const lower = own ? groups([states, directions, status]) : [];
   // A finger reaches the button a little past its bar. Whether it all fits is read as soon as its gaps are set.
   const barClass = 'min-w-0 shrink overflow-hidden px-3 text-xs text-[var(--color-text-secondary)] transition-none pointer-coarse:overflow-visible';
   return (

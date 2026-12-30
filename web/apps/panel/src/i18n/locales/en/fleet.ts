@@ -58,7 +58,7 @@ export const fleet = {
     used: '{{value}} used',
   },
   empty: {
-    title: 'No nodes yet',
+    title: 'No managed nodes yet',
   },
   filter: {
     all: 'All',

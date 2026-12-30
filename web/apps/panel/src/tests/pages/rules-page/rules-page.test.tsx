@@ -187,6 +187,15 @@ describe('rules page', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Direct/ })).not.toBeInTheDocument());
     expect(client.saveRules).toHaveBeenCalledWith({ sets: [] }, testRules.updated_at);
+
+    expect(screen.getByText('No rule sets yet')).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: /across rule sets/ })).toBeVisible();
+    const rail = within(screen.getByRole('navigation', { name: 'Rule sets' }));
+    await user.click(rail.getByRole('button', { name: 'New rule set' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Blank rule set' }));
+    expect(await screen.findByRole('textbox', { name: 'Rule set name' })).toHaveFocus();
+    expect(rail.getByRole('button', { name: 'New rule set' })).toBeVisible();
+    expect(screen.queryByText('No rule sets yet')).not.toBeInTheDocument();
   });
 
   it('names a set only through its rename line: a taken name stays open, Escape restores and Enter keeps', async () => {

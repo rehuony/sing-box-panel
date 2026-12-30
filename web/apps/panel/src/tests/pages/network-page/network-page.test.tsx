@@ -23,6 +23,11 @@ const remoteExit = {
   origin: { kind: 'source', source_id: 'sub_1' }, updated_at: '2026-12-01T00:00:00Z',
 } as const;
 
+const withoutFleet = {
+  getFleetStatus: async () => ({ items: [] }),
+  getNetwork: async () => ({ ...testNetwork, eligible_nodes: [], client_entries: [] }),
+};
+
 describe('network page', () => {
   it('shows the map once its places and keys are read, and Escape closes its panel wherever the keyboard is', async () => {
     const user = userEvent.setup();
@@ -151,9 +156,31 @@ describe('network page', () => {
     expect(details.queryByRole('button', { name: new RegExp(testNode.name) })).not.toBeInTheDocument();
   });
 
-  it('hides nodes without a published inbound and explains how to add one', async () => {
+  it('keeps the map and route tracing available without nodes', async () => {
+    const user = userEvent.setup();
+    const target = 'example.org';
+    const client = createMockApiClient({
+      ...withoutFleet,
+      getNetworkPlaces: async () => ({ geo: { city_release: '2026-12' }, nodes: [], users: [] }),
+      traceNetwork: async () => ({ target, matches: [], steps: [{ unit: 'client', target: 'direct' }] }),
+    });
+    render(
+      <TestRouter initialEntries={['/network']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    expect(await screen.findByText('No nodes yet')).toBeVisible();
+    expect(screen.getByRole('group', { name: 'Users and nodes on the map' })).toBeVisible();
+    expect(screen.getByRole('toolbar', { name: 'View tools' })).toBeVisible();
+    await user.type(screen.getByRole('searchbox'), `${target}{Enter}`);
+    expect(await screen.findByRole('complementary', { name: target })).toHaveTextContent('Direct');
+  });
+
+  it('keeps the map available and explains missing inbounds in the library', async () => {
+    const user = userEvent.setup();
     const client = createMockApiClient({
       getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
+      getNetworkPlaces: async () => ({ geo: { city_release: '2026-12' }, nodes: [], users: [] }),
     });
     render(
       <TestRouter initialEntries={['/network#network-topology']}>
@@ -162,6 +189,9 @@ describe('network page', () => {
     );
     expect(await screen.findByText(/Apply a configuration on a node/)).toBeVisible();
     expect(screen.queryByText(testNode.name)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    expect(await screen.findByText('Nodes need configuration')).toBeVisible();
+    expect(screen.getByRole('group', { name: 'Users and nodes on the map' })).toBeVisible();
   });
 
   it('routes a rule set from a manually placed client to an imported exit without a managed node', async () => {
@@ -174,9 +204,8 @@ describe('network page', () => {
       .mockResolvedValueOnce({ target, matches, steps: [{ unit: 'client', target: 'direct' }] })
       .mockResolvedValue({ target, matches, steps: [{ unit: 'client', set_id: 'rule_set_streaming', target: remoteExit.id }] });
     const client = createMockApiClient({
+      ...withoutFleet,
       traceNetwork,
-      getFleetStatus: async () => ({ items: [] }),
-      getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
       getNetworkPlaces: async (_signal, exits) => ({
         geo: {}, nodes: (exits ?? []).map(node_id => ({ address: '203.0.113.1', node_id, place })), users: [],
       }),
@@ -233,6 +262,7 @@ describe('network page', () => {
   it('keeps a loose terminal across views and binds it to a source only after choosing traffic', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({
+      ...withoutFleet,
       getRouting: async () => ({ groups: [], tables: [], updated_at: '2026-12-01T00:00:00Z' }),
     });
     render(
@@ -240,7 +270,9 @@ describe('network page', () => {
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
       </TestRouter>,
     );
-    await user.click(await screen.findByRole('button', { name: 'Add Client to canvas' }));
+    const add = await screen.findByRole('button', { name: 'Add Client to canvas' });
+    expect(screen.queryByText('No nodes yet')).not.toBeInTheDocument();
+    await user.click(add);
     await user.click(screen.getByRole('button', { name: 'Add Reject to canvas' }));
     await user.click(screen.getByRole('tab', { name: 'Map' }));
     await user.click(screen.getByRole('tab', { name: 'Topology' }));
@@ -254,6 +286,8 @@ describe('network page', () => {
     await user.click(await screen.findByRole('menuitem', { name: /^All traffic/ }));
     expect(canvas.queryByRole('button', { name: 'Remove Reject from canvas' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    expect(screen.getByText('Draft preview')).toBeVisible();
     expect(client.saveRouting).not.toHaveBeenCalled();
   });
 
@@ -601,6 +635,7 @@ describe('network page', () => {
       .mockRejectedValueOnce(new Error('away'))
       .mockResolvedValue({ items: [key] });
     const client = createMockApiClient({
+      ...withoutFleet,
       getNetworkPlaces: async () => ({ geo: {}, nodes: [], users: [{ address: '203.0.113.1', key_id: 'k', place }] }),
       listSubscriptionTokens,
     });

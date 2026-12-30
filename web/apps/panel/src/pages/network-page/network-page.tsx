@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode } from 'react';
 
-import { Check, Server } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from '@shared/components/ui/toast-manager';
@@ -14,12 +14,12 @@ import { useHashTab } from '@/hooks/use-hash-tab';
 import { affectedHosts } from '@/utils/host-routing';
 import { matchTarget } from '@/utils/traffic-target';
 import { useApiClient } from '@/api/api-client-context';
+import { RegionError } from '@/components/region-state';
 import { SearchField } from '@/components/search-field';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
 import { HostRouteDialog } from '@/components/host-route-dialog';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
-import { RegionError, RegionState } from '@/components/region-state';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
@@ -327,9 +327,7 @@ export function NetworkPage() {
       : <SubscriptionContentState loading />;
   }
 
-  const empty = !eligible.length && !catalog.imported.size && pool.isSuccess
-    ? t(fleet.data?.items.length ? 'network.noInbound' : 'network.empty')
-    : undefined;
+  const empty = !eligible.length && !catalog.imported.size && pool.isSuccess;
   let content: ReactNode;
   if (fleet.data === undefined) {
     content = fleet.isPending && !fleetError
@@ -339,14 +337,13 @@ export function NetworkPage() {
     content = network.isPending && !networkError
       ? <SubscriptionContentState loading />
       : <RegionError className='flex-1' error={networkError} reload={() => void network.refetch()} title={t('network.edit.loadFailed')} />;
-  } else if (view === 'map' && empty) {
-    content = <RegionState icon={Server} title={empty} />;
   } else if (view === 'topology' && !graph) {
     content = <SubscriptionContentState kind='rules' loading={routing.isPending && !routingError} title={t('network.edit.loadFailed')} />;
   } else if (view === 'map') {
     content = (
       <NetworkMap
         dark={resolvedTheme === 'dark'}
+        empty={empty ? t(fleet.data.items.length ? 'network.legend.noInbound' : 'network.empty') : undefined}
         focus={mapFocus}
         graph={mapGraph}
         geo={places.data?.geo}
@@ -366,7 +363,7 @@ export function NetworkPage() {
         <TopologyView
           draft={draft}
           drawing={drawing!}
-          empty={empty}
+          empty={empty && fleet.data.items.length ? t('network.noInbound') : undefined}
           graph={graph!}
           model={model}
           onPick={setPick}
@@ -418,7 +415,7 @@ export function NetworkPage() {
               />
             </>
           )
-          : preview && !empty && (
+          : preview && (
             <>
               <StripDivider className='max-sm:hidden' />
               <span className='truncate text-compact text-[var(--color-warning-text)]' role='status'>{t('network.map.preview')}</span>
