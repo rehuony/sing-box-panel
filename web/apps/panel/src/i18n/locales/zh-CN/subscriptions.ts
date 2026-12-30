@@ -29,7 +29,7 @@ export const subscriptions = {
     orderSaveFailed: '节点顺序保存失败，已恢复为上次保存的顺序。',
     orderConflict: '移动期间节点池已变化，已重新读取，请再移动一次。',
     loadFailed: '无法载入节点池',
-    empty: '节点池为空',
+    empty: '暂无导入节点',
     noMatch: '没有符合筛选条件的节点',
     originFilter: '来源',
     allOrigins: '全部节点',

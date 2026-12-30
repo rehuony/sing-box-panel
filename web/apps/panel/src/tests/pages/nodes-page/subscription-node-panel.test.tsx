@@ -11,7 +11,7 @@ import { TestRouter } from '@/tests/test-router';
 import { ApiRequestError } from '@/api/api-client';
 import { NodesPage } from '@/pages/nodes-page/nodes-page';
 import { ApiClientProvider } from '@/api/api-client-context';
-import { createMockApiClient } from '@/tests/api/mock-api-client';
+import { createMockApiClient, testSubscriptionSources } from '@/tests/api/mock-api-client';
 
 function inbound(id: string): SubscriptionNode {
   return {
@@ -63,6 +63,43 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('subscription node pool', () => {
+  it('shows the first imported node as soon as its source is saved alongside managed inbounds', async () => {
+    const user = userEvent.setup();
+    const managed = inbound('tokyo');
+    const source = { ...testSubscriptionSources[0], name: 'Provider', node_count: 1 };
+    mount({
+      listSubscriptionNodes: vi.fn()
+        .mockResolvedValueOnce(pool([managed]))
+        .mockResolvedValue(pool([managed, sourced('hk-01')])),
+      listSubscriptionSources: vi.fn().mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [source] }),
+      createSubscriptionSource: vi.fn().mockResolvedValue(source),
+      previewSubscriptionSource: vi.fn().mockResolvedValue({
+        format: 'share-links', items: [{ location: 'line 1', name: 'hk-01', protocol: 'trojan', kept: true }],
+      }),
+    });
+    await screen.findByText('No sources yet');
+    const rail = screen.getByRole('navigation', { name: 'Origin' });
+    expect(rail).toHaveTextContent(/All nodes\s*0\s*Sources\s*0/);
+    expect(screen.getByRole('combobox', { name: 'Protocol' })).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: 'Search nodes' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add source' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add source' }));
+    await user.click(dialog.getByLabelText('Source'));
+    await user.paste('trojan://secret@provider.example:443#hk-01');
+    const save = dialog.getByRole('button', { name: 'Save source' });
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 2_000 });
+    await user.click(save);
+    expect(await screen.findByRole('button', { name: 'hk-01' })).toBeVisible();
+    expect(await within(rail).findByText('Provider')).toBeVisible();
+  });
+
+  it('does not treat a failed read of the source list as a first import', async () => {
+    mount({ listSubscriptionSources: vi.fn().mockRejectedValue(new Error('unreachable')) });
+    expect(await screen.findByText('Could not load sources')).toBeVisible();
+    expect(screen.getByRole('navigation', { name: 'Origin' })).toHaveTextContent(/Sources\s*—/);
+    expect(screen.queryByText('No sources yet')).not.toBeInTheDocument();
+  });
+
   it('shows the imported nodes in the pool\'s order and saves every pool ID after a drop among filtered cards', async () => {
     const items = [inbound('tokyo'), sourced('hk-01'), sourced('hk-02'), inbound('osaka'), sourced('us-01')];
     const byID = new Map(items.map(item => [item.id, item]));

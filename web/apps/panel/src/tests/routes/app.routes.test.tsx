@@ -94,6 +94,42 @@ describe('application routes', () => {
     expect(client.forNode).not.toHaveBeenCalled();
   });
 
+  it('keeps fleet figures unknown while loading and after a failed first read', async () => {
+    const status = deferred<typeof testFleetStatus>();
+    renderRoutes('/nodes', createMockApiClient({ getFleetStatus: () => status.promise }));
+    await screen.findByText('Loading nodes…');
+    expect(screen.queryByLabelText('Fleet figures')).not.toBeInTheDocument();
+    await act(async () => status.reject(new Error('unreachable')));
+    await screen.findByText('Nodes could not be loaded.');
+    expect(screen.queryByLabelText('Fleet figures')).not.toBeInTheDocument();
+  });
+
+  it('keeps the figures and toolbar but exits selection when the last managed node is gone', async () => {
+    const user = userEvent.setup();
+    useFleetView.getState().setFilter({ tag: 'edge' });
+    useFleetView.getState().select([testNode.id]);
+    renderRoutes('/nodes', createMockApiClient({ getFleetStatus: async () => ({ items: [] }) }));
+
+    await screen.findByText('No managed nodes yet');
+    expect(await screen.findByRole('link', { name: '4: Subscriptions' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Filter nodes by state' })).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: 'Search nodes' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Select', pressed: false })).toBeDisabled();
+    const figures = screen.getByLabelText('Fleet figures');
+    expect(within(figures).getAllByRole('term')).toHaveLength(4);
+    expect(figures).toHaveTextContent('0 / 0');
+    expect(figures).toHaveTextContent('0 of 0 nodes online');
+    // The last node took its tag with it, but the active filter can still be cleared.
+    const tags = screen.getByRole('combobox', { name: 'Filter nodes by tag' });
+    expect(tags).toHaveTextContent('edge');
+    await user.click(tags);
+    await user.click(await screen.findByRole('option', { name: 'All tags' }));
+    expect(tags).toHaveTextContent('All tags');
+    expect(tags).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    expect(await screen.findByRole('dialog', { name: 'Add node' })).toBeVisible();
+  });
+
   it('scopes a node workspace to its node and keeps its name and state in the first row', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();

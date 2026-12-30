@@ -9,23 +9,20 @@ import { useRegionRetry } from '@/hooks/use-region-retry';
 import { describeRequestError } from '@/components/error-notice';
 
 /**
- * What a data region shows in place of its items: an icon and a title, with
- * a reason below it when there is one, centred in the region. It offers no
- * action; adding, refreshing and filtering stay in the region's toolbar.
+ * The icon sits at the centre of the region with the title just below it.
+ * Adding, refreshing and filtering stay in the region's toolbar.
  */
-export function RegionState({ className, description, icon: Icon, title }: {
+export function RegionState({ className, icon: Icon, title }: {
   icon: LucideIcon;
   title: ReactNode;
   className?: string;
-  description?: ReactNode;
 }) {
   return (
-    <Empty className={cn('min-h-40', className)} role='status'>
-      <EmptyHeader>
-        <EmptyMedia aria-hidden='true' variant='icon'><Icon /></EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        {description ? <EmptyDescription className='wrap-anywhere'>{description}</EmptyDescription> : null}
-      </EmptyHeader>
+    <Empty className={cn('grid min-h-40 grid-cols-1 grid-rows-[1fr_auto_1fr] justify-items-center gap-3', className)} role='status'>
+      <EmptyMedia aria-hidden='true' className='row-start-2 mb-0 size-10 border text-muted-foreground' variant='icon'>
+        <Icon />
+      </EmptyMedia>
+      <EmptyTitle className='row-start-3 max-w-sm self-start wrap-anywhere text-muted-foreground'>{title}</EmptyTitle>
     </Empty>
   );
 }
@@ -42,6 +39,12 @@ export function RegionError({ className, error, reload, title }: {
 }) {
   useRegionRetry(reload);
   return (
-    <RegionState className={className} description={describeRequestError(error)} icon={CircleAlert} title={title} />
+    <Empty className={cn('min-h-40', className)} role='status'>
+      <EmptyHeader>
+        <EmptyMedia aria-hidden='true' variant='icon'><CircleAlert /></EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription className='wrap-anywhere'>{describeRequestError(error)}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
 }

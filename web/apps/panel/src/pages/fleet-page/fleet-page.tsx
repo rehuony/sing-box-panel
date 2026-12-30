@@ -100,9 +100,8 @@ function leaveSelectionOnBlankClick(event: MouseEvent<HTMLElement>) {
 /**
  * The home screen: a title strip that filters the fleet by state and tag and
  * searches it, the fleet's key figures, then every node as a pane in a grid
- * on one card that scrolls inside it. The strip stays whole while the fleet
- * loads, fails to load or has no nodes; only what the card holds changes, and
- * with no nodes it leads with adding one whatever the filters say.
+ * on one card that scrolls inside it. The strip and figures stay in place
+ * when the fleet is empty.
  */
 export function FleetPage({ sectionTabs }: {
   /** The window's section tabs, which lead the strip. */
@@ -155,9 +154,9 @@ export function FleetPage({ sectionTabs }: {
   // Until the fleet loads, its counts are unknown rather than zero.
   const loaded = status.data !== undefined;
   const fleet = items.length > 0;
-  const figuresCard = fleet ? <FleetFigures figures={figures} /> : null;
+  const figuresCard = loaded ? <FleetFigures figures={figures} /> : null;
   // On a phone the figures scroll with the panes, so the strip alone stays at the top.
-  const figuresScroll = phone && matching.length > 0;
+  const figuresScroll = phone && loaded;
 
   let content;
   if (status.isPending && !statusError) {
@@ -169,7 +168,7 @@ export function FleetPage({ sectionTabs }: {
   } else if (matching.length === 0) {
     content = <RegionState className={regionState} icon={SearchX} title={t('fleet.noMatch.title')} />;
   } else {
-    const grid = (
+    content = (
       <ul aria-label={t('nav.nodes')} className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,var(--pane-min-width)),1fr))] content-start gap-3'>
         {matching.map((item, index) => (
           // Panes past the first screenful skip layout and paint until they near the view, keeping their height;
@@ -190,15 +189,17 @@ export function FleetPage({ sectionTabs }: {
         ))}
       </ul>
     );
-    // On a phone the figures and the card scroll together; elsewhere the card stays and the panes scroll inside it.
-    content = figuresScroll
-      ? (
-          <ScrollArea className='min-h-0 flex-1' contentClassName='flex flex-col gap-3'>
-            {figuresCard}
-            <div className={cn(paneCard, 'grow p-4')}>{grid}</div>
-          </ScrollArea>
-        )
-      : <ScrollArea className='min-h-0 flex-1' contentClassName='p-4'>{grid}</ScrollArea>;
+  }
+
+  if (figuresScroll) {
+    content = (
+      <ScrollArea className='min-h-0 flex-1' contentClassName='flex flex-col gap-3'>
+        {figuresCard}
+        <div className={cn(paneCard, 'grow p-4')}>{content}</div>
+      </ScrollArea>
+    );
+  } else if (matching.length > 0) {
+    content = <ScrollArea className='min-h-0 flex-1' contentClassName='p-4'>{content}</ScrollArea>;
   }
 
   // Size containment keeps the panes out of the workspace's height, so the
@@ -234,27 +235,23 @@ export function FleetPage({ sectionTabs }: {
             </SelectContent>
           </Select>
           <StripDivider />
-          {tagChoices.length > 0
-            ? (
-                <>
-                  <SelectField
-                    active={tag !== null}
-                    aria-label={t('fleet.filter.tag')}
-                    className='min-w-0 max-w-48 flex-initial max-sm:max-w-[36%] max-sm:gap-1 max-sm:px-1.5'
-                    items={[{ label: t('fleet.filter.allTags'), value: ALL_TAGS }, ...tagChoices.map(value => ({ label: value, value }))]}
-                    onValueChange={value => setFilter({ tag: value === ALL_TAGS ? null : value })}
-                    value={tag ?? ALL_TAGS}
-                    variant='flat'
-                  />
-                  <StripDivider />
-                </>
-              )
-            : null}
+          <SelectField
+            active={tag !== null}
+            aria-label={t('fleet.filter.tag')}
+            className='min-w-0 max-w-48 flex-initial disabled:bg-transparent max-sm:max-w-[36%] max-sm:gap-1 max-sm:px-1.5'
+            disabled={tagChoices.length === 0}
+            items={[{ label: t('fleet.filter.allTags'), value: ALL_TAGS }, ...tagChoices.map(value => ({ label: value, value }))]}
+            onValueChange={value => setFilter({ tag: value === ALL_TAGS ? null : value })}
+            value={tag ?? ALL_TAGS}
+            variant='flat'
+          />
+          <StripDivider />
           <SearchField className='max-sm:order-last max-sm:basis-full' label={t('fleet.search')} onValueChange={value => setFilter({ search: value })} value={search} />
           <StripDivider className='max-sm:hidden' />
           <div className='ms-auto flex shrink-0 items-center gap-1'>
             <StripAction
               aria-pressed={selecting}
+              disabled={!fleet}
               icon={<ListChecks aria-hidden='true' data-icon='inline-start' />}
               label={t('fleet.selectMode')}
               onClick={() => setSelecting(!selecting)}

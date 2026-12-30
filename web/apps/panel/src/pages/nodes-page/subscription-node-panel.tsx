@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import { toast } from '@shared/components/ui/toast-manager';
@@ -19,11 +19,11 @@ import { SearchField } from '@/components/search-field';
 import { SelectField } from '@/components/select-field';
 import { useSavedOrder } from '@/hooks/use-saved-order';
 import { usePageVisible } from '@/hooks/use-page-visible';
-import { ToolbarActions } from '@/components/workspace-toolbar';
 import { describeRequestError } from '@/components/error-notice';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
-import { StripAction, StripDivider } from '@/components/title-strip';
+import { WorkspaceToolbarActions } from '@/components/workspace-toolbar';
 import { SortContext, useDraggedId, useSortWindow } from '@/components/sortable';
+import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { Rail, RailCount, RailHeading, RailItem, RailItemOverlay } from '@/components/rail';
 
@@ -80,18 +80,15 @@ function PoolGrid({ nodes, onOpen, saving, ...handlers }: {
  * and a pool that changed meanwhile is read again. A click opens a node's
  * detail.
  */
-export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
-  active?: boolean;
-  toolbarTarget?: HTMLElement | null;
-}) {
+export function SubscriptionNodePanel({ sectionTabs }: { sectionTabs: ReactNode }) {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
-  const visible = usePageVisible();
-  const enabled = active && visible;
+  const enabled = usePageVisible();
   const list = useQuery({ ...queries.nodes(client), enabled, refetchInterval: enabled ? 15_000 : false });
   const listError = useHeldQueryError(list);
   const sourceList = useQuery({ ...queries.sources(client), enabled, refetchInterval: enabled ? 15_000 : false });
+  const sourceError = useHeldQueryError(sourceList);
   const { refresh, refreshing } = useSourceRefresh();
   const [sourceDialog, setSourceDialog] = useState<SourceDialogMode | null>(null);
   const [origin, setOrigin] = useState(ALL_ORIGINS);
@@ -149,12 +146,6 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
   // A drag in the rail completes a click on the source it ends over; that click is not the user's.
   const railDraggingRef = useRef(false);
   const railClickRef = useRef(false);
-  // How many pool nodes each origin adds.
-  const originCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const node of imported) counts.set(originFilter(node), (counts.get(originFilter(node)) ?? 0) + 1);
-    return counts;
-  }, [imported]);
   const protocolChoices = useMemo(() => [
     { label: t('subscriptions.pool.allProtocols'), value: ALL_PROTOCOLS },
     ...[...new Set(imported.map(node => node.protocol))].sort(compareText).map(value => ({ label: value, value })),
@@ -177,13 +168,18 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
     if (next !== order) saveOrder.mutate(next);
   }
 
+  const empty = imported.length === 0;
   let content;
   if (list.isPending && !listError) {
     content = <SubscriptionContentState loading />;
   } else if (list.data === undefined) {
     content = <RegionError className='flex-1' error={listError} reload={() => void list.refetch()} title={t('subscriptions.pool.loadFailed')} />;
-  } else if (imported.length === 0) {
-    content = <SubscriptionContentState kind='nodes' title={t('subscriptions.pool.empty')} />;
+  } else if (empty && sourceList.data === undefined) {
+    content = sourceError
+      ? <RegionError className='flex-1' error={sourceError} reload={() => void sourceList.refetch()} title={t('subscriptions.sources.loadFailed')} />
+      : <SubscriptionContentState loading />;
+  } else if (empty) {
+    content = <SubscriptionContentState kind='nodes' title={sources.length ? t('subscriptions.pool.empty') : t('subscriptions.sources.empty')} />;
   } else if (shown.length === 0) {
     content = <SubscriptionContentState kind='search' title={t('subscriptions.pool.noMatch')} />;
   } else {
@@ -226,10 +222,11 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
   }
 
   return (
-    <div className='flex h-full min-h-0 min-w-0 flex-col'>
-      <ToolbarActions active={active} target={toolbarTarget}>
-        {/* On a phone the search takes a line of its own below the filters. */}
-        <div className='flex w-full min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1'>
+    <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'>
+      <TitleStrip className='@container/nodes'>
+        {sectionTabs}
+        <StripDivider className='@max-[48rem]/nodes:hidden' />
+        <WorkspaceToolbarActions className='flex-wrap gap-y-1 @max-[48rem]/nodes:basis-full'>
           <SelectField
             active={protocolValue !== ALL_PROTOCOLS}
             aria-label={t('subscriptions.pool.protocolFilter')}
@@ -248,8 +245,8 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
             label={t('subscriptions.sources.add')}
             onClick={() => setSourceDialog({ kind: 'create' })}
           />
-        </div>
-      </ToolbarActions>
+        </WorkspaceToolbarActions>
+      </TitleStrip>
       {/* On a phone the rail takes a capped band above the grid. */}
       <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-3 max-md:grid-cols-1 max-md:grid-rows-[minmax(0,10.5rem)_minmax(0,1fr)]'>
         <div
@@ -269,12 +266,12 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
           <Rail label={t('subscriptions.pool.originFilter')}>
             <RailItem
               current={originValue === ALL_ORIGINS}
-              end={<RailCount>{imported.length}</RailCount>}
+              end={<RailCount>{items ? imported.length : '—'}</RailCount>}
               icon={<Layers3 />}
               name={t('subscriptions.pool.allOrigins')}
               onClick={() => setOrigin(ALL_ORIGINS)}
             />
-            <RailHeading end={<RailCount>{sources.length}</RailCount>}>{t('subscriptions.pool.sources')}</RailHeading>
+            <RailHeading end={<RailCount>{sourceList.data?.length ?? '—'}</RailCount>}>{t('subscriptions.pool.sources')}</RailHeading>
             <SortContext
               ended={t('subscriptions.sources.dragEnd')}
               instructions={t('subscriptions.sources.dragInstructions')}
@@ -287,14 +284,14 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
               renderOverlay={(id) => {
                 const source = sources.find(each => each.id === id);
                 return source
-                  ? <RailItemOverlay end={<RailCount>{originCounts.get(`source:${source.id}`) ?? 0}</RailCount>} icon={source.kind === 'url' ? <Link2 /> : <FileText />} name={source.name} />
+                  ? <RailItemOverlay end={<RailCount>{source.node_count}</RailCount>} icon={source.kind === 'url' ? <Link2 /> : <FileText />} name={source.name} />
                   : null;
               }}
               strategy={verticalListSortingStrategy}
             >
               {sources.map(source => (
                 <SourceRailItem
-                  count={originCounts.get(`source:${source.id}`) ?? 0}
+                  count={source.node_count}
                   current={originValue === `source:${source.id}`}
                   key={source.id}
                   onEdit={() => setSourceDialog({ kind: 'edit', source })}
@@ -312,6 +309,6 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
       </div>
       <SourceDialogs mode={sourceDialog} onModeChange={setSourceDialog} onRefresh={refresh} sources={sources} />
       {opened ? <SubscriptionNodeDialog key={opened.id} node={opened} onClose={() => setOpened(null)} /> : null}
-    </div>
+    </section>
   );
 }

@@ -29,7 +29,7 @@ export const subscriptions = {
     orderSaveFailed: 'The node order could not be saved; the last saved order is back.',
     orderConflict: 'The node pool changed while you moved a node and has been read again. Move the node again.',
     loadFailed: 'Could not load the node pool',
-    empty: 'The node pool is empty',
+    empty: 'No imported nodes',
     noMatch: 'No nodes match the filters',
     originFilter: 'Origin',
     allOrigins: 'All nodes',

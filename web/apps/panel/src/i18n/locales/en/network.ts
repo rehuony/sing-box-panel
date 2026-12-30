@@ -7,6 +7,7 @@ export const network = {
   geoFailed: 'Could not download the geolocation databases',
   attribution: 'IP Geolocation by DB-IP',
   legend: {
+    noInbound: 'Nodes need configuration',
     users: 'Users',
     healthy: 'Healthy',
     attention: 'Attention',

@@ -25,6 +25,7 @@ import type { SourceDialogMode } from './subscription-source-dialog';
 import { contentLabel } from './source-format';
 import { attemptReason } from './source-read-issue';
 import { useIntervalLabel } from './use-interval-label';
+import { refreshSourceLists } from './use-source-refresh';
 import { SubscriptionSourceDialog } from './subscription-source-dialog';
 
 /**
@@ -134,7 +135,7 @@ export function SourceDialogs({ mode, onModeChange, onRefresh, sources }: {
       else toastFailure(t('subscriptions.sources.deleteFailed'), error);
       if (stale) setDeleting(null);
     },
-    onSettled: () => cache.invalidateQueries({ queryKey: ['sources'] }),
+    onSettled: () => refreshSourceLists(cache),
   });
 
   return (
