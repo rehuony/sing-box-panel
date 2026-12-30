@@ -4193,8 +4193,6 @@ components:
               start: {type: string, format: date-time}
               rounds: {type: integer, minimum: 1, description: The rounds summed.}
               sent: {type: integer, minimum: 1, description: The TCP connections tried.}
-              proxy_tcp: {type: boolean, description: Whether the authenticated TCP exchange succeeded. Omitted when untested.}
-              proxy_udp: {type: boolean, description: Whether the authenticated UDP exchange succeeded. Omitted when untested.}
               received: {type: integer, minimum: 0, description: The connections that opened.}
               round_trip_ms: {type: number, minimum: 0, description: "The mean of the rounds' median times; omitted when no connection opened."}
     NetworkPlaces:

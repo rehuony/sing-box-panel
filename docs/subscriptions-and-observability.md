@@ -1132,6 +1132,7 @@ on the node's settings tab, saved together with the node's name:
 | Field | Meaning | Default |
 | --- | --- | --- |
 | `public_host` | IP address or DNS name, without scheme or port, that subscriptions publish for the node's inbounds; loopback and unspecified addresses are rejected | Empty; the public IP the node reports |
+| `public_ports` | Published ports keyed by local port. An explicit mapping also publishes a loopback listener. Omit the field to keep existing mappings or send `{}` to clear them. | `{}` |
 | `traffic.quota_gib` | The node's quota in GiB; `null` or `0` is unlimited | `null` |
 | `traffic.period_months` | Period length, 1 to 120 months, aligned to months counted from January 1970 | `1` |
 | `traffic.reset_day` | Day of the month, 1 to 28, on which each period starts at 00:00 UTC | `1` |
