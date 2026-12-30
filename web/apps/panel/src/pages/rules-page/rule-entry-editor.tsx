@@ -39,7 +39,7 @@ export function RuleEntryEditor({ lines, onEdit, onEditing, row }: {
 
   return (
     <div
-      className='flex min-w-0 flex-1 items-center gap-1'
+      className='col-span-3 flex min-w-0 items-center gap-1'
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) apply();
       }}

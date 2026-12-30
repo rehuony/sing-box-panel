@@ -7,14 +7,14 @@ package host
 
 import (
 	"context"
-	"io"
+	"net"
 	"net/http"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/rehuony/sing-box-panel/internal/netguard"
+	"github.com/rehuony/sing-box-panel/internal/geo"
+	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/hostnetwork"
 )
 
@@ -23,11 +23,20 @@ import (
 // refreshes.
 const publicIPRefreshInterval = 30 * time.Second
 
+const publicIPTimeout = 3 * time.Second
+
+// PublicEndpoint holds one IP.SB response. Location is read-only and can
+// be absent even when the public IP is known.
+type PublicEndpoint struct {
+	IP       string
+	Location *nodeapi.PublicLocation
+}
+
 type PublicIPDetector struct {
 	mu       sync.Mutex
 	client   *http.Client
 	now      func() time.Time
-	value    string
+	value    PublicEndpoint
 	expires  time.Time
 	inflight chan struct{}
 }
@@ -36,28 +45,46 @@ func NewPublicIPDetector() *PublicIPDetector {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// A proxy from the environment would report its own exit instead of this host's.
 	transport.Proxy = nil
-	transport.DialContext = hostnetwork.DirectDialer(3 * time.Second).DialContext
+	transport.DialContext = preferIPv4(hostnetwork.DirectDialer(publicIPTimeout).DialContext)
 	return &PublicIPDetector{client: &http.Client{
 		Transport:     transport,
-		Timeout:       3 * time.Second,
+		Timeout:       publicIPTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, now: time.Now}
+}
+
+type dialFunc func(context.Context, string, string) (net.Conn, error)
+
+// The exit can become a published subscription host. Prefer IPv4 for existing
+// clients, reserving time for an IPv6-only route without sending two requests.
+func preferIPv4(dial dialFunc) dialFunc {
+	return func(ctx context.Context, _, address string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, publicIPTimeout)
+		defer cancel()
+		v4, stop := context.WithTimeout(ctx, publicIPTimeout/2)
+		conn, err := dial(v4, "tcp4", address)
+		stop()
+		if err == nil || ctx.Err() != nil {
+			return conn, err
+		}
+		return dial(ctx, "tcp6", address)
+	}
 }
 
 // Resolve coalesces simultaneous requests and negatively caches failures. No
 // credentials, panel URL, node information or user-supplied URL are sent.
 func (d *PublicIPDetector) Resolve(ctx context.Context) string {
-	return d.resolve(ctx, 0)
+	return d.resolve(ctx, 0).IP
 }
 
 // resolve detects again once the hint expires within margin. A detection
 // that fails while the hint has not expired keeps it, to be retried later.
-func (d *PublicIPDetector) resolve(ctx context.Context, margin time.Duration) string {
+func (d *PublicIPDetector) resolve(ctx context.Context, margin time.Duration) PublicEndpoint {
 	for {
 		d.mu.Lock()
 		if ctx.Err() != nil {
 			d.mu.Unlock()
-			return ""
+			return PublicEndpoint{}
 		}
 		if d.now().Add(margin).Before(d.expires) {
 			value := d.value
@@ -68,24 +95,25 @@ func (d *PublicIPDetector) resolve(ctx context.Context, margin time.Duration) st
 			d.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return ""
+				return PublicEndpoint{}
 			case <-pending:
 				continue
 			}
 		}
 		d.inflight = make(chan struct{})
 		d.mu.Unlock()
-		value := d.detect(ctx)
+		// Even a malformed location can accompany a valid new IP. Replace
+		// both fields together so the previous exit's city never follows it.
+		ip, location, _ := geo.Lookup(ctx, d.client, netip.Addr{})
 		d.mu.Lock()
-		if value != "" || !d.now().Before(d.expires) {
-			d.value = value
-			ttl := 30 * time.Second
-			if value != "" {
-				ttl = 5 * time.Minute
-			}
-			d.expires = d.now().Add(ttl)
+		if ip.IsValid() {
+			d.value = PublicEndpoint{IP: ip.String(), Location: location}
+			d.expires = d.now().Add(5 * time.Minute)
+		} else if !d.now().Before(d.expires) {
+			d.value = PublicEndpoint{}
+			d.expires = d.now().Add(publicIPRefreshInterval)
 		}
-		value = d.value
+		value := d.value
 		close(d.inflight)
 		d.inflight = nil
 		d.mu.Unlock()
@@ -94,13 +122,13 @@ func (d *PublicIPDetector) resolve(ctx context.Context, margin time.Duration) st
 }
 
 // Cached never waits for network I/O and never returns expired evidence.
-func (d *PublicIPDetector) Cached(context.Context) string {
+func (d *PublicIPDetector) Cached() PublicEndpoint {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.now().Before(d.expires) {
 		return d.value
 	}
-	return ""
+	return PublicEndpoint{}
 }
 
 // Run owns proactive refreshes for the server lifetime, replacing the hint
@@ -116,33 +144,4 @@ func (d *PublicIPDetector) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
-}
-
-func (d *PublicIPDetector) detect(ctx context.Context) string {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.ipify.org", nil)
-	if err != nil {
-		return ""
-	}
-	request.Header.Set("Accept", "text/plain")
-	response, err := d.client.Do(request)
-	if err != nil {
-		return ""
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return ""
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 129))
-	if err != nil || len(body) > 128 {
-		return ""
-	}
-	address, err := netip.ParseAddr(strings.TrimSpace(string(body)))
-	if err != nil {
-		return ""
-	}
-	address = address.Unmap()
-	if !netguard.Public(address) {
-		return ""
-	}
-	return address.String()
 }

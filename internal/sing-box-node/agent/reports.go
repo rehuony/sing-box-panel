@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/rehuony/sing-box-panel/internal/geo"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/host"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/service"
@@ -44,7 +42,6 @@ type reporter struct {
 	node        *service.Node
 	database    *store.Store
 	sampler     *host.Sampler
-	locate      func(netip.Addr) (geo.Place, bool)
 	dataDir     string
 	send        func(*nodeapi.ConnectRequest) error
 	interval    chan time.Duration
@@ -216,33 +213,17 @@ func (reporter *reporter) sendEvent(event *nodeapi.Event) error {
 	return reporter.send(&nodeapi.ConnectRequest{Frame: &nodeapi.ConnectRequest_Event{Event: event}})
 }
 
-// hostReport uses one cached IP for both the address and its local database lookup.
-func (reporter *reporter) hostReport(ip string) *nodeapi.Host {
-	hostname, _ := os.Hostname()
-	result := &nodeapi.Host{Hostname: hostname, Platform: platform(), PublicIp: ip}
-	if ip == "" || reporter.locate == nil {
-		return result
-	}
-	if place, ok := reporter.locate(netip.MustParseAddr(ip)); ok {
-		result.PublicLocation = &nodeapi.PublicLocation{
-			Latitude: place.Latitude, Longitude: place.Longitude, CountryCode: place.CountryCode,
-			CountryEn: place.Country["en"], CountryZh: place.Country["zh-CN"],
-			CityEn: place.City["en"], CityZh: place.City["zh-CN"],
-			Asn: uint32(place.ASN), Organization: place.Organization,
-		}
-	}
-	return result
-}
-
 // stateReport reads the node's observed state.
 func (reporter *reporter) stateReport(ctx context.Context) (*nodeapi.StateReport, error) {
 	status, err := reporter.node.RuntimeStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
+	hostname, _ := os.Hostname()
+	endpoint := reporter.node.CachedPublicEndpoint()
 	report := &nodeapi.StateReport{
 		HostNetwork: reporter.node.HostNetworkStatus(),
-		Host:        reporter.hostReport(reporter.node.CachedPublicIP(ctx)),
+		Host:        &nodeapi.Host{Hostname: hostname, Platform: platform(), PublicIp: endpoint.IP, PublicLocation: endpoint.Location},
 		Runtime:     runtimeOutcome(status).GetStatus(),
 	}
 	if reporter.updates != nil {

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -19,8 +21,7 @@ import (
 // Locator answers where an address is and which network holds it.
 type Locator interface {
 	Address(ctx context.Context, host string) (netip.Addr, bool)
-	Locate(address netip.Addr) (geo.Place, bool)
-	Status() geo.Status
+	Locate(ctx context.Context, address netip.Addr) (*geo.Place, error)
 }
 
 // SetLocator supplies the panel's lookups for addresses without a reporting agent.
@@ -80,8 +81,34 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 		return NetworkPlaces{}, err
 	}
 	places := NetworkPlaces{Nodes: []PlacedNode{}, Users: []PlacedUser{}}
-	if application.locator != nil {
-		places.Geo = application.locator.Status()
+	var batch locationBatch
+	finish := func() NetworkPlaces {
+		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		places.Geo = batch.run(lookup)
+		return places
+	}
+	// Defer lookups until the slices are complete. Each job owns one row.
+	addNode := func(id, host string) {
+		index := len(places.Nodes)
+		places.Nodes = append(places.Nodes, PlacedNode{NodeID: id})
+		if host == "" || application.locator == nil {
+			return
+		}
+		batch = append(batch, func(ctx context.Context) error {
+			node := &places.Nodes[index]
+			address, ok := application.locator.Address(ctx, host)
+			if !ok {
+				if ctx.Err() != nil {
+					return geo.ErrPending
+				}
+				return nil
+			}
+			node.Address = address.String()
+			var err error
+			node.Place, err = application.locator.Locate(ctx, address)
+			return err
+		})
 	}
 	seen := map[string]bool{}
 	placeExit := func(id string) {
@@ -94,13 +121,13 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 			Server string `json:"server"`
 		}
 		_ = json.Unmarshal(node.Outbound, &outbound)
-		places.Nodes = append(places.Nodes, application.placeNode(ctx, id, outbound.Server))
+		addNode(id, outbound.Server)
 	}
 	if len(exits) > 0 {
 		for _, id := range exits {
 			placeExit(id)
 		}
-		return places, nil
+		return finish(), nil
 	}
 	tokens, err := application.database.ListSubscriptionTokens(ctx)
 	if err != nil {
@@ -120,14 +147,30 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 			if _, err := netip.ParseAddr(host); err != nil {
 				host = input.hosts[node.ID]
 			}
-			places.Nodes = append(places.Nodes, application.placeNode(ctx, node.ID, host))
+			addNode(node.ID, host)
 			continue
 		}
 		var report nodeapi.StateReport
 		if err := proto.Unmarshal(node.StateReport, &report); err != nil {
 			return NetworkPlaces{}, fmt.Errorf("decode state report for node %s: %w", node.ID, err)
 		}
-		places.Nodes = append(places.Nodes, reportedNode(node.ID, report.GetHost()))
+		// The stored report can predate the current session's upgrade.
+		host := report.GetHost()
+		location := host.GetPublicLocation()
+		if node.ProtocolMinor < 9 || (location != nil && location.GetProvider() != nodeapi.LocationProvider_LOCATION_PROVIDER_IP_SB) {
+			// A reported address is never a host name to resolve.
+			if ip, err := netip.ParseAddr(host.GetPublicIp()); err == nil {
+				addNode(node.ID, ip.String())
+			} else {
+				places.Nodes = append(places.Nodes, PlacedNode{NodeID: node.ID})
+			}
+			continue
+		}
+		placed := PlacedNode{NodeID: node.ID, Address: host.GetPublicIp()}
+		if location != nil {
+			placed.Place = geo.FromReport(location)
+		}
+		places.Nodes = append(places.Nodes, placed)
 	}
 	for _, table := range input.routing.Tables {
 		for _, target := range table.targets() {
@@ -140,52 +183,73 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 		if token.LastAddress == "" {
 			continue
 		}
-		user := PlacedUser{KeyID: token.ID, Address: token.LastAddress}
-		if address, err := netip.ParseAddr(token.LastAddress); err == nil {
-			user.Place = application.locate(address)
-		}
-		places.Users = append(places.Users, user)
-	}
-	return places, nil
-}
-
-// A public host override or an inter-node address may lead to a different
-// machine. Only the IP in this report belongs with the reported location.
-func reportedNode(id string, host *nodeapi.Host) PlacedNode {
-	node := PlacedNode{NodeID: id, Address: host.GetPublicIp()}
-	if location := host.GetPublicLocation(); location != nil {
-		node.Place = &geo.Place{
-			Latitude: location.Latitude, Longitude: location.Longitude, CountryCode: location.CountryCode,
-			Country: geo.LocalizedNames(location.CountryEn, location.CountryZh),
-			City:    geo.LocalizedNames(location.CityEn, location.CityZh),
-			ASN:     uint(location.Asn), Organization: location.Organization,
+		index := len(places.Users)
+		places.Users = append(places.Users, PlacedUser{KeyID: token.ID, Address: token.LastAddress})
+		if address, err := netip.ParseAddr(token.LastAddress); err == nil && application.locator != nil {
+			batch = append(batch, func(ctx context.Context) error {
+				place, err := application.locator.Locate(ctx, address)
+				places.Users[index].Place = place
+				return err
+			})
 		}
 	}
-	return node
+	return finish(), nil
 }
 
-func (application *Service) placeNode(ctx context.Context, id, host string) PlacedNode {
-	node := PlacedNode{NodeID: id}
-	if host == "" || application.locator == nil {
-		return node
+// locationBatch bounds both name resolution and IP.SB requests. Each worker
+// writes only its own result. A later map read picks up unfinished addresses.
+type locationBatch []func(context.Context) error
+
+func (batch locationBatch) run(ctx context.Context) geo.Status {
+	var status geo.Status
+	jobs := make(chan func(context.Context) error)
+	var mu sync.Mutex
+	var workers sync.WaitGroup
+	for range min(4, len(batch)) {
+		workers.Go(func() {
+			for job := range jobs {
+				if err := job(ctx); err != nil {
+					mu.Lock()
+					if errors.Is(err, geo.ErrPending) {
+						status.Pending = true
+					} else {
+						status.LastError = err.Error()
+					}
+					mu.Unlock()
+				}
+			}
+		})
 	}
-	address, ok := application.locator.Address(ctx, host)
-	if !ok {
-		return node
+	for _, job := range batch {
+		jobs <- job
 	}
-	node.Address = address.String()
-	node.Place = application.locate(address)
-	return node
+	close(jobs)
+	workers.Wait()
+	return status
 }
 
-func (application *Service) locate(address netip.Addr) *geo.Place {
+// LocateAddresses places the destination and responding hops of a single route.
+func (application *Service) LocateAddresses(ctx context.Context, addresses []string) (map[string]*geo.Place, geo.Status) {
 	if application.locator == nil {
-		return nil
+		return nil, geo.Status{}
 	}
-	if place, ok := application.locator.Locate(address); ok {
-		return &place
+	results := make([]*geo.Place, len(addresses))
+	var batch locationBatch
+	for index, text := range addresses {
+		if address, err := netip.ParseAddr(text); err == nil {
+			batch = append(batch, func(ctx context.Context) error {
+				place, err := application.locator.Locate(ctx, address)
+				results[index] = place
+				return err
+			})
+		}
 	}
-	return nil
+	status := batch.run(ctx)
+	places := make(map[string]*geo.Place, len(addresses))
+	for index, text := range addresses {
+		places[text] = results[index]
+	}
+	return places, status
 }
 
 // TraceNetwork follows traffic to a domain or an address through the
@@ -205,7 +269,9 @@ func (application *Service) TraceNetwork(ctx context.Context, target string) (Ne
 	if application.locator != nil {
 		if address, ok := application.locator.Address(ctx, matches.Target); ok {
 			trace.Address = address.String()
-			trace.Place = application.locate(address)
+			lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			trace.Place, _ = application.locator.Locate(lookup, address)
 		}
 	}
 	return trace, nil
@@ -296,9 +362,4 @@ func (application *Service) LinkRoute(ctx context.Context, entry, exit string, b
 		return "", "", errLinkHostAbsent
 	}
 	return entry, outbound.Server, nil
-}
-
-// LocateAddress is where address is, or nil when it is not located.
-func (application *Service) LocateAddress(address netip.Addr) *geo.Place {
-	return application.locate(address)
 }

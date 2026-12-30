@@ -134,7 +134,7 @@ func (service *Service) recordProbes(nodeID string, report *nodeapi.ProbeReport)
 	round := make([]LinkProbe, 0, len(results))
 	for _, result := range results {
 		sent, received := result.GetSent(), result.GetReceived()
-		if !boundedText(result.GetExitId(), nodeapi.MaximumExitIDBytes) || result.GetExitId() == "" || sent == 0 || sent > maximumProbeAttempts ||
+		if !nodeapi.BoundedText(result.GetExitId(), nodeapi.MaximumExitIDBytes) || result.GetExitId() == "" || sent == 0 || sent > maximumProbeAttempts ||
 			received > sent || (received > 0) != (result.GetRoundTrip() != nil) {
 			return errInvalidProbeReport
 		}

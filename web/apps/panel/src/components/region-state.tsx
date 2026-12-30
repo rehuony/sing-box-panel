@@ -9,7 +9,7 @@ import { useRegionRetry } from '@/hooks/use-region-retry';
 import { describeRequestError } from '@/components/error-notice';
 
 /**
- * The icon sits at the centre of the region with the title just below it.
+ * Centre the title in the available space with the icon just above it.
  * Adding, refreshing and filtering stay in the region's toolbar.
  */
 export function RegionState({ className, icon: Icon, title }: {
@@ -18,11 +18,11 @@ export function RegionState({ className, icon: Icon, title }: {
   className?: string;
 }) {
   return (
-    <Empty className={cn('grid min-h-40 grid-cols-1 grid-rows-[1fr_auto_1fr] justify-items-center gap-3', className)} role='status'>
-      <EmptyMedia aria-hidden='true' className='row-start-2 mb-0 size-10 border text-muted-foreground' variant='icon'>
+    <Empty className={cn('grid min-h-40 grid-cols-1 grid-rows-[1fr_auto_1fr] justify-items-center gap-3 py-4', className)} role='status'>
+      <EmptyMedia aria-hidden='true' className='mb-0 size-10 self-end border text-muted-foreground' variant='icon'>
         <Icon />
       </EmptyMedia>
-      <EmptyTitle className='row-start-3 max-w-sm self-start wrap-anywhere text-muted-foreground'>{title}</EmptyTitle>
+      <EmptyTitle className='max-w-sm wrap-anywhere text-muted-foreground'>{title}</EmptyTitle>
     </Empty>
   );
 }

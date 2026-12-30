@@ -63,7 +63,7 @@ export function kernelChanges(parameters: KernelParameter[], text: string, t: TF
   for (const [index, line] of text.split('\n').entries()) {
     const setting = line.split('#', 1)[0]!.trim();
     if (!setting || setting.startsWith(';')) continue;
-    const fail = (reason: string) => ({ invalid: t('node.host.lineError', { line: index + 1, reason }), count: 0, kernel: null });
+    const fail = (reason: string) => ({ invalid: { line: index + 1, reason }, count: 0, kernel: null });
     const match = /^([\w.]+)\s*=([^=]+)$/.exec(setting);
     if (!match) return fail(t('node.host.syntax'));
     const key = match[1]!;

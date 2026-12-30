@@ -10,6 +10,18 @@ import { ApiRequestError } from './api-client';
 
 type Platform = NonNullable<SystemStatus['platform']>;
 
+/** Draft exits can span several requests. Keep their lookup status alongside the saved network's. */
+export function mergeNetworkPlaces(parts: NetworkPlaces[]): NetworkPlaces {
+  return {
+    nodes: parts.flatMap(part => part.nodes),
+    users: parts.flatMap(part => part.users),
+    geo: {
+      pending: parts.some(part => part.geo.pending),
+      last_error: parts.find(part => part.geo.last_error)?.geo.last_error,
+    },
+  };
+}
+
 /** How many fleet stream frames each cache has applied, so a read can tell that one overtook it. */
 const fleetStreamFrames = new WeakMap<QueryClient, number>();
 
@@ -106,12 +118,11 @@ export const queries = {
   networkExitPlaces: (client: ApiClient, ids: string[]) => queryOptions({
     queryKey: ['network', 'places', 'exits', ids],
     queryFn: async ({ signal }) => {
-      const nodes: NetworkPlaces['nodes'] = [];
+      const batches: NetworkPlaces[] = [];
       for (let i = 0; i < ids.length; i += 128) {
-        const batch = await client.getNetworkPlaces(signal, ids.slice(i, i + 128));
-        nodes.push(...batch.nodes);
+        batches.push(await client.getNetworkPlaces(signal, ids.slice(i, i + 128)));
       }
-      return nodes;
+      return mergeNetworkPlaces(batches);
     },
     staleTime: 60_000,
   }),
@@ -124,7 +135,8 @@ export const queries = {
     queryKey: ['network', 'route', entryNodeID, exitID, direction],
     queryFn: ({ signal }) => client.traceNetworkLink(entryNodeID, exitID, direction, signal),
     retry: false,
-    staleTime: 300_000,
+    // Reopening a partial trace can try again once the lookup failure expires.
+    staleTime: ({ state }) => state.data?.geo ? 60_000 : 300_000,
   }),
   /** The last day of one link's measurements, in five-minute buckets. */
   networkProbeHistory: (client: ApiClient, entryNodeID: string, exitID: string) => queryOptions({

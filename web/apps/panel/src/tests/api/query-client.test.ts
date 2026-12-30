@@ -38,6 +38,21 @@ describe('session query cache', () => {
     cache.clear();
   });
 
+  it('keeps pending IP lookups and errors across draft exit batches', async () => {
+    const cache = createQueryClient();
+    const client = createMockApiClient();
+    const ids = Array.from({ length: 129 }, (_, i) => `exit_${i}`);
+    client.getNetworkPlaces.mockImplementation(async (_signal, exits = []) => ({
+      geo: exits.length === 128 ? { pending: true } : { last_error: 'IP.SB unavailable' },
+      nodes: exits.map(node_id => ({ node_id })),
+      users: [],
+    }));
+    const result = await cache.fetchQuery(queries.networkExitPlaces(client, ids));
+    expect(result.nodes.map(node => node.node_id)).toEqual(ids);
+    expect(result.geo).toEqual({ pending: true, last_error: 'IP.SB unavailable' });
+    cache.clear();
+  });
+
   it('cancels old reads before a write and invalidates even an ambiguous failure', async () => {
     const cache = createQueryClient();
     const raw = createMockApiClient();

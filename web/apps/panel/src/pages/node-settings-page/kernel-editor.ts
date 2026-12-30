@@ -1,37 +1,50 @@
-import { tags } from '@lezer/highlight';
-import { Decoration, EditorView } from '@codemirror/view';
-import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
+import type { ChangeSpec } from '@codemirror/state';
 
-// One column for the longest supported key (34 characters) plus "# ". Search
-// and selection may split a syntax token, so align the whole name outside them.
-const column = 'break-all @min-[34rem]/field-group:inline-block @min-[34rem]/field-group:min-w-[36ch]';
-const system = Decoration.mark({ class: `${column} cm-sysctl-system` });
-const managed = Decoration.mark({ class: `${column} @min-[34rem]/field-group:ps-[2ch]` });
-const value = Decoration.mark({ class: 'inline-block max-w-full align-top' });
-const assignment = /^(?:[#;]\s*)?net\.[\w.]+(?=\s*=)/;
+import { tags } from '@lezer/highlight';
+import { EditorState } from '@codemirror/state';
+import { isolateHistory } from '@codemirror/commands';
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, lineNumbers } from '@codemirror/view';
+
+const assignment = /^((?:[#;][ \t]*)?net\.[\w.]+)[ \t]*=[ \t]*/;
+
+/** Edit only the separators, keeping values, comments and selection in place. */
+export function formatKernel(view: EditorView) {
+  view.focus();
+  const insert = ' = ';
+  const changes: ChangeSpec[] = [];
+  for (const line of view.state.doc.toString().matchAll(new RegExp(assignment, 'gm'))) {
+    const length = line[1]!.length;
+    if (line[0].slice(length) !== insert) {
+      changes.push({ from: line.index + length, to: line.index + line[0].length, insert });
+    }
+  }
+  if (changes.length) view.dispatch({ changes, userEvent: 'input.format', annotations: isolateHistory.of('full') });
+}
 
 /** A system reading is a commented assignment. Keep its value legible and the # editable. */
 export const kernelEditor = [
+  lineNumbers(),
+  highlightActiveLine(),
+  highlightActiveLineGutter(),
   EditorView.lineWrapping,
-  EditorView.outerDecorations.compute(['doc'], ({ doc }) => {
-    const ranges = [];
-    let from = 0;
-    for (const line of doc.iterLines()) {
-      const key = assignment.exec(line)?.[0];
-      if (key) {
-        ranges.push((key.startsWith('net.') ? managed : system).range(from, from + key.length));
-        // A TCP buffer has three values. Wrap the assignment at = before splitting that triplet.
-        const start = line.indexOf('=');
-        const end = line.indexOf('#', start);
-        ranges.push(value.range(from + start, from + (end < 0 ? line.length : end)));
+  // Deleting the marker by hand takes its separator with it, just like the comment shortcut.
+  EditorState.transactionFilter.of((tr) => {
+    if (!tr.isUserEvent('delete')) return tr;
+    const spaces: ChangeSpec[] = [];
+    tr.changes.iterChangedRanges((from, to) => {
+      if (to !== from + 1) return;
+      const line = tr.startState.doc.lineAt(from);
+      if (from === line.from && /^[#;] /.test(line.text) && assignment.test(line.text)) {
+        spaces.push({ from: to, to: to + 1 });
       }
-      from += line.length + 1;
-    }
-    return Decoration.set(ranges);
+    });
+    return spaces.length ? [tr, { changes: spaces }] : tr;
   }),
   StreamLanguage.define({
     name: 'sysctl',
     languageData: { commentTokens: { line: '#' } },
+    tokenTable: { systemKey: tags.special(tags.propertyName) },
     token(stream) {
       if (stream.eatSpace()) return null;
       if (stream.sol() && assignment.test(stream.string) && stream.eat(/[#;]/)) return 'comment';
@@ -40,7 +53,7 @@ export const kernelEditor = [
         return 'comment';
       }
       if (stream.match(/^net\.(?:ipv4|core)\.(?=[\w.]+\s*=)/, true)) return 'namespace';
-      if (stream.match(/^[\w.]+(?=\s*=)/, true)) return 'propertyName';
+      if (stream.match(/^[\w.]+(?=\s*=)/, true)) return /^[#;]/.test(stream.string) ? 'systemKey' : 'propertyName';
       if (stream.eat('=')) return 'punctuation';
       if (stream.eatWhile(/\d/)) return 'number';
       stream.eatWhile(/[^\s#;=]/);
@@ -50,6 +63,7 @@ export const kernelEditor = [
   syntaxHighlighting(HighlightStyle.define([
     { tag: tags.namespace, class: 'cm-sysctl-scope' },
     { tag: tags.propertyName, class: 'cm-sysctl-key' },
+    { tag: tags.special(tags.propertyName), class: 'cm-sysctl-system' },
   ])),
   EditorView.theme({
     '&.cm-editor': { fontSize: 'inherit', backgroundColor: 'transparent' },
@@ -57,13 +71,11 @@ export const kernelEditor = [
     '&.cm-editor .cm-gutters': { backgroundColor: 'var(--color-surface)', borderInlineEnd: '1px solid var(--border)' },
     '&.cm-editor .cm-lineNumbers': { color: 'var(--color-text-faint)', fontSize: 'var(--text-xs)' },
     '&.cm-editor .cm-lineNumbers .cm-gutterElement': { paddingInline: 'var(--kernel-inset)' },
-    '&.cm-editor .cm-foldGutter': { display: 'none' },
     '&.cm-editor .cm-activeLineGutter': { backgroundColor: 'transparent' },
     '&.cm-focused .cm-activeLineGutter': { color: 'var(--foreground)' },
     '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
     '&.cm-editor .cm-line': { paddingInline: 'var(--kernel-inset)' },
-    '&.cm-editor .cm-panels.cm-panels-top': { position: 'static', width: '100%' },
     '.cm-sysctl-scope': { color: 'var(--muted-foreground)' },
-    '.cm-sysctl-system .cm-sysctl-key': { color: 'var(--color-text-secondary)' },
+    '.cm-sysctl-system': { color: 'var(--color-text-secondary)' },
   }),
 ];

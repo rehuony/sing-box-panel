@@ -8,8 +8,8 @@ import { Switch } from '@shared/components/ui/switch';
 import { formatDateTime } from '@shared/lib/format-time';
 import { toast } from '@shared/components/ui/toast-manager';
 import { Field, FieldLabel } from '@shared/components/ui/field';
-import { ChevronDown, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, CircleAlert, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@shared/components/ui/popover';
 import {
   AlertDialog,
@@ -275,7 +275,17 @@ export function HostNetworkCard({ node, picker, visible }: { node: FleetNode; pi
                 }}
                 saving={busy && !!preview.variables && 'kernel' in preview.variables}
                 status={invalid
-                  ? <span className='truncate text-[var(--color-danger-text)]' id='host-kernel-problem' title={invalid}>{invalid}</span>
+                  ? (
+                      <span className='flex min-w-0 items-center gap-2' id='host-kernel-problem'>
+                        <span className='flex shrink-0 items-center gap-1.5 font-medium text-[var(--color-danger-text)]'>
+                          <CircleAlert aria-hidden className='size-4' />
+                          {t('node.host.lineError', { line: invalid.line })}
+                        </span>
+                        <span aria-hidden className='h-3 w-px shrink-0 bg-border' />
+                        {' '}
+                        <span className='truncate text-[var(--color-text-secondary)]' title={invalid.reason}>{invalid.reason}</span>
+                      </span>
+                    )
                   : count > 0
                     ? t('common.pendingChanges', { count })
                     : status.last_result === 'rolled_back' ? t('node.host.reverted') : summary}

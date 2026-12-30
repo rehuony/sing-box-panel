@@ -585,7 +585,7 @@ message Host {
   Platform platform = 2;
   // The node's detected public IP address, empty when unknown.
   string public_ip = 3;
-  // The node's local DB-IP lookup of public_ip in this report, absent
+  // The node's location for public_ip in this report, absent
   // when no location is available. Since minor version 8.
   PublicLocation public_location = 4;
 }
@@ -830,6 +830,13 @@ message PublicLocation {
   string city_zh = 7;
   uint32 asn = 8;
   string organization = 9;
+  // Since minor version 9. Reports from version 8 used DB-IP.
+  LocationProvider provider = 10;
+}
+
+enum LocationProvider {
+  LOCATION_PROVIDER_UNSPECIFIED = 0;
+  LOCATION_PROVIDER_IP_SB = 1;
 }
 
 // CheckDraft checks the editor's effective configuration with the selected

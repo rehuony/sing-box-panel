@@ -75,11 +75,13 @@ describe('rules page', () => {
     await user.click(within(library).getByRole('checkbox', { name: 'GitHub' }));
     await user.click(within(library).getByRole('button', { name: 'Add 2' }));
     // The last set added opens with one subscription and no custom rules.
-    const pane = await screen.findByRole('region', { name: 'GitHub' });
-    await user.click(within(pane).getByRole('button', { name: 'Go to source geosite:github' }));
-    expect(within(pane).getByRole('tab', { name: /^Sources\s*1$/, selected: true })).toBeVisible();
-    expect(within(pane).getByText('Add the first rule')).toBeVisible();
-    await user.click(within(pane).getByRole('button', { name: 'Add custom rules' }));
+    const pane = within(await screen.findByRole('region', { name: 'GitHub' }));
+    for (const heading of ['Type', 'Entry', 'Overlap', 'Source']) {
+      expect(pane.getByText(heading)).toBeVisible();
+    }
+    await user.click(pane.getByRole('tab', { name: /^Sources\s*1$/ }));
+    expect(pane.getByText('Add the first rule')).toBeVisible();
+    await user.click(pane.getByRole('button', { name: 'Add custom rules' }));
     await addRules(user, 'gist.example.com\ngeosite:github\ngeoip:github', 'Add 2 items');
     expect(await screen.findByRole('tab', { name: /^Sources\s*3$/, selected: true })).toBeVisible();
     expect(screen.getByText('Saved with the rules')).toBeVisible();
@@ -113,7 +115,8 @@ describe('rules page', () => {
     expect(source.closest('li')).toHaveAttribute('aria-current', 'true');
     await user.click(source);
     expect(await screen.findByText('nflxvideo.net')).toBeVisible();
-    expect(screen.getByRole('tab', { name: /^Entries\s*2 \/ 3$/, selected: true })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Entries\s*3$/, selected: true })).toBeVisible();
+    expect(screen.getByText('2 / 3')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Remove netflix.com' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add rules' }));
     await addRules(user, 'sample.example.com', 'Add 1 item');
@@ -121,41 +124,59 @@ describe('rules page', () => {
     await user.click(screen.getByRole('tab', { name: /^Sources/ }));
     expect(screen.getByRole('button', { name: 'Show the entries of geosite:netflix' }).closest('li')).not.toHaveAttribute('aria-current');
     await user.click(screen.getByRole('button', { name: 'Show the entries of Custom rules' }));
-    expect(screen.getByRole('tab', { name: /^Entries\s*2 \/ 4$/, selected: true })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Entries\s*4$/, selected: true })).toBeVisible();
+    expect(screen.getByText('2 / 4')).toBeVisible();
     expect(screen.queryByText('nflxvideo.net')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('nflxvideo.net')).toBeVisible();
   });
 
   it.each([
-    ['geosite:netflix', /^Remove netflix\.com$/],
-    ['Custom rules', /^Direct/],
-  ] as const)('selects the only source %s when opening its entries from Sources', async (source, action) => {
+    ['geosite:netflix', /^Remove netflix\.com$/, 2],
+    ['Custom rules', /^Direct/, 1],
+  ] as const)('opens all entries without filtering when %s is the only source', async (source, action, count) => {
     const user = userEvent.setup();
     mount();
     await user.click(await screen.findByRole('button', { name: action }));
     await user.click(screen.getByRole('tab', { name: /^Sources\s*1$/ }));
     await user.click(screen.getByRole('button', { name: `Show the entries of ${source}` }));
-    await user.click(screen.getByRole('button', { name: `Source: ${source}` }));
-    expect(await screen.findByRole('menuitemradio', { checked: true })).toHaveTextContent(source);
+    expect(screen.getByRole('tab', { name: /^Entries/, selected: true })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Source\b/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(`${count} / ${count}`)).not.toBeInTheDocument();
   });
 
-  it('filters by a single source and keeps both filters available when the last entry is removed', async () => {
+  it('toggles repeated entries and clears the selected source when its last rule is removed', async () => {
     const user = userEvent.setup();
     mount();
-    await user.click(await screen.findByRole('button', { name: /^Direct/ }));
+    await user.click(await screen.findByRole('button', { name: 'Overlap', pressed: false }));
+    expect(screen.getByText('2 / 3')).toBeVisible();
+    expect(screen.queryByText('nflxvideo.net')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Overlap', pressed: true }));
+    expect(screen.getByText('nflxvideo.net')).toBeVisible();
+
     await user.click(screen.getByRole('button', { name: 'Source' }));
     await user.click(await screen.findByRole('menuitemradio', { name: /^Custom rules\s*1$/ }));
-    expect(screen.getByRole('tab', { name: /^Entries\s*1 \/ 1$/ })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Source: Custom rules' }));
-    await user.click(await screen.findByRole('menuitemradio', { name: /^All sources/ }));
-    expect(screen.getByRole('tab', { name: /^Entries\s*1$/ })).toBeVisible();
+    expect(screen.getByText('1 / 3')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Remove netflix.com' }));
+    expect(await screen.findByText('nflxvideo.net')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Go to source geosite:netflix' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Overlap' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole('button', { name: 'Remove cn' }));
-    expect(screen.getByRole('button', { name: 'Overlap' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Source' }));
-    expect(await screen.findByRole('menuitemradio', { name: /^All sources\s*0$/, checked: true })).toBeVisible();
-    expect(screen.queryByRole('menuitemradio', { name: /^Custom rules/ })).not.toBeInTheDocument();
+  it('combines the type filter with entry search', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Add rules' }));
+    await addRules(user, 'DOMAIN,stream.nflxvideo.net', 'Add 1 item');
+    await user.click(await screen.findByRole('button', { name: 'Type' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /^Suffix\s*3$/ }));
+    const pane = within(screen.getByRole('region', { name: 'Streaming' }));
+    await user.type(pane.getByRole('searchbox'), 'video');
+    expect(pane.getByText('1 / 4')).toBeVisible();
+    expect(pane.getByText('nflxvideo.net')).toBeVisible();
+    await user.click(pane.getByRole('button', { name: 'Clear filters' }));
+    expect(pane.getByText('stream.nflxvideo.net')).toBeVisible();
   });
 
   it('cancels or drafts an inline edit and opens the resulting overlap in its other set', async () => {
@@ -171,6 +192,8 @@ describe('rules page', () => {
     await user.clear(field);
     await user.type(field, 'nflxvideo.net{Enter}');
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await user.click(await screen.findByRole('button', { name: 'Overlap' }));
+    expect(within(screen.getByRole('list', { name: 'Entries' })).getByText('Custom rules')).toBeVisible();
     await user.click(await screen.findByRole('button', { name: 'Show overlap in Streaming' }));
     const pane = within(screen.getByRole('region', { name: 'Streaming' }));
     expect(pane.getByText('nflxvideo.net').closest('li')).toHaveAttribute('aria-current', 'true');

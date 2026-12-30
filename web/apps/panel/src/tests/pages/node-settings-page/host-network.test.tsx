@@ -72,7 +72,24 @@ describe('host network settings', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     await user.keyboard('{Control>}/{/Control}');
     expect(editor.state.doc.toString()).toBe(original);
+    act(() => editor.dispatch({ selection: { anchor: 0 } }));
+    await user.keyboard('{Delete}');
+    expect(editor.state.doc.line(1).text).toBe('net.ipv4.tcp_congestion_control = cubic');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(editor.state.doc.toString()).toBe(original);
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(api.previewHostNetwork).not.toHaveBeenCalled();
+  });
+
+  it('uses one space on each side of the equals sign on request and undoes formatting in one step', async () => {
+    const { api, edit, editor, user } = await setup();
+    const draft = '# Local policy\nnet.core.somaxconn=8192 # queue\n\n# net.ipv4.tcp_rmem    =  4096 131072 6291456';
+    edit(draft);
+    expect(editor.state.doc.toString()).toBe(draft);
+    await user.click(screen.getByRole('button', { name: 'Format kernel settings' }));
+    expect(editor.state.doc.toString()).toBe('# Local policy\nnet.core.somaxconn = 8192 # queue\n\n# net.ipv4.tcp_rmem = 4096 131072 6291456');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(editor.state.doc.toString()).toBe(draft);
     expect(api.previewHostNetwork).not.toHaveBeenCalled();
   });
 
@@ -108,10 +125,11 @@ describe('host network settings', () => {
     expect(dialog.queryByText('→')).not.toBeInTheDocument();
   });
 
-  it('keeps custom lines with recommendations, reads back the applied policy and can release it', async () => {
+  it('replaces invalid values with recommendations, keeps custom lines and can release the applied policy', async () => {
     const { api, user, edit, editor } = await setup();
     expect(editor.state.doc.toString()).toContain('# net.core.somaxconn = 4096');
-    edit('# Local policy\nnet.core.somaxconn = 8192 # queue');
+    edit('# Local policy\nnet.ipv4.tcp_congestion_control = unknown\nnet.core.somaxconn = 8192 # queue');
+    expect(editor.contentDOM).toHaveAttribute('aria-invalid', 'true');
     const plan = {
       id: 'parameters', expires_at: new Date(Date.now() + 120000).toISOString(),
       changes: [
@@ -131,6 +149,7 @@ describe('host network settings', () => {
       ],
     });
     await user.click(screen.getByRole('button', { name: 'Use recommended' }));
+    expect(editor.contentDOM).not.toHaveAttribute('aria-invalid');
     expect(editor.state.doc.toString()).toContain('net.ipv4.tcp_rmem = 4096 131072 33554432');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     const dialog = within(await screen.findByRole('alertdialog'));
@@ -144,7 +163,7 @@ describe('host network settings', () => {
     await waitFor(() => expect(editor.state.doc.toString()).toMatch(/net.core.somaxconn = 8192$/));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Revert changes' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Use system values for all settings' }));
+    await user.click(screen.getByRole('button', { name: 'Reset all to system values' }));
     expect(editor.state.doc.toString()).toContain('# net.core.somaxconn = 4096');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(api.previewHostNetwork).toHaveBeenLastCalledWith({ kernel: {} });
@@ -162,12 +181,12 @@ describe('host network settings', () => {
       ['kernel.hostname = other', 'This node does not support this setting'],
     ]) {
       edit(`net.core.somaxconn = 8192\n# comment\n${line}`);
-      expect(screen.getByText(`Line 3 · ${error}`)).toBeVisible();
-      expect(editor.contentDOM).toHaveAccessibleDescription(`Line 3 · ${error}`);
+      expect(screen.getByText(error)).toBeVisible();
+      expect(editor.contentDOM).toHaveAccessibleDescription(`Line 3 ${error}`);
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     }
     edit('net.core.somaxconn = 0');
-    expect(screen.getByText('Line 1 · Enter an integer from 1 to 1048576')).toBeVisible();
+    expect(editor.contentDOM).toHaveAccessibleDescription('Line 1 Enter an integer from 1 to 1048576');
     expect(api.previewHostNetwork).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Revert changes' }));
     expect(editor.state.doc.toString()).toBe(original);

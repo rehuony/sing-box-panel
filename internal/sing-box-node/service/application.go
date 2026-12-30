@@ -77,8 +77,8 @@ func New(database *store.Store, options Options) (*Node, error) {
 // PublicIP resolves the host's public IP hint, waiting for detection.
 func (node *Node) PublicIP(ctx context.Context) string { return node.publicIP.Resolve(ctx) }
 
-// CachedPublicIP returns the last detected public IP hint without waiting.
-func (node *Node) CachedPublicIP(ctx context.Context) string { return node.publicIP.Cached(ctx) }
+// CachedPublicEndpoint returns the last IP and location together without waiting.
+func (node *Node) CachedPublicEndpoint() host.PublicEndpoint { return node.publicIP.Cached() }
 
 // RunPublicIPDetection refreshes the public IP hint until ctx ends.
 func (node *Node) RunPublicIPDetection(ctx context.Context) { node.publicIP.Run(ctx) }

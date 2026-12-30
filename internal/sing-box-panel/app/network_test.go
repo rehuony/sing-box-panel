@@ -23,7 +23,6 @@ func TestNetworkBlocksOnlyDependenciesAndHonorsRollback(t *testing.T) {
 	}
 	defer db.Close()
 	services := New(db, options, Options{})
-	defer services.Geo.Close()
 	add := func(name string) string {
 		return testutil.PublishNode(t, db, name, testutil.InboundDocument, name+".example", "")
 	}

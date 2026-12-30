@@ -352,6 +352,52 @@ func (ProcessState) EnumDescriptor() ([]byte, []int) {
 	return file_sbp_node_v1_node_proto_rawDescGZIP(), []int{5}
 }
 
+type LocationProvider int32
+
+const (
+	LocationProvider_LOCATION_PROVIDER_UNSPECIFIED LocationProvider = 0
+	LocationProvider_LOCATION_PROVIDER_IP_SB       LocationProvider = 1
+)
+
+// Enum value maps for LocationProvider.
+var (
+	LocationProvider_name = map[int32]string{
+		0: "LOCATION_PROVIDER_UNSPECIFIED",
+		1: "LOCATION_PROVIDER_IP_SB",
+	}
+	LocationProvider_value = map[string]int32{
+		"LOCATION_PROVIDER_UNSPECIFIED": 0,
+		"LOCATION_PROVIDER_IP_SB":       1,
+	}
+)
+
+func (x LocationProvider) Enum() *LocationProvider {
+	p := new(LocationProvider)
+	*p = x
+	return p
+}
+
+func (x LocationProvider) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LocationProvider) Descriptor() protoreflect.EnumDescriptor {
+	return file_sbp_node_v1_node_proto_enumTypes[6].Descriptor()
+}
+
+func (LocationProvider) Type() protoreflect.EnumType {
+	return &file_sbp_node_v1_node_proto_enumTypes[6]
+}
+
+func (x LocationProvider) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LocationProvider.Descriptor instead.
+func (LocationProvider) EnumDescriptor() ([]byte, []int) {
+	return file_sbp_node_v1_node_proto_rawDescGZIP(), []int{6}
+}
+
 // ProtocolVersion identifies this contract. The panel accepts nodes with the
 // same major version.
 type ProtocolVersion struct {
@@ -4859,7 +4905,7 @@ type Host struct {
 	Platform *Platform              `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	// The node's detected public IP address, empty when unknown.
 	PublicIp string `protobuf:"bytes,3,opt,name=public_ip,json=publicIp,proto3" json:"public_ip,omitempty"`
-	// The node's local DB-IP lookup of public_ip in this report, absent
+	// The node's location for public_ip in this report, absent
 	// when no location is available. Since minor version 8.
 	PublicLocation *PublicLocation `protobuf:"bytes,4,opt,name=public_location,json=publicLocation,proto3" json:"public_location,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -6707,16 +6753,18 @@ func (x *HostNetworkStatus) GetLastResult() string {
 }
 
 type PublicLocation struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Latitude      float64                `protobuf:"fixed64,1,opt,name=latitude,proto3" json:"latitude,omitempty"`
-	Longitude     float64                `protobuf:"fixed64,2,opt,name=longitude,proto3" json:"longitude,omitempty"`
-	CountryCode   string                 `protobuf:"bytes,3,opt,name=country_code,json=countryCode,proto3" json:"country_code,omitempty"`
-	CountryEn     string                 `protobuf:"bytes,4,opt,name=country_en,json=countryEn,proto3" json:"country_en,omitempty"`
-	CountryZh     string                 `protobuf:"bytes,5,opt,name=country_zh,json=countryZh,proto3" json:"country_zh,omitempty"`
-	CityEn        string                 `protobuf:"bytes,6,opt,name=city_en,json=cityEn,proto3" json:"city_en,omitempty"`
-	CityZh        string                 `protobuf:"bytes,7,opt,name=city_zh,json=cityZh,proto3" json:"city_zh,omitempty"`
-	Asn           uint32                 `protobuf:"varint,8,opt,name=asn,proto3" json:"asn,omitempty"`
-	Organization  string                 `protobuf:"bytes,9,opt,name=organization,proto3" json:"organization,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Latitude     float64                `protobuf:"fixed64,1,opt,name=latitude,proto3" json:"latitude,omitempty"`
+	Longitude    float64                `protobuf:"fixed64,2,opt,name=longitude,proto3" json:"longitude,omitempty"`
+	CountryCode  string                 `protobuf:"bytes,3,opt,name=country_code,json=countryCode,proto3" json:"country_code,omitempty"`
+	CountryEn    string                 `protobuf:"bytes,4,opt,name=country_en,json=countryEn,proto3" json:"country_en,omitempty"`
+	CountryZh    string                 `protobuf:"bytes,5,opt,name=country_zh,json=countryZh,proto3" json:"country_zh,omitempty"`
+	CityEn       string                 `protobuf:"bytes,6,opt,name=city_en,json=cityEn,proto3" json:"city_en,omitempty"`
+	CityZh       string                 `protobuf:"bytes,7,opt,name=city_zh,json=cityZh,proto3" json:"city_zh,omitempty"`
+	Asn          uint32                 `protobuf:"varint,8,opt,name=asn,proto3" json:"asn,omitempty"`
+	Organization string                 `protobuf:"bytes,9,opt,name=organization,proto3" json:"organization,omitempty"`
+	// Since minor version 9. Reports from version 8 used DB-IP.
+	Provider      LocationProvider `protobuf:"varint,10,opt,name=provider,proto3,enum=sbp.node.v1.LocationProvider" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6812,6 +6860,13 @@ func (x *PublicLocation) GetOrganization() string {
 		return x.Organization
 	}
 	return ""
+}
+
+func (x *PublicLocation) GetProvider() LocationProvider {
+	if x != nil {
+		return x.Provider
+	}
+	return LocationProvider_LOCATION_PROVIDER_UNSPECIFIED
 }
 
 // CheckDraft checks the editor's effective configuration with the selected
@@ -7405,7 +7460,7 @@ const file_sbp_node_v1_node_proto_rawDesc = "" +
 	"lastPlanId\x12\x1f\n" +
 	"\vlast_result\x18\n" +
 	" \x01(\tR\n" +
-	"lastResult\"\x93\x02\n" +
+	"lastResult\"\xce\x02\n" +
 	"\x0ePublicLocation\x12\x1a\n" +
 	"\blatitude\x18\x01 \x01(\x01R\blatitude\x12\x1c\n" +
 	"\tlongitude\x18\x02 \x01(\x01R\tlongitude\x12!\n" +
@@ -7417,7 +7472,9 @@ const file_sbp_node_v1_node_proto_rawDesc = "" +
 	"\acity_en\x18\x06 \x01(\tR\x06cityEn\x12\x17\n" +
 	"\acity_zh\x18\a \x01(\tR\x06cityZh\x12\x10\n" +
 	"\x03asn\x18\b \x01(\rR\x03asn\x12\"\n" +
-	"\forganization\x18\t \x01(\tR\forganization\"G\n" +
+	"\forganization\x18\t \x01(\tR\forganization\x129\n" +
+	"\bprovider\x18\n" +
+	" \x01(\x0e2\x1d.sbp.node.v1.LocationProviderR\bprovider\"G\n" +
 	"\n" +
 	"CheckDraft\x12\x1f\n" +
 	"\vartifact_id\x18\x01 \x01(\tR\n" +
@@ -7452,7 +7509,10 @@ const file_sbp_node_v1_node_proto_rawDesc = "" +
 	"\x15PROCESS_STATE_RUNNING\x10\x01\x12\x19\n" +
 	"\x15PROCESS_STATE_STOPPED\x10\x02\x12\x18\n" +
 	"\x14PROCESS_STATE_FAILED\x10\x03\x12\x19\n" +
-	"\x15PROCESS_STATE_UNKNOWN\x10\x04B4Z2github.com/rehuony/sing-box-panel/internal/nodeapib\x06proto3"
+	"\x15PROCESS_STATE_UNKNOWN\x10\x04*R\n" +
+	"\x10LocationProvider\x12!\n" +
+	"\x1dLOCATION_PROVIDER_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17LOCATION_PROVIDER_IP_SB\x10\x01B4Z2github.com/rehuony/sing-box-panel/internal/nodeapib\x06proto3"
 
 var (
 	file_sbp_node_v1_node_proto_rawDescOnce sync.Once
@@ -7466,7 +7526,7 @@ func file_sbp_node_v1_node_proto_rawDescGZIP() []byte {
 	return file_sbp_node_v1_node_proto_rawDescData
 }
 
-var file_sbp_node_v1_node_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_sbp_node_v1_node_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_sbp_node_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 84)
 var file_sbp_node_v1_node_proto_goTypes = []any{
 	(ArtifactSourceKind)(0),       // 0: sbp.node.v1.ArtifactSourceKind
@@ -7475,222 +7535,224 @@ var file_sbp_node_v1_node_proto_goTypes = []any{
 	(StartupArtifactState)(0),     // 3: sbp.node.v1.StartupArtifactState
 	(UpdateState)(0),              // 4: sbp.node.v1.UpdateState
 	(ProcessState)(0),             // 5: sbp.node.v1.ProcessState
-	(*ProtocolVersion)(nil),       // 6: sbp.node.v1.ProtocolVersion
-	(*Platform)(nil),              // 7: sbp.node.v1.Platform
-	(*EnrollRequest)(nil),         // 8: sbp.node.v1.EnrollRequest
-	(*EnrollResponse)(nil),        // 9: sbp.node.v1.EnrollResponse
-	(*ConnectRequest)(nil),        // 10: sbp.node.v1.ConnectRequest
-	(*ConnectResponse)(nil),       // 11: sbp.node.v1.ConnectResponse
-	(*Hello)(nil),                 // 12: sbp.node.v1.Hello
-	(*Challenge)(nil),             // 13: sbp.node.v1.Challenge
-	(*Proof)(nil),                 // 14: sbp.node.v1.Proof
-	(*Welcome)(nil),               // 15: sbp.node.v1.Welcome
-	(*Command)(nil),               // 16: sbp.node.v1.Command
-	(*Cancel)(nil),                // 17: sbp.node.v1.Cancel
-	(*TelemetryControl)(nil),      // 18: sbp.node.v1.TelemetryControl
-	(*CoreLogPolicy)(nil),         // 19: sbp.node.v1.CoreLogPolicy
-	(*ArtifactIdentity)(nil),      // 20: sbp.node.v1.ArtifactIdentity
-	(*ConfigurationRevision)(nil), // 21: sbp.node.v1.ConfigurationRevision
-	(*CheckConfiguration)(nil),    // 22: sbp.node.v1.CheckConfiguration
-	(*StartRuntime)(nil),          // 23: sbp.node.v1.StartRuntime
-	(*StopRuntime)(nil),           // 24: sbp.node.v1.StopRuntime
-	(*RestartRuntime)(nil),        // 25: sbp.node.v1.RestartRuntime
-	(*RollbackRuntime)(nil),       // 26: sbp.node.v1.RollbackRuntime
-	(*EnableCore)(nil),            // 27: sbp.node.v1.EnableCore
-	(*DisableCore)(nil),           // 28: sbp.node.v1.DisableCore
-	(*CheckStartup)(nil),          // 29: sbp.node.v1.CheckStartup
-	(*GetRuntimeStatus)(nil),      // 30: sbp.node.v1.GetRuntimeStatus
-	(*InstallCore)(nil),           // 31: sbp.node.v1.InstallCore
-	(*RemoveCore)(nil),            // 32: sbp.node.v1.RemoveCore
-	(*ListCores)(nil),             // 33: sbp.node.v1.ListCores
-	(*BrowseFilesystem)(nil),      // 34: sbp.node.v1.BrowseFilesystem
-	(*ResolveFilesystemPath)(nil), // 35: sbp.node.v1.ResolveFilesystemPath
-	(*ListCoreLogs)(nil),          // 36: sbp.node.v1.ListCoreLogs
-	(*ReadCoreLog)(nil),           // 37: sbp.node.v1.ReadCoreLog
-	(*DeleteCoreLog)(nil),         // 38: sbp.node.v1.DeleteCoreLog
-	(*ClearCoreLog)(nil),          // 39: sbp.node.v1.ClearCoreLog
-	(*UpdateNode)(nil),            // 40: sbp.node.v1.UpdateNode
-	(*GetCoreSchema)(nil),         // 41: sbp.node.v1.GetCoreSchema
-	(*TraceRoute)(nil),            // 42: sbp.node.v1.TraceRoute
-	(*Result)(nil),                // 43: sbp.node.v1.Result
-	(*Problem)(nil),               // 44: sbp.node.v1.Problem
-	(*CheckOutcome)(nil),          // 45: sbp.node.v1.CheckOutcome
-	(*StartupArtifact)(nil),       // 46: sbp.node.v1.StartupArtifact
-	(*RuntimeOutcome)(nil),        // 47: sbp.node.v1.RuntimeOutcome
-	(*RuntimeStatus)(nil),         // 48: sbp.node.v1.RuntimeStatus
-	(*RunningCore)(nil),           // 49: sbp.node.v1.RunningCore
-	(*CoreOutcome)(nil),           // 50: sbp.node.v1.CoreOutcome
-	(*BrowseOutcome)(nil),         // 51: sbp.node.v1.BrowseOutcome
-	(*FilesystemEntry)(nil),       // 52: sbp.node.v1.FilesystemEntry
-	(*ResolveOutcome)(nil),        // 53: sbp.node.v1.ResolveOutcome
-	(*UpdateOutcome)(nil),         // 54: sbp.node.v1.UpdateOutcome
-	(*CoreSchemaOutcome)(nil),     // 55: sbp.node.v1.CoreSchemaOutcome
-	(*RouteOutcome)(nil),          // 56: sbp.node.v1.RouteOutcome
-	(*RouteHop)(nil),              // 57: sbp.node.v1.RouteHop
-	(*CoreLogOutcome)(nil),        // 58: sbp.node.v1.CoreLogOutcome
-	(*CoreLogFile)(nil),           // 59: sbp.node.v1.CoreLogFile
-	(*CoreLogChunk)(nil),          // 60: sbp.node.v1.CoreLogChunk
-	(*Event)(nil),                 // 61: sbp.node.v1.Event
-	(*StateReport)(nil),           // 62: sbp.node.v1.StateReport
-	(*UpdateAttempt)(nil),         // 63: sbp.node.v1.UpdateAttempt
-	(*Host)(nil),                  // 64: sbp.node.v1.Host
-	(*Bundle)(nil),                // 65: sbp.node.v1.Bundle
-	(*InstalledCore)(nil),         // 66: sbp.node.v1.InstalledCore
-	(*RuntimeTransition)(nil),     // 67: sbp.node.v1.RuntimeTransition
-	(*MetricsSample)(nil),         // 68: sbp.node.v1.MetricsSample
-	(*ProbeReport)(nil),           // 69: sbp.node.v1.ProbeReport
-	(*ProbeResult)(nil),           // 70: sbp.node.v1.ProbeResult
-	(*TrafficCounters)(nil),       // 71: sbp.node.v1.TrafficCounters
-	(*LinkCounters)(nil),          // 72: sbp.node.v1.LinkCounters
-	(*FetchArtifactRequest)(nil),  // 73: sbp.node.v1.FetchArtifactRequest
-	(*FetchArtifactResponse)(nil), // 74: sbp.node.v1.FetchArtifactResponse
-	(*FetchReleaseRequest)(nil),   // 75: sbp.node.v1.FetchReleaseRequest
-	(*FetchReleaseResponse)(nil),  // 76: sbp.node.v1.FetchReleaseResponse
-	(*ReleaseHeader)(nil),         // 77: sbp.node.v1.ReleaseHeader
-	(*GetHostNetwork)(nil),        // 78: sbp.node.v1.GetHostNetwork
-	(*PreviewHostNetwork)(nil),    // 79: sbp.node.v1.PreviewHostNetwork
-	(*ApplyHostNetwork)(nil),      // 80: sbp.node.v1.ApplyHostNetwork
-	(*ResolveHostNetwork)(nil),    // 81: sbp.node.v1.ResolveHostNetwork
-	(*KernelPolicy)(nil),          // 82: sbp.node.v1.KernelPolicy
-	(*KernelParameter)(nil),       // 83: sbp.node.v1.KernelParameter
-	(*KernelChange)(nil),          // 84: sbp.node.v1.KernelChange
-	(*HostNetworkPlan)(nil),       // 85: sbp.node.v1.HostNetworkPlan
-	(*HostNetworkStatus)(nil),     // 86: sbp.node.v1.HostNetworkStatus
-	(*PublicLocation)(nil),        // 87: sbp.node.v1.PublicLocation
-	(*CheckDraft)(nil),            // 88: sbp.node.v1.CheckDraft
-	nil,                           // 89: sbp.node.v1.KernelPolicy.AdditionalEntry
-	(*durationpb.Duration)(nil),   // 90: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil), // 91: google.protobuf.Timestamp
+	(LocationProvider)(0),         // 6: sbp.node.v1.LocationProvider
+	(*ProtocolVersion)(nil),       // 7: sbp.node.v1.ProtocolVersion
+	(*Platform)(nil),              // 8: sbp.node.v1.Platform
+	(*EnrollRequest)(nil),         // 9: sbp.node.v1.EnrollRequest
+	(*EnrollResponse)(nil),        // 10: sbp.node.v1.EnrollResponse
+	(*ConnectRequest)(nil),        // 11: sbp.node.v1.ConnectRequest
+	(*ConnectResponse)(nil),       // 12: sbp.node.v1.ConnectResponse
+	(*Hello)(nil),                 // 13: sbp.node.v1.Hello
+	(*Challenge)(nil),             // 14: sbp.node.v1.Challenge
+	(*Proof)(nil),                 // 15: sbp.node.v1.Proof
+	(*Welcome)(nil),               // 16: sbp.node.v1.Welcome
+	(*Command)(nil),               // 17: sbp.node.v1.Command
+	(*Cancel)(nil),                // 18: sbp.node.v1.Cancel
+	(*TelemetryControl)(nil),      // 19: sbp.node.v1.TelemetryControl
+	(*CoreLogPolicy)(nil),         // 20: sbp.node.v1.CoreLogPolicy
+	(*ArtifactIdentity)(nil),      // 21: sbp.node.v1.ArtifactIdentity
+	(*ConfigurationRevision)(nil), // 22: sbp.node.v1.ConfigurationRevision
+	(*CheckConfiguration)(nil),    // 23: sbp.node.v1.CheckConfiguration
+	(*StartRuntime)(nil),          // 24: sbp.node.v1.StartRuntime
+	(*StopRuntime)(nil),           // 25: sbp.node.v1.StopRuntime
+	(*RestartRuntime)(nil),        // 26: sbp.node.v1.RestartRuntime
+	(*RollbackRuntime)(nil),       // 27: sbp.node.v1.RollbackRuntime
+	(*EnableCore)(nil),            // 28: sbp.node.v1.EnableCore
+	(*DisableCore)(nil),           // 29: sbp.node.v1.DisableCore
+	(*CheckStartup)(nil),          // 30: sbp.node.v1.CheckStartup
+	(*GetRuntimeStatus)(nil),      // 31: sbp.node.v1.GetRuntimeStatus
+	(*InstallCore)(nil),           // 32: sbp.node.v1.InstallCore
+	(*RemoveCore)(nil),            // 33: sbp.node.v1.RemoveCore
+	(*ListCores)(nil),             // 34: sbp.node.v1.ListCores
+	(*BrowseFilesystem)(nil),      // 35: sbp.node.v1.BrowseFilesystem
+	(*ResolveFilesystemPath)(nil), // 36: sbp.node.v1.ResolveFilesystemPath
+	(*ListCoreLogs)(nil),          // 37: sbp.node.v1.ListCoreLogs
+	(*ReadCoreLog)(nil),           // 38: sbp.node.v1.ReadCoreLog
+	(*DeleteCoreLog)(nil),         // 39: sbp.node.v1.DeleteCoreLog
+	(*ClearCoreLog)(nil),          // 40: sbp.node.v1.ClearCoreLog
+	(*UpdateNode)(nil),            // 41: sbp.node.v1.UpdateNode
+	(*GetCoreSchema)(nil),         // 42: sbp.node.v1.GetCoreSchema
+	(*TraceRoute)(nil),            // 43: sbp.node.v1.TraceRoute
+	(*Result)(nil),                // 44: sbp.node.v1.Result
+	(*Problem)(nil),               // 45: sbp.node.v1.Problem
+	(*CheckOutcome)(nil),          // 46: sbp.node.v1.CheckOutcome
+	(*StartupArtifact)(nil),       // 47: sbp.node.v1.StartupArtifact
+	(*RuntimeOutcome)(nil),        // 48: sbp.node.v1.RuntimeOutcome
+	(*RuntimeStatus)(nil),         // 49: sbp.node.v1.RuntimeStatus
+	(*RunningCore)(nil),           // 50: sbp.node.v1.RunningCore
+	(*CoreOutcome)(nil),           // 51: sbp.node.v1.CoreOutcome
+	(*BrowseOutcome)(nil),         // 52: sbp.node.v1.BrowseOutcome
+	(*FilesystemEntry)(nil),       // 53: sbp.node.v1.FilesystemEntry
+	(*ResolveOutcome)(nil),        // 54: sbp.node.v1.ResolveOutcome
+	(*UpdateOutcome)(nil),         // 55: sbp.node.v1.UpdateOutcome
+	(*CoreSchemaOutcome)(nil),     // 56: sbp.node.v1.CoreSchemaOutcome
+	(*RouteOutcome)(nil),          // 57: sbp.node.v1.RouteOutcome
+	(*RouteHop)(nil),              // 58: sbp.node.v1.RouteHop
+	(*CoreLogOutcome)(nil),        // 59: sbp.node.v1.CoreLogOutcome
+	(*CoreLogFile)(nil),           // 60: sbp.node.v1.CoreLogFile
+	(*CoreLogChunk)(nil),          // 61: sbp.node.v1.CoreLogChunk
+	(*Event)(nil),                 // 62: sbp.node.v1.Event
+	(*StateReport)(nil),           // 63: sbp.node.v1.StateReport
+	(*UpdateAttempt)(nil),         // 64: sbp.node.v1.UpdateAttempt
+	(*Host)(nil),                  // 65: sbp.node.v1.Host
+	(*Bundle)(nil),                // 66: sbp.node.v1.Bundle
+	(*InstalledCore)(nil),         // 67: sbp.node.v1.InstalledCore
+	(*RuntimeTransition)(nil),     // 68: sbp.node.v1.RuntimeTransition
+	(*MetricsSample)(nil),         // 69: sbp.node.v1.MetricsSample
+	(*ProbeReport)(nil),           // 70: sbp.node.v1.ProbeReport
+	(*ProbeResult)(nil),           // 71: sbp.node.v1.ProbeResult
+	(*TrafficCounters)(nil),       // 72: sbp.node.v1.TrafficCounters
+	(*LinkCounters)(nil),          // 73: sbp.node.v1.LinkCounters
+	(*FetchArtifactRequest)(nil),  // 74: sbp.node.v1.FetchArtifactRequest
+	(*FetchArtifactResponse)(nil), // 75: sbp.node.v1.FetchArtifactResponse
+	(*FetchReleaseRequest)(nil),   // 76: sbp.node.v1.FetchReleaseRequest
+	(*FetchReleaseResponse)(nil),  // 77: sbp.node.v1.FetchReleaseResponse
+	(*ReleaseHeader)(nil),         // 78: sbp.node.v1.ReleaseHeader
+	(*GetHostNetwork)(nil),        // 79: sbp.node.v1.GetHostNetwork
+	(*PreviewHostNetwork)(nil),    // 80: sbp.node.v1.PreviewHostNetwork
+	(*ApplyHostNetwork)(nil),      // 81: sbp.node.v1.ApplyHostNetwork
+	(*ResolveHostNetwork)(nil),    // 82: sbp.node.v1.ResolveHostNetwork
+	(*KernelPolicy)(nil),          // 83: sbp.node.v1.KernelPolicy
+	(*KernelParameter)(nil),       // 84: sbp.node.v1.KernelParameter
+	(*KernelChange)(nil),          // 85: sbp.node.v1.KernelChange
+	(*HostNetworkPlan)(nil),       // 86: sbp.node.v1.HostNetworkPlan
+	(*HostNetworkStatus)(nil),     // 87: sbp.node.v1.HostNetworkStatus
+	(*PublicLocation)(nil),        // 88: sbp.node.v1.PublicLocation
+	(*CheckDraft)(nil),            // 89: sbp.node.v1.CheckDraft
+	nil,                           // 90: sbp.node.v1.KernelPolicy.AdditionalEntry
+	(*durationpb.Duration)(nil),   // 91: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil), // 92: google.protobuf.Timestamp
 }
 var file_sbp_node_v1_node_proto_depIdxs = []int32{
-	6,   // 0: sbp.node.v1.EnrollRequest.protocol:type_name -> sbp.node.v1.ProtocolVersion
-	7,   // 1: sbp.node.v1.EnrollRequest.platform:type_name -> sbp.node.v1.Platform
-	12,  // 2: sbp.node.v1.ConnectRequest.hello:type_name -> sbp.node.v1.Hello
-	14,  // 3: sbp.node.v1.ConnectRequest.proof:type_name -> sbp.node.v1.Proof
-	43,  // 4: sbp.node.v1.ConnectRequest.result:type_name -> sbp.node.v1.Result
-	61,  // 5: sbp.node.v1.ConnectRequest.event:type_name -> sbp.node.v1.Event
-	13,  // 6: sbp.node.v1.ConnectResponse.challenge:type_name -> sbp.node.v1.Challenge
-	15,  // 7: sbp.node.v1.ConnectResponse.welcome:type_name -> sbp.node.v1.Welcome
-	16,  // 8: sbp.node.v1.ConnectResponse.command:type_name -> sbp.node.v1.Command
-	17,  // 9: sbp.node.v1.ConnectResponse.cancel:type_name -> sbp.node.v1.Cancel
-	18,  // 10: sbp.node.v1.ConnectResponse.telemetry_control:type_name -> sbp.node.v1.TelemetryControl
-	19,  // 11: sbp.node.v1.ConnectResponse.core_log_policy:type_name -> sbp.node.v1.CoreLogPolicy
-	6,   // 12: sbp.node.v1.Hello.protocol:type_name -> sbp.node.v1.ProtocolVersion
-	7,   // 13: sbp.node.v1.Hello.platform:type_name -> sbp.node.v1.Platform
-	6,   // 14: sbp.node.v1.Welcome.protocol:type_name -> sbp.node.v1.ProtocolVersion
-	90,  // 15: sbp.node.v1.Welcome.metrics_interval:type_name -> google.protobuf.Duration
-	19,  // 16: sbp.node.v1.Welcome.core_log_policy:type_name -> sbp.node.v1.CoreLogPolicy
-	91,  // 17: sbp.node.v1.Command.deadline:type_name -> google.protobuf.Timestamp
-	22,  // 18: sbp.node.v1.Command.check_configuration:type_name -> sbp.node.v1.CheckConfiguration
-	23,  // 19: sbp.node.v1.Command.start_runtime:type_name -> sbp.node.v1.StartRuntime
-	24,  // 20: sbp.node.v1.Command.stop_runtime:type_name -> sbp.node.v1.StopRuntime
-	25,  // 21: sbp.node.v1.Command.restart_runtime:type_name -> sbp.node.v1.RestartRuntime
-	26,  // 22: sbp.node.v1.Command.rollback_runtime:type_name -> sbp.node.v1.RollbackRuntime
-	31,  // 23: sbp.node.v1.Command.install_core:type_name -> sbp.node.v1.InstallCore
-	32,  // 24: sbp.node.v1.Command.remove_core:type_name -> sbp.node.v1.RemoveCore
-	34,  // 25: sbp.node.v1.Command.browse_filesystem:type_name -> sbp.node.v1.BrowseFilesystem
-	35,  // 26: sbp.node.v1.Command.resolve_filesystem_path:type_name -> sbp.node.v1.ResolveFilesystemPath
-	37,  // 27: sbp.node.v1.Command.read_core_log:type_name -> sbp.node.v1.ReadCoreLog
-	30,  // 28: sbp.node.v1.Command.get_runtime_status:type_name -> sbp.node.v1.GetRuntimeStatus
-	27,  // 29: sbp.node.v1.Command.enable_core:type_name -> sbp.node.v1.EnableCore
-	28,  // 30: sbp.node.v1.Command.disable_core:type_name -> sbp.node.v1.DisableCore
-	29,  // 31: sbp.node.v1.Command.check_startup:type_name -> sbp.node.v1.CheckStartup
-	33,  // 32: sbp.node.v1.Command.list_cores:type_name -> sbp.node.v1.ListCores
-	36,  // 33: sbp.node.v1.Command.list_core_logs:type_name -> sbp.node.v1.ListCoreLogs
-	38,  // 34: sbp.node.v1.Command.delete_core_log:type_name -> sbp.node.v1.DeleteCoreLog
-	39,  // 35: sbp.node.v1.Command.clear_core_log:type_name -> sbp.node.v1.ClearCoreLog
-	40,  // 36: sbp.node.v1.Command.update_node:type_name -> sbp.node.v1.UpdateNode
-	41,  // 37: sbp.node.v1.Command.get_core_schema:type_name -> sbp.node.v1.GetCoreSchema
-	42,  // 38: sbp.node.v1.Command.trace_route:type_name -> sbp.node.v1.TraceRoute
-	78,  // 39: sbp.node.v1.Command.get_host_network:type_name -> sbp.node.v1.GetHostNetwork
-	79,  // 40: sbp.node.v1.Command.preview_host_network:type_name -> sbp.node.v1.PreviewHostNetwork
-	80,  // 41: sbp.node.v1.Command.apply_host_network:type_name -> sbp.node.v1.ApplyHostNetwork
-	81,  // 42: sbp.node.v1.Command.resolve_host_network:type_name -> sbp.node.v1.ResolveHostNetwork
-	88,  // 43: sbp.node.v1.Command.check_draft:type_name -> sbp.node.v1.CheckDraft
-	90,  // 44: sbp.node.v1.TelemetryControl.metrics_interval:type_name -> google.protobuf.Duration
+	7,   // 0: sbp.node.v1.EnrollRequest.protocol:type_name -> sbp.node.v1.ProtocolVersion
+	8,   // 1: sbp.node.v1.EnrollRequest.platform:type_name -> sbp.node.v1.Platform
+	13,  // 2: sbp.node.v1.ConnectRequest.hello:type_name -> sbp.node.v1.Hello
+	15,  // 3: sbp.node.v1.ConnectRequest.proof:type_name -> sbp.node.v1.Proof
+	44,  // 4: sbp.node.v1.ConnectRequest.result:type_name -> sbp.node.v1.Result
+	62,  // 5: sbp.node.v1.ConnectRequest.event:type_name -> sbp.node.v1.Event
+	14,  // 6: sbp.node.v1.ConnectResponse.challenge:type_name -> sbp.node.v1.Challenge
+	16,  // 7: sbp.node.v1.ConnectResponse.welcome:type_name -> sbp.node.v1.Welcome
+	17,  // 8: sbp.node.v1.ConnectResponse.command:type_name -> sbp.node.v1.Command
+	18,  // 9: sbp.node.v1.ConnectResponse.cancel:type_name -> sbp.node.v1.Cancel
+	19,  // 10: sbp.node.v1.ConnectResponse.telemetry_control:type_name -> sbp.node.v1.TelemetryControl
+	20,  // 11: sbp.node.v1.ConnectResponse.core_log_policy:type_name -> sbp.node.v1.CoreLogPolicy
+	7,   // 12: sbp.node.v1.Hello.protocol:type_name -> sbp.node.v1.ProtocolVersion
+	8,   // 13: sbp.node.v1.Hello.platform:type_name -> sbp.node.v1.Platform
+	7,   // 14: sbp.node.v1.Welcome.protocol:type_name -> sbp.node.v1.ProtocolVersion
+	91,  // 15: sbp.node.v1.Welcome.metrics_interval:type_name -> google.protobuf.Duration
+	20,  // 16: sbp.node.v1.Welcome.core_log_policy:type_name -> sbp.node.v1.CoreLogPolicy
+	92,  // 17: sbp.node.v1.Command.deadline:type_name -> google.protobuf.Timestamp
+	23,  // 18: sbp.node.v1.Command.check_configuration:type_name -> sbp.node.v1.CheckConfiguration
+	24,  // 19: sbp.node.v1.Command.start_runtime:type_name -> sbp.node.v1.StartRuntime
+	25,  // 20: sbp.node.v1.Command.stop_runtime:type_name -> sbp.node.v1.StopRuntime
+	26,  // 21: sbp.node.v1.Command.restart_runtime:type_name -> sbp.node.v1.RestartRuntime
+	27,  // 22: sbp.node.v1.Command.rollback_runtime:type_name -> sbp.node.v1.RollbackRuntime
+	32,  // 23: sbp.node.v1.Command.install_core:type_name -> sbp.node.v1.InstallCore
+	33,  // 24: sbp.node.v1.Command.remove_core:type_name -> sbp.node.v1.RemoveCore
+	35,  // 25: sbp.node.v1.Command.browse_filesystem:type_name -> sbp.node.v1.BrowseFilesystem
+	36,  // 26: sbp.node.v1.Command.resolve_filesystem_path:type_name -> sbp.node.v1.ResolveFilesystemPath
+	38,  // 27: sbp.node.v1.Command.read_core_log:type_name -> sbp.node.v1.ReadCoreLog
+	31,  // 28: sbp.node.v1.Command.get_runtime_status:type_name -> sbp.node.v1.GetRuntimeStatus
+	28,  // 29: sbp.node.v1.Command.enable_core:type_name -> sbp.node.v1.EnableCore
+	29,  // 30: sbp.node.v1.Command.disable_core:type_name -> sbp.node.v1.DisableCore
+	30,  // 31: sbp.node.v1.Command.check_startup:type_name -> sbp.node.v1.CheckStartup
+	34,  // 32: sbp.node.v1.Command.list_cores:type_name -> sbp.node.v1.ListCores
+	37,  // 33: sbp.node.v1.Command.list_core_logs:type_name -> sbp.node.v1.ListCoreLogs
+	39,  // 34: sbp.node.v1.Command.delete_core_log:type_name -> sbp.node.v1.DeleteCoreLog
+	40,  // 35: sbp.node.v1.Command.clear_core_log:type_name -> sbp.node.v1.ClearCoreLog
+	41,  // 36: sbp.node.v1.Command.update_node:type_name -> sbp.node.v1.UpdateNode
+	42,  // 37: sbp.node.v1.Command.get_core_schema:type_name -> sbp.node.v1.GetCoreSchema
+	43,  // 38: sbp.node.v1.Command.trace_route:type_name -> sbp.node.v1.TraceRoute
+	79,  // 39: sbp.node.v1.Command.get_host_network:type_name -> sbp.node.v1.GetHostNetwork
+	80,  // 40: sbp.node.v1.Command.preview_host_network:type_name -> sbp.node.v1.PreviewHostNetwork
+	81,  // 41: sbp.node.v1.Command.apply_host_network:type_name -> sbp.node.v1.ApplyHostNetwork
+	82,  // 42: sbp.node.v1.Command.resolve_host_network:type_name -> sbp.node.v1.ResolveHostNetwork
+	89,  // 43: sbp.node.v1.Command.check_draft:type_name -> sbp.node.v1.CheckDraft
+	91,  // 44: sbp.node.v1.TelemetryControl.metrics_interval:type_name -> google.protobuf.Duration
 	0,   // 45: sbp.node.v1.ArtifactIdentity.source_kind:type_name -> sbp.node.v1.ArtifactSourceKind
-	21,  // 46: sbp.node.v1.CheckConfiguration.configuration:type_name -> sbp.node.v1.ConfigurationRevision
-	21,  // 47: sbp.node.v1.StartRuntime.configuration:type_name -> sbp.node.v1.ConfigurationRevision
-	21,  // 48: sbp.node.v1.RestartRuntime.configuration:type_name -> sbp.node.v1.ConfigurationRevision
-	21,  // 49: sbp.node.v1.EnableCore.configuration:type_name -> sbp.node.v1.ConfigurationRevision
-	20,  // 50: sbp.node.v1.InstallCore.artifact:type_name -> sbp.node.v1.ArtifactIdentity
-	91,  // 51: sbp.node.v1.ListCores.before_time:type_name -> google.protobuf.Timestamp
+	22,  // 46: sbp.node.v1.CheckConfiguration.configuration:type_name -> sbp.node.v1.ConfigurationRevision
+	22,  // 47: sbp.node.v1.StartRuntime.configuration:type_name -> sbp.node.v1.ConfigurationRevision
+	22,  // 48: sbp.node.v1.RestartRuntime.configuration:type_name -> sbp.node.v1.ConfigurationRevision
+	22,  // 49: sbp.node.v1.EnableCore.configuration:type_name -> sbp.node.v1.ConfigurationRevision
+	21,  // 50: sbp.node.v1.InstallCore.artifact:type_name -> sbp.node.v1.ArtifactIdentity
+	92,  // 51: sbp.node.v1.ListCores.before_time:type_name -> google.protobuf.Timestamp
 	0,   // 52: sbp.node.v1.ListCores.source_kind:type_name -> sbp.node.v1.ArtifactSourceKind
 	2,   // 53: sbp.node.v1.BrowseFilesystem.mode:type_name -> sbp.node.v1.FilesystemMode
 	2,   // 54: sbp.node.v1.ResolveFilesystemPath.mode:type_name -> sbp.node.v1.FilesystemMode
-	44,  // 55: sbp.node.v1.Result.problem:type_name -> sbp.node.v1.Problem
-	45,  // 56: sbp.node.v1.Result.check:type_name -> sbp.node.v1.CheckOutcome
-	47,  // 57: sbp.node.v1.Result.runtime:type_name -> sbp.node.v1.RuntimeOutcome
-	50,  // 58: sbp.node.v1.Result.core:type_name -> sbp.node.v1.CoreOutcome
-	51,  // 59: sbp.node.v1.Result.browse:type_name -> sbp.node.v1.BrowseOutcome
-	53,  // 60: sbp.node.v1.Result.resolve:type_name -> sbp.node.v1.ResolveOutcome
-	58,  // 61: sbp.node.v1.Result.core_log:type_name -> sbp.node.v1.CoreLogOutcome
-	54,  // 62: sbp.node.v1.Result.update:type_name -> sbp.node.v1.UpdateOutcome
-	55,  // 63: sbp.node.v1.Result.core_schema:type_name -> sbp.node.v1.CoreSchemaOutcome
-	56,  // 64: sbp.node.v1.Result.route:type_name -> sbp.node.v1.RouteOutcome
-	86,  // 65: sbp.node.v1.Result.host_network:type_name -> sbp.node.v1.HostNetworkStatus
-	46,  // 66: sbp.node.v1.CheckOutcome.startup:type_name -> sbp.node.v1.StartupArtifact
+	45,  // 55: sbp.node.v1.Result.problem:type_name -> sbp.node.v1.Problem
+	46,  // 56: sbp.node.v1.Result.check:type_name -> sbp.node.v1.CheckOutcome
+	48,  // 57: sbp.node.v1.Result.runtime:type_name -> sbp.node.v1.RuntimeOutcome
+	51,  // 58: sbp.node.v1.Result.core:type_name -> sbp.node.v1.CoreOutcome
+	52,  // 59: sbp.node.v1.Result.browse:type_name -> sbp.node.v1.BrowseOutcome
+	54,  // 60: sbp.node.v1.Result.resolve:type_name -> sbp.node.v1.ResolveOutcome
+	59,  // 61: sbp.node.v1.Result.core_log:type_name -> sbp.node.v1.CoreLogOutcome
+	55,  // 62: sbp.node.v1.Result.update:type_name -> sbp.node.v1.UpdateOutcome
+	56,  // 63: sbp.node.v1.Result.core_schema:type_name -> sbp.node.v1.CoreSchemaOutcome
+	57,  // 64: sbp.node.v1.Result.route:type_name -> sbp.node.v1.RouteOutcome
+	87,  // 65: sbp.node.v1.Result.host_network:type_name -> sbp.node.v1.HostNetworkStatus
+	47,  // 66: sbp.node.v1.CheckOutcome.startup:type_name -> sbp.node.v1.StartupArtifact
 	3,   // 67: sbp.node.v1.StartupArtifact.state:type_name -> sbp.node.v1.StartupArtifactState
-	91,  // 68: sbp.node.v1.StartupArtifact.checked_at:type_name -> google.protobuf.Timestamp
-	91,  // 69: sbp.node.v1.StartupArtifact.created_at:type_name -> google.protobuf.Timestamp
-	48,  // 70: sbp.node.v1.RuntimeOutcome.status:type_name -> sbp.node.v1.RuntimeStatus
-	49,  // 71: sbp.node.v1.RuntimeStatus.running:type_name -> sbp.node.v1.RunningCore
-	91,  // 72: sbp.node.v1.RunningCore.started_at:type_name -> google.protobuf.Timestamp
-	66,  // 73: sbp.node.v1.CoreOutcome.installed:type_name -> sbp.node.v1.InstalledCore
-	91,  // 74: sbp.node.v1.CoreOutcome.next_before_time:type_name -> google.protobuf.Timestamp
-	52,  // 75: sbp.node.v1.BrowseOutcome.items:type_name -> sbp.node.v1.FilesystemEntry
+	92,  // 68: sbp.node.v1.StartupArtifact.checked_at:type_name -> google.protobuf.Timestamp
+	92,  // 69: sbp.node.v1.StartupArtifact.created_at:type_name -> google.protobuf.Timestamp
+	49,  // 70: sbp.node.v1.RuntimeOutcome.status:type_name -> sbp.node.v1.RuntimeStatus
+	50,  // 71: sbp.node.v1.RuntimeStatus.running:type_name -> sbp.node.v1.RunningCore
+	92,  // 72: sbp.node.v1.RunningCore.started_at:type_name -> google.protobuf.Timestamp
+	67,  // 73: sbp.node.v1.CoreOutcome.installed:type_name -> sbp.node.v1.InstalledCore
+	92,  // 74: sbp.node.v1.CoreOutcome.next_before_time:type_name -> google.protobuf.Timestamp
+	53,  // 75: sbp.node.v1.BrowseOutcome.items:type_name -> sbp.node.v1.FilesystemEntry
 	4,   // 76: sbp.node.v1.UpdateOutcome.state:type_name -> sbp.node.v1.UpdateState
-	57,  // 77: sbp.node.v1.RouteOutcome.hops:type_name -> sbp.node.v1.RouteHop
-	90,  // 78: sbp.node.v1.RouteHop.round_trip:type_name -> google.protobuf.Duration
-	59,  // 79: sbp.node.v1.CoreLogOutcome.files:type_name -> sbp.node.v1.CoreLogFile
-	60,  // 80: sbp.node.v1.CoreLogOutcome.chunk:type_name -> sbp.node.v1.CoreLogChunk
-	91,  // 81: sbp.node.v1.CoreLogFile.updated_at:type_name -> google.protobuf.Timestamp
-	62,  // 82: sbp.node.v1.Event.state_report:type_name -> sbp.node.v1.StateReport
-	67,  // 83: sbp.node.v1.Event.runtime_transition:type_name -> sbp.node.v1.RuntimeTransition
-	68,  // 84: sbp.node.v1.Event.metrics_sample:type_name -> sbp.node.v1.MetricsSample
-	69,  // 85: sbp.node.v1.Event.probe_report:type_name -> sbp.node.v1.ProbeReport
-	64,  // 86: sbp.node.v1.StateReport.host:type_name -> sbp.node.v1.Host
-	65,  // 87: sbp.node.v1.StateReport.applied:type_name -> sbp.node.v1.Bundle
-	65,  // 88: sbp.node.v1.StateReport.rollback:type_name -> sbp.node.v1.Bundle
-	66,  // 89: sbp.node.v1.StateReport.installed:type_name -> sbp.node.v1.InstalledCore
-	21,  // 90: sbp.node.v1.StateReport.existing_configuration:type_name -> sbp.node.v1.ConfigurationRevision
-	48,  // 91: sbp.node.v1.StateReport.runtime:type_name -> sbp.node.v1.RuntimeStatus
-	63,  // 92: sbp.node.v1.StateReport.last_update:type_name -> sbp.node.v1.UpdateAttempt
-	86,  // 93: sbp.node.v1.StateReport.host_network:type_name -> sbp.node.v1.HostNetworkStatus
-	91,  // 94: sbp.node.v1.UpdateAttempt.finished_at:type_name -> google.protobuf.Timestamp
-	7,   // 95: sbp.node.v1.Host.platform:type_name -> sbp.node.v1.Platform
-	87,  // 96: sbp.node.v1.Host.public_location:type_name -> sbp.node.v1.PublicLocation
-	91,  // 97: sbp.node.v1.Bundle.applied_at:type_name -> google.protobuf.Timestamp
+	58,  // 77: sbp.node.v1.RouteOutcome.hops:type_name -> sbp.node.v1.RouteHop
+	91,  // 78: sbp.node.v1.RouteHop.round_trip:type_name -> google.protobuf.Duration
+	60,  // 79: sbp.node.v1.CoreLogOutcome.files:type_name -> sbp.node.v1.CoreLogFile
+	61,  // 80: sbp.node.v1.CoreLogOutcome.chunk:type_name -> sbp.node.v1.CoreLogChunk
+	92,  // 81: sbp.node.v1.CoreLogFile.updated_at:type_name -> google.protobuf.Timestamp
+	63,  // 82: sbp.node.v1.Event.state_report:type_name -> sbp.node.v1.StateReport
+	68,  // 83: sbp.node.v1.Event.runtime_transition:type_name -> sbp.node.v1.RuntimeTransition
+	69,  // 84: sbp.node.v1.Event.metrics_sample:type_name -> sbp.node.v1.MetricsSample
+	70,  // 85: sbp.node.v1.Event.probe_report:type_name -> sbp.node.v1.ProbeReport
+	65,  // 86: sbp.node.v1.StateReport.host:type_name -> sbp.node.v1.Host
+	66,  // 87: sbp.node.v1.StateReport.applied:type_name -> sbp.node.v1.Bundle
+	66,  // 88: sbp.node.v1.StateReport.rollback:type_name -> sbp.node.v1.Bundle
+	67,  // 89: sbp.node.v1.StateReport.installed:type_name -> sbp.node.v1.InstalledCore
+	22,  // 90: sbp.node.v1.StateReport.existing_configuration:type_name -> sbp.node.v1.ConfigurationRevision
+	49,  // 91: sbp.node.v1.StateReport.runtime:type_name -> sbp.node.v1.RuntimeStatus
+	64,  // 92: sbp.node.v1.StateReport.last_update:type_name -> sbp.node.v1.UpdateAttempt
+	87,  // 93: sbp.node.v1.StateReport.host_network:type_name -> sbp.node.v1.HostNetworkStatus
+	92,  // 94: sbp.node.v1.UpdateAttempt.finished_at:type_name -> google.protobuf.Timestamp
+	8,   // 95: sbp.node.v1.Host.platform:type_name -> sbp.node.v1.Platform
+	88,  // 96: sbp.node.v1.Host.public_location:type_name -> sbp.node.v1.PublicLocation
+	92,  // 97: sbp.node.v1.Bundle.applied_at:type_name -> google.protobuf.Timestamp
 	1,   // 98: sbp.node.v1.Bundle.monitoring_tier:type_name -> sbp.node.v1.MonitoringTier
-	20,  // 99: sbp.node.v1.InstalledCore.artifact:type_name -> sbp.node.v1.ArtifactIdentity
-	91,  // 100: sbp.node.v1.InstalledCore.installed_at:type_name -> google.protobuf.Timestamp
+	21,  // 99: sbp.node.v1.InstalledCore.artifact:type_name -> sbp.node.v1.ArtifactIdentity
+	92,  // 100: sbp.node.v1.InstalledCore.installed_at:type_name -> google.protobuf.Timestamp
 	5,   // 101: sbp.node.v1.RuntimeTransition.status:type_name -> sbp.node.v1.ProcessState
-	91,  // 102: sbp.node.v1.RuntimeTransition.occurred_at:type_name -> google.protobuf.Timestamp
-	91,  // 103: sbp.node.v1.RuntimeTransition.process_started_at:type_name -> google.protobuf.Timestamp
-	91,  // 104: sbp.node.v1.RuntimeTransition.uncertain_since:type_name -> google.protobuf.Timestamp
-	91,  // 105: sbp.node.v1.MetricsSample.sampled_at:type_name -> google.protobuf.Timestamp
-	71,  // 106: sbp.node.v1.MetricsSample.traffic:type_name -> sbp.node.v1.TrafficCounters
-	91,  // 107: sbp.node.v1.ProbeReport.measured_at:type_name -> google.protobuf.Timestamp
-	70,  // 108: sbp.node.v1.ProbeReport.results:type_name -> sbp.node.v1.ProbeResult
-	90,  // 109: sbp.node.v1.ProbeResult.round_trip:type_name -> google.protobuf.Duration
-	72,  // 110: sbp.node.v1.TrafficCounters.links:type_name -> sbp.node.v1.LinkCounters
-	20,  // 111: sbp.node.v1.FetchArtifactResponse.artifact:type_name -> sbp.node.v1.ArtifactIdentity
-	12,  // 112: sbp.node.v1.FetchReleaseRequest.hello:type_name -> sbp.node.v1.Hello
-	14,  // 113: sbp.node.v1.FetchReleaseRequest.proof:type_name -> sbp.node.v1.Proof
-	13,  // 114: sbp.node.v1.FetchReleaseResponse.challenge:type_name -> sbp.node.v1.Challenge
-	77,  // 115: sbp.node.v1.FetchReleaseResponse.header:type_name -> sbp.node.v1.ReleaseHeader
-	82,  // 116: sbp.node.v1.PreviewHostNetwork.kernel:type_name -> sbp.node.v1.KernelPolicy
-	89,  // 117: sbp.node.v1.KernelPolicy.additional:type_name -> sbp.node.v1.KernelPolicy.AdditionalEntry
-	91,  // 118: sbp.node.v1.HostNetworkPlan.expires_at:type_name -> google.protobuf.Timestamp
-	84,  // 119: sbp.node.v1.HostNetworkPlan.changes:type_name -> sbp.node.v1.KernelChange
-	83,  // 120: sbp.node.v1.HostNetworkStatus.parameters:type_name -> sbp.node.v1.KernelParameter
-	85,  // 121: sbp.node.v1.HostNetworkStatus.preview:type_name -> sbp.node.v1.HostNetworkPlan
-	85,  // 122: sbp.node.v1.HostNetworkStatus.pending:type_name -> sbp.node.v1.HostNetworkPlan
-	123, // [123:123] is the sub-list for method output_type
-	123, // [123:123] is the sub-list for method input_type
-	123, // [123:123] is the sub-list for extension type_name
-	123, // [123:123] is the sub-list for extension extendee
-	0,   // [0:123] is the sub-list for field type_name
+	92,  // 102: sbp.node.v1.RuntimeTransition.occurred_at:type_name -> google.protobuf.Timestamp
+	92,  // 103: sbp.node.v1.RuntimeTransition.process_started_at:type_name -> google.protobuf.Timestamp
+	92,  // 104: sbp.node.v1.RuntimeTransition.uncertain_since:type_name -> google.protobuf.Timestamp
+	92,  // 105: sbp.node.v1.MetricsSample.sampled_at:type_name -> google.protobuf.Timestamp
+	72,  // 106: sbp.node.v1.MetricsSample.traffic:type_name -> sbp.node.v1.TrafficCounters
+	92,  // 107: sbp.node.v1.ProbeReport.measured_at:type_name -> google.protobuf.Timestamp
+	71,  // 108: sbp.node.v1.ProbeReport.results:type_name -> sbp.node.v1.ProbeResult
+	91,  // 109: sbp.node.v1.ProbeResult.round_trip:type_name -> google.protobuf.Duration
+	73,  // 110: sbp.node.v1.TrafficCounters.links:type_name -> sbp.node.v1.LinkCounters
+	21,  // 111: sbp.node.v1.FetchArtifactResponse.artifact:type_name -> sbp.node.v1.ArtifactIdentity
+	13,  // 112: sbp.node.v1.FetchReleaseRequest.hello:type_name -> sbp.node.v1.Hello
+	15,  // 113: sbp.node.v1.FetchReleaseRequest.proof:type_name -> sbp.node.v1.Proof
+	14,  // 114: sbp.node.v1.FetchReleaseResponse.challenge:type_name -> sbp.node.v1.Challenge
+	78,  // 115: sbp.node.v1.FetchReleaseResponse.header:type_name -> sbp.node.v1.ReleaseHeader
+	83,  // 116: sbp.node.v1.PreviewHostNetwork.kernel:type_name -> sbp.node.v1.KernelPolicy
+	90,  // 117: sbp.node.v1.KernelPolicy.additional:type_name -> sbp.node.v1.KernelPolicy.AdditionalEntry
+	92,  // 118: sbp.node.v1.HostNetworkPlan.expires_at:type_name -> google.protobuf.Timestamp
+	85,  // 119: sbp.node.v1.HostNetworkPlan.changes:type_name -> sbp.node.v1.KernelChange
+	84,  // 120: sbp.node.v1.HostNetworkStatus.parameters:type_name -> sbp.node.v1.KernelParameter
+	86,  // 121: sbp.node.v1.HostNetworkStatus.preview:type_name -> sbp.node.v1.HostNetworkPlan
+	86,  // 122: sbp.node.v1.HostNetworkStatus.pending:type_name -> sbp.node.v1.HostNetworkPlan
+	6,   // 123: sbp.node.v1.PublicLocation.provider:type_name -> sbp.node.v1.LocationProvider
+	124, // [124:124] is the sub-list for method output_type
+	124, // [124:124] is the sub-list for method input_type
+	124, // [124:124] is the sub-list for extension type_name
+	124, // [124:124] is the sub-list for extension extendee
+	0,   // [0:124] is the sub-list for field type_name
 }
 
 func init() { file_sbp_node_v1_node_proto_init() }
@@ -7782,7 +7844,7 @@ func file_sbp_node_v1_node_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sbp_node_v1_node_proto_rawDesc), len(file_sbp_node_v1_node_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      7,
 			NumMessages:   84,
 			NumExtensions: 0,
 			NumServices:   0,

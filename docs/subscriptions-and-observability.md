@@ -386,10 +386,17 @@ the order of the saved sets immediately. A failed or conflicting reorder
 returns to the saved order and keeps local edits. At the foot of the rail
 you can update lists or create a set from the library, a blank set or rule text.
 
-Switching sets keeps the selected view. Entries shows a single source once
-above the list, or the source of each entry when several are present. Filtering
-shows the matching count alongside the total. Follow an overlap to the matching
-or covering entry in another set, or a subscription name to its row in Sources.
+Switching sets keeps the selected view and clears filters. In Entries and
+Sources, choose Add rules in the top bar to add rules or subscription references.
+
+Entries shows Type, Entry, Overlap and Source for every set. Search beside the
+tabs and use the Type and Source headings to narrow the list when several
+choices exist. Select Overlap to see shared or repeated entries. When other
+sets cover different entries, the same heading lets you choose a specific
+set. The Entry heading shows the number of matches and the Entries tab keeps
+the total. Each row keeps its source visible after filtering. Follow an
+overlap to the matching or covering entry in another set, or a subscription
+name to its row in Sources.
 Downloaded entries are read-only. To edit a custom rule value, double-click it or
 choose the pencil. Enter or leaving the field keeps a valid change in the
 current draft, preserving its type and position. Escape cancels the edit.
@@ -657,35 +664,40 @@ draft stays open and applying again replaces the newer routing.
 
 ### Places, traces and link measurements
 
-The network window shows the network on a map and as a topology. Starting
-with protocol 1.8, each fleet node locates its own public IP and reports the
-address and location together. If the lookup fails, the IP remains available
-without a location. If the IP is missing, both are absent. The panel uses only that
-report for the node's map position, even if a peer or public host is configured.
-For older nodes the panel looks up the reported IP itself, falling back to the
-peer host and then the public host when the IP is missing. It also locates
-each imported exit at its server and each key at the address of its last
-subscription download. The panel caches host name resolutions for an hour.
-Private addresses have no map position.
+The map and topology use [IP.SB](https://ip.sb/api/) for all locations.
+With protocol 1.9 or later, each fleet node gets its public exit IP,
+coordinates, place names, ASN and network operator in one response and
+reports them together. A public IP with missing coordinates remains
+available without a map position. If the IP is missing, both are absent.
 
-The panel and each node download DB-IP's free City Lite and ASN Lite databases
-(CC BY 4.0) into `geo` in their own data directories. Each checks at startup
-and hourly for the month's release. If the release is unavailable and there
-is no local copy, it tries the previous month. A failed download keeps the
-last good copy and delays the next attempt for six hours. The panel records
-its failures as operations and a node logs its own as warnings.
+The panel ignores locations from older reports and looks up the reported
+public IP through IP.SB. For protocol 1.8 it uses only that IP. For 1.7 and
+earlier, a missing IP falls back to the peer host and then the public host.
+After an upgrade, both services leave old location databases in their
+`geo` directories. They no longer read or update these files.
+
+The panel also looks up imported exit servers, the last download address of
+each subscription key, trace targets and responding route hops. It resolves
+host names locally and sends only public IP addresses to IP.SB. Domain names,
+key identifiers and private addresses stay out of these requests. The panel
+looks up addresses in batches and caches results for an hour.
 
 Zoom in to separate nearby places. Nodes and users at identical coordinates
 keep a shared marker. Select a single marker to open its details. Hover over
 a group to preview names and state dots by city or select it to keep the list
-open. A place name in the details links to DB-IP for the displayed IP.
+open. Select a place name in the details to look up the displayed IP on IP.SB.
 Select an AS number in the network details to open its public BGP routing
 information on [peer.as](https://peer.as/AS11172). The panel's link measurements
 show latency and reachability between specific nodes.
-`GET /network/places` returns the places and the state of the panel's own
-databases in `geo`. The optional `exits` parameter takes up to 128
-comma-separated IDs to locate imported exits used in a draft. This returns
-only matching pool nodes, once each, without keys.
+
+`GET /network/places` returns available places and the lookup status in `geo`.
+While `geo.pending` is true, the network window repeats the request every
+three seconds to fetch the remaining locations. When the batch finishes, the
+map fits the results unless the reader moved the view or focused an item.
+The optional `exits` parameter
+takes up to 128 comma-separated IDs to locate imported exits used in a draft.
+This returns only matching pool nodes, once each, without keys. The map retries
+failed IP.SB lookups after the one-minute failure cache expires.
 
 The map draws links between nodes. A short loop represents links whose ends
 share a marker. Select a line or loop to inspect the link, choosing a node
@@ -745,8 +757,13 @@ through another outbound has none of; back, a fleet node at the far end traces
 to the near one's host. The node sends UDP datagrams with each time to live up to 30, three each
 and all at once, and reads the ICMP errors they draw from its sockets' error
 queues, which needs no privilege but only Linux offers; a node elsewhere
-answers `route_trace_unsupported`. The panel places every hop that answered and
-names the network most hops belong to as the link's carrier.
+answers `route_trace_unsupported`. The panel looks up each responding public
+hop on IP.SB and names the network most hops belong to as the link's carrier.
+If a lookup fails or the 12-second budget for tracing and locating runs out
+after the trace, the response includes `geo` with `last_error` or `pending`.
+The panel keeps the measured hops, flags incomplete locations and omits the
+carrier. Reopening the route can refresh a partial result after one minute
+and a complete result after five minutes.
 
 ## Target renderers
 
@@ -1287,9 +1304,13 @@ must arrive before closure, heartbeats must arrive about every ten seconds, and
 a control event/renewal must occur before one minute. A successful direct local
 connection alone does not establish CDN or reverse-proxy buffering behavior.
 
-Fleet views show the public IP each node last reported. The node probes
-`https://api.ipify.org` directly in the background, bypassing HTTP proxies
-from the environment. It caches a successful result for five minutes and
-reports an empty address if that hint expires or is missing. A node's
-`public_host` setting takes precedence over that hint in subscriptions, as
-[Fleet inbounds](#fleet-inbounds) describes.
+Fleet views show the public IP each node last reported. The node calls
+`https://api.ip.sb/geoip` directly in the background, bypassing HTTP proxies
+from the environment. It prefers IPv4 so existing subscriptions keep an IPv4
+endpoint on dual-stack hosts. If the IPv4 connection fails, the node tries
+IPv6 within the same three-second budget. It caches the IP and its location together for five
+minutes and refreshes them before expiry. A failed refresh keeps the previous
+result until it expires. Without a current result the node reports an empty
+address and no location. In subscriptions, a node's `public_host` setting
+takes precedence over the reported IP, as [Fleet inbounds](#fleet-inbounds)
+describes.

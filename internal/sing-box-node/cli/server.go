@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/cliui"
-	"github.com/rehuony/sing-box-panel/internal/geo"
 	"github.com/rehuony/sing-box-panel/internal/procctl"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/agent"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/httpapi"
@@ -47,7 +46,7 @@ func newServerStartCommand(deps Dependencies, state *options) *cobra.Command {
 			}
 			var guarded []string
 			if dataDir, err := settings.LoadDataDir(state.settingsPath); err == nil {
-				guarded = append(guarded, dataDir, filepath.Join(dataDir, geo.DirectoryName))
+				guarded = append(guarded, dataDir)
 				for _, db := range []string{"node.db"} {
 					for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 						guarded = append(guarded, filepath.Join(dataDir, db+suffix))
@@ -85,7 +84,6 @@ func newServerStartCommand(deps Dependencies, state *options) *cobra.Command {
 			log := func(level, message string) { output.Event(time.Now(), level, "", message, nil) }
 			options := agent.Options{
 				Log: log,
-				Geo: geo.New(filepath.Join(value.DataDir, geo.DirectoryName), geo.Options{}),
 				Control: &procctl.Status{
 					Version: deps.Build.Version, SettingsPath: value.Path(), Listen: listener.Addr().String(),
 					ManagedBy: procctl.ManagedBy(supervisorMarker),
@@ -108,8 +106,7 @@ func newServerStartCommand(deps Dependencies, state *options) *cobra.Command {
 					})
 				},
 			}
-			err = agent.Run(cmd.Context(), link, options)
-			return errors.Join(err, options.Geo.Close())
+			return agent.Run(cmd.Context(), link, options)
 		},
 	}
 }

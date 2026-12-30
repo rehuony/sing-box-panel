@@ -11,7 +11,8 @@ it('centres mainland China until a node is located, keeping the map navigable', 
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const view: MapView = {
     aim: null, chosen: null, dark: false, lines: [], links: [], list: null, marks: [], named: false, names: true,
-    onMove: vi.fn(), onScale: vi.fn(), onZoom: vi.fn(), panel: null, phone: false, places: [], scene: null, site: null,
+    onMove: vi.fn(), onScale: vi.fn(), onZoom: vi.fn(), panel: null, pending: false, phone: false,
+    places: [], scene: null, site: null,
   };
   const absent = { current: null };
   const map = createMapEngine({ current: view }, {
@@ -29,6 +30,10 @@ it('centres mainland China until a node is located, keeping the map navigable', 
   view.site = { id: 'site', places: [site!], radius: 7, spots: site!.spots, title: site!.city };
   view.aim = { lit: new Set(['site']), own: new Set(), whole: true };
   map.look();
+  view.pending = true;
+  map.start();
+  view.pending = false;
+  map.start();
   expect(centre().ground[0]).not.toBeCloseTo(home.ground[0]);
   view.site = null;
   view.aim = null;
@@ -37,15 +42,31 @@ it('centres mainland China until a node is located, keeping the map navigable', 
   view.places = placesOf([user]);
   map.start();
   expect(centre().ground[0]).toBeCloseTo(home.ground[0]);
-  view.places = placesOf([user, { ...user, spot: { id: 'exit', name: 'Exit', state: '', tone: 'imported' } }]);
+  view.pending = true;
+  const exit = { ...user, spot: { id: 'exit', name: 'Exit', state: '', tone: 'imported' as const } };
+  view.places = placesOf([user, exit]);
   map.start();
   expect(centre().ground[0]).toBeCloseTo(0);
+  const london = centre();
+  view.places = placesOf([user, exit, {
+    city: 'Tokyo', longitude: 139.7, latitude: 35.7, spot: { id: 'east', name: 'East', state: '', tone: 'imported' },
+  }]);
+  map.start();
+  expect(centre()).toEqual(london);
+  view.pending = false;
+  map.start();
+  expect(centre().scale).toBeLessThan(london.scale);
+  expect(centre().ground[0]).toBeCloseTo(139.7 * RAD / 2);
   view.places = placesOf([user]);
   map.start();
   expect(centre()).toEqual(home);
 
+  view.pending = true;
+  map.start();
   map.pan(100, 0);
   map.zoomBy(0.5);
+  view.pending = false;
+  map.start();
   expect(centre().ground[0]).not.toBeCloseTo(home.ground[0]);
   expect(centre().scale).toBeLessThan(home.scale);
   map.goHome();
