@@ -38,8 +38,10 @@ export function useLinkState(model: NetModel): (link: NetLink) => LinkState {
     // The entry has not measured again for a while: what it says is old, not a warning.
     const color = reading.stale ? faint : warning;
     if (reading.received === 0) return { color, text: t('network.panel.unreachable') };
+    if (reading.proxyTCP === false || reading.proxyUDP === false) return { color, text: t('network.panel.proxyFailed') };
     const loss = lossOf(link);
     if (loss > 0) return { color, text: t('network.panel.lossOf', { percent: loss }) };
-    return { color: reading.stale ? faint : undefined, text: t('network.legend.healthy') };
+    if (reading.stale) return { color: faint, text: t('network.panel.staleReading') };
+    return { text: t(reading.proxyTCP && reading.proxyUDP ? 'network.panel.proxyPassed' : 'network.panel.portOpen') };
   };
 }

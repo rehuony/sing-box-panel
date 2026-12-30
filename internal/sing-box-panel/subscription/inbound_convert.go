@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
@@ -87,6 +88,18 @@ func (value converter) Convert(request InboundRequest) (InboundResult, error) {
 		if !ok {
 			diagnostics = append(diagnostics, inboundDiagnostic(index, DiagnosticInvalidRequiredField))
 			continue
+		}
+		// An omitted listen address defaults to loopback in both supported
+		// cores. Publishing it requires an explicit forwarding declaration.
+		if external, mapped := request.PublicPorts[int(port)]; mapped {
+			port = int64(external)
+		} else if !request.IncludeLocal {
+			listen, _ := inboundValue["listen"].(string)
+			addr, err := netip.ParseAddr(listen)
+			if err != nil || addr.Unmap().IsLoopback() {
+				diagnostics = append(diagnostics, inboundDiagnostic(index, DiagnosticUnpublishableInbound))
+				continue
+			}
 		}
 		credentials, credentialErr := inboundCredentials(typeID, inboundValue)
 		if credentialErr != nil {

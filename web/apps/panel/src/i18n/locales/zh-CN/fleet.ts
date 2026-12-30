@@ -174,10 +174,16 @@ export const node = {
   objectRow: '节点 {{name}}',
   settings: {
     conflict: '设置已在别处更改并已重新加载，请检查后再次保存。',
+    groups: {
+      identity: '基本信息', publishing: '订阅发布', traffic: '流量管理',
+      listener: '入站监听', peers: '节点互联',
+      host: '主机信息', service: '节点服务',
+    },
     invalid: {
       months: '请输入 1 到 120 个月的周期。',
       name: '请输入 1 到 64 个字符的名称，首尾不能有空格。',
       publicHost: '请输入 IP 地址或域名，不含协议、端口或路径。',
+      publicPorts: '填写本地端口=对外端口，用逗号分隔。本地端口不能重复，端口范围为 1 到 65535。',
       quota: '请输入整数 GiB，或留空表示不限。',
       resetDay: '请输入 1 到 28 之间的重置日。',
       tags: {
@@ -191,6 +197,8 @@ export const node = {
     period: '流量周期',
     publicHost: '发布地址',
     publicHostHelp: '订阅为该节点入站发布的地址。留空则使用节点上报的公网 IP。',
+    publicPorts: '订阅端口映射',
+    publicPortsHelp: '填写本地端口=对外端口，多个映射用逗号分隔。仅监听回环地址的入站需要显式映射才会发布。请另行配置转发。',
     quota: '流量配额',
     quotaHelp: '每个周期内上行与下行之和。留空表示不限。',
     title: '节点设置',

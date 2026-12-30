@@ -91,6 +91,28 @@ to exactly one project. Before landing a broad suite refactor, run the complete
 suite independently with CI concurrency, `--sequence.shuffle --sequence.seed=28`,
 and `--maxWorkers=1`. A later passing run does not dismiss an earlier failure.
 
+## Isolated network test
+
+Build `go test -c -o network.test ./internal/sing-box-panel/subscription` for
+Linux and the container architecture. Put `network.test` and trusted Linux
+executables `sing-box-1.13.19` and `sing-box-1.14.0` with uTLS support in
+an otherwise empty directory. From that directory, run the test in a
+disposable container with only the loopback interface.
+
+```sh
+docker run --rm --network=none --read-only --tmpfs /tmp \
+  --cap-drop=ALL --cap-add=NET_BIND_SERVICE -v "$PWD:/test:ro" \
+  -e SBP_ISOLATED_NETWORK_TEST=1 debian:trixie-slim \
+  /test/network.test -test.run '^TestIsolatedNetwork$' -test.v -test.timeout=120s
+```
+
+The test uses a local TLS handshake server on port 443, two local origins
+and an empty rule cache. It exercises both versions as senders and receivers
+over VLESS REALITY and Shadowsocks 2022, including authenticated TCP and UDP
+checks and the effect of an unrecognized sender identity. It also checks
+the local, forwarded and blocked paths and downloads remote rules on cold
+startup. TUN routing is covered separately below.
+
 ## Isolated TUN test
 
 `TestIsolatedTunLifecycle` is opt-in. Build the Linux test executable with

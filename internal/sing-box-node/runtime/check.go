@@ -90,6 +90,9 @@ func (manager *Manager) checkLocked(ctx context.Context, bundle AppliedBundle) e
 	); err != nil {
 		return fail("verify_artifact", "changed_after_check", ErrArtifactFile, err)
 	}
+	if err := manager.checkListeners(ctx, bundle.StartupConfig); err != nil {
+		return err
+	}
 	if err := contextError(ctx); err != nil {
 		return fail("check", "cancelled", err, errors.Join(ErrCheckFailed, err))
 	}

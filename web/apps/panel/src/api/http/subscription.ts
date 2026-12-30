@@ -82,6 +82,11 @@ export function createSubscriptionHttpApi(context: HttpApiContext) {
     traceNetwork(target, signal) {
       return request<NetworkTrace>(fetcher, `${baseUrl}/network/trace${buildQuery({ target })}`, { method: 'GET', signal });
     },
+    resumeNetwork(nodeID, signal) {
+      return request<void>(fetcher, `${baseUrl}/network/resume/${encodeURIComponent(nodeID)}`, {
+        method: 'POST', headers: writeHeaders(), signal,
+      });
+    },
     updateNetworkInbound(nodeID, input, signal) {
       return request<NetworkInbound>(fetcher, `${baseUrl}/network/inbounds/${encodeURIComponent(nodeID)}`, {
         method: 'PUT', body: JSON.stringify(input), headers: writeJSONHeaders(), signal,

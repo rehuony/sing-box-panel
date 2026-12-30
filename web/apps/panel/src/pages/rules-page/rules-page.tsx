@@ -1,4 +1,4 @@
-import { Save, Undo2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from '@shared/components/ui/toast-manager';
@@ -9,29 +9,32 @@ import type { Entry } from '@/utils/rule-overlaps';
 import type { RuleLine, Rules } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
-import { analyse } from '@/utils/rule-overlaps';
 import { affectedHosts } from '@/utils/host-routing';
+import { TitleStrip } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
-import { RegionError } from '@/components/region-state';
+import { FormActions } from '@/components/form-actions';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { analyse, findOverlap } from '@/utils/rule-overlaps';
 import { HostRouteDialog } from '@/components/host-route-dialog';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { DEFAULT_RULE_SET_ICON } from '@/constants/rule-set-icons';
-import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
+import { RegionError, RegionState } from '@/components/region-state';
 import { listsOf, ownOf, useRuleSetMatches } from '@/hooks/use-rule-set-matches';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
+import type { RuleTab } from './rule-set-pane';
 import type { LibrarySet } from './rule-library';
 import type { DraftSet } from './use-rules-draft';
 
 import { RuleFind } from './rule-find';
+import { sameLines } from './rule-lines';
 import { RuleSetPane } from './rule-set-pane';
 import { RuleSetRail } from './rule-set-rail';
 import { entryKey } from './rule-entry-filter';
+import { useRulesDraft } from './use-rules-draft';
 import { RuleImportDialog } from './rule-import-dialog';
 import { RuleLibraryDialog } from './rule-library-dialog';
-import { sameLines, useRulesDraft } from './use-rules-draft';
 
 const card = 'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]';
 
@@ -46,8 +49,7 @@ function freeName(base: string, taken: readonly string[]): string {
 }
 
 /**
- * The set a search picked, and its entry; the token changes on every pick,
- * so picking the same again still shows it.
+ * Reopen a pane on search or discard, clearing its local filters and editor.
  */
 interface Focus {
   key: string;
@@ -59,8 +61,7 @@ interface Focus {
  * The rules window: the rule sets in the user's own order, and the selected
  * set's entries, sources or text. Sets only gather matches; where their
  * traffic goes is set on the lines of the network. The strip finds which
- * sets hold a domain, an address or a word, and saves or discards every
- * set at once.
+ * sets hold a domain, an address or a word. The footer acts on this set only.
  */
 export function RulesPage() {
   const { t } = useTranslation();
@@ -68,11 +69,12 @@ export function RulesPage() {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const visible = usePageVisible();
-  const [hosts, setHosts] = useState<string[]>([]);
+  const [confirmation, setConfirmation] = useState<{ names: string[]; apply: () => void } | null>(null);
   // The lists' download state changes on its own; the sets are read again while in view.
   const rules = useQuery({ ...queries.rules(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
   const rulesError = useHeldQueryError(rules);
   const rulesLoading = rules.isPending && !rulesError;
+  const [tab, setTab] = useState<RuleTab>('entries');
   const draft = useRulesDraft(rules.data);
   const fleet = useQuery(queries.fleetStatus(client));
   const routedHosts = fleet.data?.items.filter(({ node }) => node.host_tun) ?? [];
@@ -84,13 +86,17 @@ export function RulesPage() {
   // A blank set opens with its name ready to type.
   const [naming, setNaming] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'library' | 'import' | null>(null);
-  const [textInvalid, setTextInvalid] = useState(false);
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(() => new Set());
 
   const sets = useMemo(() => new Map(draft.sets.map(set => [set.key, set])), [draft.sets]);
   const current = sets.has(selected ?? '') ? selected! : draft.sets[0]?.key ?? null;
   const set = current ? sets.get(current) : undefined;
-  const taken = draft.sets.map(each => each.name);
+  const changed = !!set && draft.dirty(set.key);
+  const textInvalid = !!set && draft.textInvalid(set.key);
+  const saved = rules.data?.sets ?? [];
+  // A different draft can be reverted, so it still reserves its persisted name.
+  const reserved = [...draft.sets, ...saved.map(each => ({ key: each.id, name: each.name }))];
+  const taken = reserved.map(each => each.name);
   const count = useCallback((each: { lines: readonly RuleLine[] }) => {
     const listed = listsOf(each).reduce((sum, source) => sum + (statuses.get(source)?.entry_count ?? 0), 0);
     return ownOf(each).length + listed;
@@ -119,7 +125,8 @@ export function RulesPage() {
   /** Whether the text being edited lets the view leave it. */
   function canLeave(): boolean {
     if (textInvalid) toast.add({ title: t('rules.fixText'), type: 'error' });
-    return !textInvalid;
+    if (set?.editing) toast.add({ title: t('rules.entries.finishEdit'), type: 'warning' });
+    return !draft.saving && !textInvalid && !set?.editing;
   }
 
   function pick(key: string) {
@@ -129,15 +136,30 @@ export function RulesPage() {
     setNaming(null);
   }
 
-  function found(key: string, entry: Entry | null) {
-    if (!canLeave()) return;
+  function openPane(key: string, entry: Entry | null) {
     setSelected(key);
+    if (entry) setTab('entries');
     setFocus(value => ({ key, entry: entry && entryKey(entry), token: (value?.token ?? 0) + 1 }));
     setNaming(null);
   }
 
+  function selectNeighbor(key: string) {
+    const index = draft.sets.findIndex(each => each.key === key);
+    setSelected(draft.sets[index + 1]?.key ?? draft.sets[index - 1]?.key ?? null);
+    setFocus(null);
+    setNaming(null);
+  }
+
+  function revert() {
+    if (!set) return;
+    draft.discard(set);
+    if (!set.removed && !saved.some(each => each.id === set.id)) selectNeighbor(set.key);
+    else openPane(set.key, null);
+  }
+
   function addSets(next: DraftSet[], after?: string) {
     draft.addSets(next, after);
+    setTab('entries');
     setSelected(next.at(-1)!.key);
     setFocus(null);
     setNaming(null);
@@ -170,11 +192,9 @@ export function RulesPage() {
   }
 
   function remove(source: DraftSet) {
-    const index = draft.sets.findIndex(each => each.key === source.key);
-    draft.removeSet(source.key);
-    setSelected(draft.sets[index + 1]?.key ?? draft.sets[index - 1]?.key ?? null);
-    setTextInvalid(false);
-    toast.add({ title: t('rules.deleted', { name: source.name }), type: 'success' });
+    if (!canLeave()) return;
+    if (source.id) draft.updateSet(source, { removed: true });
+    else revert();
   }
 
   function route(source: DraftSet) {
@@ -186,43 +206,39 @@ export function RulesPage() {
   }
 
   function save() {
-    if (!canLeave()) return;
-    const names = new Set<string>();
-    for (const each of draft.sets) {
-      const name = each.name.trim().toLowerCase();
-      if (!name || names.has(name)) {
-        setSelected(each.key);
-        toast.add({ title: name ? t('rules.nameTaken', { name: each.name.trim() }) : t('rules.nameMissing'), type: 'error' });
-        return;
-      }
-      names.add(name);
+    if (!set || !canLeave()) return;
+    const name = set.name.trim().toLowerCase();
+    if (!set.removed && (!name || saved.some(each => each.id !== set.id && each.name.toLowerCase() === name))) {
+      toast.add({ title: name ? t('rules.nameTaken', { name: set.name }) : t('rules.nameMissing'), type: 'error' });
+      return;
     }
-    if (fleet.data && routedHosts.length && rules.data) {
-      const current = new Map(draft.sets.map(each => [each.id, each.lines]));
-      const changed = new Set(rules.data.sets.filter(each => !sameLines(each.lines, current.get(each.id) ?? []))
-        .map(each => each.id));
-      const units = routing.data?.tables.filter(table =>
-        table.lines.some(line => line.sets.some(id => changed.has(id))));
+    const apply = () => draft.save(set, (id) => {
+      if (!id) selectNeighbor(set.key);
+      else if (id !== set.key) openPane(id, null);
+    });
+    const original = saved.find(each => each.id === set.id);
+    if (original && (set.removed || !sameLines(original.lines, set.lines)) && fleet.data && routedHosts.length) {
+      const units = routing.data?.tables.filter(table => table.lines.some(line => line.sets.includes(set.id)));
       const affected = routing.data && units
         ? affectedHosts(fleet.data, units.map(table => table.unit), [routing.data])
         : routedHosts.map(({ node }) => node.name);
-      if (changed.size && affected.length) {
-        setHosts(affected);
+      if (affected.length) {
+        setConfirmation({ names: affected, apply });
         return;
       }
     }
-    draft.save();
+    apply();
   }
 
   let pane;
   if (rules.data === undefined) {
     pane = (
-      <div className={card}>
-        {rulesLoading
-          ? <SubscriptionContentState loading />
-          : <RegionError className='flex-1' error={rulesError} reload={() => void rules.refetch()} title={t('rules.loadFailed')} />}
-      </div>
+      rulesLoading
+        ? <SubscriptionContentState loading />
+        : <RegionError className='flex-1' error={rulesError} reload={() => void rules.refetch()} title={t('rules.loadFailed')} />
     );
+  } else if (set?.removed) {
+    pane = <RegionState className='min-h-0 flex-1' icon={Trash2} title={t('rules.pendingDelete', { name: set.name })} />;
   } else if (set) {
     const shownFocus = focus?.key === set.key ? focus : null;
     pane = (
@@ -232,23 +248,33 @@ export function RulesPage() {
         highlight={shownFocus?.entry ?? null}
         key={`${set.key}:${shownFocus?.token ?? 0}`}
         loading={loading}
-        onChange={patch => draft.updateSet(set.key, patch)}
+        onChange={(patch, invalid) => {
+          setSelected(set.key);
+          draft.updateSet(set, patch, invalid);
+        }}
         onDelete={() => remove(set)}
         onDuplicate={() => duplicate(set)}
+        onOverlap={(key, row) => {
+          const other = matches.get(key);
+          if (!other || !canLeave()) return;
+          const found = findOverlap(row, other);
+          if (found) openPane(key, found);
+        }}
         onRefresh={source => !refresh.isPending && refresh.mutate([source])}
         onRenameEnd={() => setNaming(null)}
         onRoute={() => route(set)}
-        onTextInvalid={setTextInvalid}
+        onTabChange={setTab}
         refreshing={refreshing}
         set={set}
         sets={sets}
         startRenaming={naming === set.key}
         statuses={statuses}
-        takenNames={taken.filter(name => name !== set.name)}
+        tab={tab}
+        takenNames={reserved.filter(each => each.key !== set.key).map(each => each.name)}
       />
     );
   } else {
-    pane = <div className={card}><SubscriptionContentState kind='rules' title={t('rules.empty')} /></div>;
+    pane = <SubscriptionContentState kind='rules' title={t('rules.empty')} />;
   }
 
   const lastFetched = [...statuses.values()].map(list => list.fetched_at ?? '').sort().at(-1) || undefined;
@@ -256,30 +282,11 @@ export function RulesPage() {
     <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-[var(--workspace-content-gap)] [contain:size]'>
       <h1 className='sr-only'>{t('nav.rules')}</h1>
       <TitleStrip>
-        <RuleFind loading={loading} matches={matches} onPick={found} sets={draft.sets} />
-        <StripDivider />
-        <span className='text-compact whitespace-nowrap text-[var(--color-text-faint)] tabular-nums max-sm:hidden' role='status'>
-          {draft.changes > 0 ? t('common.pendingChanges', { count: draft.changes }) : null}
-        </span>
-        <StripAction
-          icon={<Undo2 aria-hidden='true' data-icon='inline-start' />}
-          disabled={draft.saving || draft.changes === 0}
-          label={t('common.revert')}
-          labelClassName='max-sm:sr-only'
-          onClick={() => {
-            draft.discard();
-            setTextInvalid(false);
-          }}
-        />
-        <StripDivider />
-        <StripAction
-          aria-busy={draft.saving || undefined}
-          disabled={draft.saving || draft.changes === 0}
-          icon={<Save aria-hidden='true' data-icon='inline-start' />}
-          aria-label={draft.saving ? t('common.saving') : undefined}
-          label={t('common.save')}
-          labelClassName='max-sm:sr-only'
-          onClick={save}
+        <RuleFind
+          loading={loading}
+          matches={matches}
+          onPick={(key, entry) => canLeave() && openPane(key, entry)}
+          sets={draft.sets}
         />
       </TitleStrip>
       <div className='grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-3 max-md:grid-cols-1 max-md:grid-rows-[minmax(0,10.5rem)_minmax(0,1fr)]'>
@@ -295,14 +302,30 @@ export function RulesPage() {
                 onBlank={addBlank}
                 onImport={() => canLeave() && setDialog('import')}
                 onLibrary={() => canLeave() && setDialog('library')}
-                onMove={draft.moveSet}
+                onMove={(from, to) => {
+                  setSelected(current);
+                  draft.moveSet(from, to);
+                }}
                 onPick={pick}
                 onRefresh={() => !refresh.isPending && refresh.mutate([])}
                 refreshing={refresh.isPending && refreshing.size === statuses.size}
+                saving={draft.saving}
                 sets={draft.sets}
               />
             )}
-        {pane}
+        <div className={card}>
+          <div className='contents' inert={draft.saving}>{pane}</div>
+          {set && (
+            <FormActions
+              canSave={changed && !set.editing && !textInvalid && !draft.sorting}
+              dirty={changed}
+              onRevert={revert}
+              onSave={save}
+              saving={draft.saving}
+              status={changed && !set.removed ? t('common.pendingChanges', { count: 1 }) : null}
+            />
+          )}
+        </div>
       </div>
       {dialog === 'library' ? <RuleLibraryDialog onAdd={addLibrary} onClose={() => setDialog(null)} taken={taken} /> : null}
       {dialog === 'import'
@@ -316,7 +339,9 @@ export function RulesPage() {
             />
           )
         : null}
-      {hosts.length > 0 && <HostRouteDialog apply={draft.save} close={() => setHosts([])} names={hosts} />}
+      {confirmation && (
+        <HostRouteDialog apply={confirmation.apply} close={() => setConfirmation(null)} names={confirmation.names} />
+      )}
     </section>
   );
 }

@@ -318,7 +318,7 @@ func (s *Store) CountSubscriptionPoolNodes(ctx context.Context, exceptSourceID s
 func subscriptionPoolFingerprint(ctx context.Context, tx *sql.Tx) (string, error) {
 	digest := sha256.New()
 	for _, query := range []string{
-		`SELECT id, name, public_host, reported_public_ip, coalesce(applied_bundle_id, ''), coalesce(applied_revision_id, ''),
+		`SELECT id, name, public_host, public_ports, reported_public_ip, coalesce(applied_bundle_id, ''), coalesce(applied_revision_id, ''),
 		        coalesce(applied_config_sha256, ''), coalesce(applied_core_version, '') FROM nodes ORDER BY id`,
 		`SELECT id, name, content_format, content_sha256, include_rules, exclude_rules, created_at, '', ''
 		   FROM subscription_sources ORDER BY id`,

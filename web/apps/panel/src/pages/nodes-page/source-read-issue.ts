@@ -12,7 +12,7 @@ export interface ReadIssue {
   text: string;
   /** The server's own words, which name what it could not read; shown on hover. */
   detail?: string;
-  action?: 'format' | 'retry';
+  action?: 'format' | 'retry' | 'keep';
 }
 
 const PARSE_CODES = new Set([
@@ -25,6 +25,16 @@ const PARSE_CODES = new Set([
   'node_not_convertible',
 ]);
 const FETCH_PROBLEMS = new Set(['subscription_source_fetch_failed', 'subscription_source_url_rejected']);
+
+function isFetchProblem(error: unknown): error is ApiRequestError {
+  return error instanceof ApiRequestError && FETCH_PROBLEMS.has(error.code);
+}
+
+/** A single HTTP proxy can look like a subscription URL until the fetch or parse fails. */
+export function canParseAsContent(error: unknown, preview: SubscriptionSourcePreview | undefined): boolean {
+  const code = preview?.error?.code;
+  return isFetchProblem(error) || code === 'empty_content' || code === 'unrecognized_format' || code === 'invalid_content';
+}
 
 /** A fetch failure's reason, as the server classifies it. */
 export function fetchReason(reason: string | undefined, t: TFunction): ReadIssue {
@@ -65,7 +75,7 @@ export function parseReason(problem: ParseError, format: SubscriptionSourceForma
 
 /** A request that failed: a fetch the server tried, or anything else in its own words. */
 export function requestReason(error: unknown, t: TFunction): ReadIssue {
-  if (error instanceof ApiRequestError && error.code && FETCH_PROBLEMS.has(error.code)) {
+  if (isFetchProblem(error)) {
     return fetchReason(error.fields?.reason, t);
   }
   return { action: 'retry', text: describeRequestError(error) };

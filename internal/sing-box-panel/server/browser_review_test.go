@@ -533,6 +533,14 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The isolated review never downloads external rules. Stage complete
+	// fixture lists before attaching them to the demo routes.
+	for i, list := range rules.Lists {
+		content := []byte(fmt.Sprintf("DOMAIN,review-%d.example\n", i))
+		if _, err := database.SaveRuleListContent(ctx, list.Source, content, 1, time.Now(), time.Now().Add(24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ads, ai, lan, streaming, developer := rules.Sets[0].ID, rules.Sets[1].ID, rules.Sets[2].ID, rules.Sets[3].ID, rules.Sets[4].ID
 	// The client rejects ads, keeps the LAN direct, sends streaming to a
 	// group of imported nodes and the rest to the first fleet node that

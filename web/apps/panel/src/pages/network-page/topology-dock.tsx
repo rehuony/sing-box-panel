@@ -15,6 +15,7 @@ import type { NetworkSync } from './network-model';
 import type { TopologyControls } from './topology-view';
 
 import { ViewBar } from './view-tools';
+import { syncError } from './network-model';
 import { TopologyLibrary } from './topology-library';
 
 type DockProps = Pick<ComponentProps<typeof TopologyLibrary>, 'empty' | 'graph' | 'model' | 'on' | 'selected'> & {
@@ -70,7 +71,7 @@ function SyncDetails({ anchor, graph, on, onLocate, open, setOpen, sync }: Pick<
         const place = graph.groupOf(id)?.id ?? id;
         const content = (
           <>
-            <span aria-hidden className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', state === 'failed' ? 'bg-destructive' : 'bg-[var(--color-warning)]')} />
+            <span aria-hidden className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', syncError(state) ? 'bg-destructive' : 'bg-[var(--color-warning)]')} />
             <span className='flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere'>
               <span className='font-medium'>{name}</span>
               <span className='text-xs text-muted-foreground'>{t(`network.sync.${state}`)}</span>

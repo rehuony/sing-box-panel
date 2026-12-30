@@ -103,7 +103,8 @@ func TestProfileRoutesEveryClientByItsTable(t *testing.T) {
 	if len(groups) != 2 || len(groups["Entry"]) != 2 || len(groups["Exits"]) != 2 || singBox.Route.Final != "Entry" {
 		t.Fatalf("sing-box groups = %v, final %q", groups, singBox.Route.Final)
 	}
-	if len(singBox.Route.RuleSet) != 1 || singBox.Route.RuleSet[0]["url"] != "https://panel.example/sub/KEY/rules/ai.json" || singBox.Route.RuleSet[0]["format"] != "source" {
+	if len(singBox.Route.RuleSet) != 1 || singBox.Route.RuleSet[0]["download_detour"] != "direct" || singBox.Route.RuleSet[0]["http_client"] != nil ||
+		singBox.Route.RuleSet[0]["url"] != "https://panel.example/sub/KEY/rules/ai.json" || singBox.Route.RuleSet[0]["format"] != "source" {
 		t.Fatalf("sing-box rule sets = %v", singBox.Route.RuleSet)
 	}
 	rules, _ := json.Marshal(singBox.Route.Rules)

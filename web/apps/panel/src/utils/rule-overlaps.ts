@@ -87,6 +87,11 @@ function masked(value: bigint, bits: number, width: number): bigint {
   return (value >> host) << host;
 }
 
+function containsNet(outer: Net, inner: Net): boolean {
+  return outer.v6 === inner.v6 && outer.bits <= inner.bits
+    && masked(inner.start, outer.bits, outer.v6 ? 128 : 32) === outer.start;
+}
+
 function netKey(v6: boolean, start: bigint, bits: number): string {
   return `${v6 ? 6 : 4}:${start}/${bits}`;
 }
@@ -195,10 +200,7 @@ export class Bucket {
       if (target.address) {
         if (entry.kind !== 'ip_cidr') continue;
         const net = readNet(entry.value);
-        if (net && net.v6 === target.address.v6 && net.bits <= target.address.bits
-          && masked(target.address.start, net.bits, net.v6 ? 128 : 32) === net.start) {
-          out.push(entry);
-        }
+        if (net && containsNet(net, target.address)) out.push(entry);
         continue;
       }
       const domain = target.domain!;
@@ -217,6 +219,29 @@ export interface SetMatches {
   key: string;
   /** The set's own lines, then each list it names. */
   buckets: { source: string; bucket: Bucket }[];
+}
+
+/** Resolve a shared row only on navigation. Prefer an exact match even in a later source. */
+export function findOverlap(row: Entry, other: SetMatches): Entry | undefined {
+  let first: Bucket | undefined;
+  for (const { bucket } of other.buckets) {
+    if (!bucket.covers(row) && !bucket.takesFrom(row)) continue;
+    const exact = bucket.entries.find(entry => entry.kind === row.kind && entry.value === row.value);
+    if (exact) return exact;
+    first ??= bucket;
+  }
+  if (!first) return;
+  if (row.kind === 'ip_cidr') {
+    // The bucket matched this range. Compare each candidate once, without walking all its parent prefixes.
+    const net = readNet(row.value)!;
+    return first.entries.find((entry) => {
+      if (entry.kind !== 'ip_cidr') return false;
+      const candidate = readNet(entry.value);
+      return candidate && (containsNet(net, candidate) || containsNet(candidate, net));
+    });
+  }
+  const single = new Bucket([row]);
+  return first.entries.find(entry => entry.kind !== 'ip_cidr' && (single.covers(entry) || single.takesFrom(entry)));
 }
 
 /**

@@ -897,6 +897,10 @@ type fakeRuntimeManager struct {
 
 func (manager *fakeRuntimeManager) PruneStartupConfigs(context.Context) { manager.pruneCalls++ }
 
+func (*fakeRuntimeManager) ProbeNetwork(context.Context, coreruntime.AppliedBundle, []string) (map[string]coreruntime.LinkCheck, error) {
+	return nil, errors.ErrUnsupported
+}
+
 func (manager *fakeRuntimeManager) Check(_ context.Context, bundle coreruntime.AppliedBundle) error {
 	cloned := bundle
 	cloned.StartupConfig = append([]byte(nil), bundle.StartupConfig...)

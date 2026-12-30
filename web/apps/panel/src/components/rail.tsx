@@ -27,7 +27,7 @@ export function Rail({ bottom, children, className, label, top }: {
       <ScrollArea className='min-h-0 flex-1' contentClassName='p-1.5'>
         <ul className='flex flex-col gap-0.5'>{children}</ul>
       </ScrollArea>
-      {bottom ? <div className='flex h-12 flex-none items-center gap-0.5 border-t px-1.5'>{bottom}</div> : null}
+      {bottom ? <div className='flex min-h-12 flex-none items-center gap-0.5 border-t px-1.5'>{bottom}</div> : null}
     </nav>
   );
 }

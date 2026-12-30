@@ -20,16 +20,16 @@ function pasted(text: string): SourceContent {
 /** Pasted text as a source's content, or why it cannot be one. */
 export function pastedContent(text: string, t: TFunction): SourceContent | string {
   const content = pasted(text);
-  return content.size > MAX_CONTENT_BYTES ? t('subscriptions.sources.fileTooLarge') : content;
+  return content.size > MAX_CONTENT_BYTES ? t('subscriptions.sources.content.pasteTooLarge') : content;
 }
 
 /** A file read as a source's content, or why it cannot be one. */
 export async function readContentFile(file: File, t: TFunction): Promise<SourceContent | string> {
-  if (file.size > MAX_CONTENT_BYTES) return t('subscriptions.sources.fileTooLarge');
+  if (file.size > MAX_CONTENT_BYTES) return t('subscriptions.sources.content.tooLarge', { name: file.name });
   try {
     return { origin: { kind: 'file', name: file.name }, size: file.size, text: await file.text() };
   } catch {
-    return t('subscriptions.sources.content.unreadable');
+    return t('subscriptions.sources.content.unreadable', { name: file.name });
   }
 }
 

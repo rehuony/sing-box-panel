@@ -197,20 +197,27 @@ be read, or that has neither a public host nor a reported public IP contributes
 no nodes and adds a diagnostic naming it, and the other nodes publish as usual.
 The earlier nodes of a node with a failed revision, digest, core version or
 configuration leave the pool with the next synchronization. A missing public
-host is not a property of the configuration but a hint that may come back: the
-nodes a node published before keep their names, places and the routing that names them
-until its host is known again, so a node that briefly reports no public IP takes
-nothing out of a subscription. The node refreshes its public IP hint before it expires, so a
-healthy node does not report an empty one between refreshes.
+host can come back. The pool keeps the last names, ordering and saved routing
+references. A client route that has lost its entry resolves to reject until
+the entry recovers. Losing an address or a verified applied revision never
+authorizes stripping network rules from a running node. A separate peer
+address can keep a relay in service while its client entry is unavailable.
 
 A core version uses the inbound family of its
 [release line](core-versions.md#release-lines); a version without a line fails
 closed. Each converter publishes only the client-usable
 inbound types available in that family and reports stable diagnostics for
 server-only or unsupported types. A node's public host, set in its settings, or
-else the public IP it reports combines with each inbound `listen_port`; server
-certificate private keys, ACME configuration and listen-side fields are never
-copied.
+else its reported public IP, combines with each inbound `listen_port`. A listener
+with no `listen` or a loopback address stays private by default. The node's
+**Published ports** field takes `local=published` pairs such as `8443=443`,
+separated by commas. An explicit mapping also opts that local port into
+publication behind a forwarder. The API accepts `public_ports` keyed by local
+port, for example `{"8443":443}`. Omission preserves the map and `{}` clears it.
+Set up forwarding and firewall rules on the server separately. A published
+endpoint alone provides no evidence of external reachability. The panel
+excludes server private keys, ACME configuration and listen-side fields from
+the client profile.
 
 | Inbound family | Convertible local inbound types |
 | --- | --- |
@@ -249,12 +256,26 @@ requests never fetch upstream data. A URL the policy refuses answers 422
 `body_too_large`, `http_status_<status>` or `request_failed`, the codes
 `last_error` records.
 
-In the Web UI a new source has one field: a link typed or pasted on one line
-makes a URL source, and content pasted, dropped or read from a file makes a file
-source. Its name may stay empty, and then it is the link's host without a
-leading `sub.`, `www.` or `api.`, or the file's name. The dialog reads what was
-given before saving it, says why it cannot be read with the step that may fix
-it, choosing a format or retrying the fetch, and saves only what it could read.
+In **Add source**, choose **URL** for a subscription that the panel can refresh,
+**Paste** to edit share links or configuration text, or **File** to choose or drop
+a local file. Paste and File both create file sources. The initial URL field also
+accepts a file drop or a direct paste. Pasting content into the empty field opens
+Paste unless the text is a single HTTP or HTTPS URL. To import a single HTTP
+proxy link, use Paste or choose **Parse as node content** if reading the URL
+fails. The dialog asks before replacing a different Paste draft.
+
+Switching methods keeps each input until the dialog closes. The name, format and
+filters are shared. Only the selected input is previewed and saved. A blank name
+uses the URL host without a leading `sub.`, `subs.`, `subscribe.`, `www.` or `api.`,
+the filename without its last extension, or a default name for pasted content.
+Suggestions add a number starting at 2 when needed and fit within 128 UTF-8
+bytes, including the suffix. A typed name over that limit stays intact for editing.
+
+The preview distinguishes content with no nodes from a filter that excludes
+every node. Both can be saved. A read failure offers a format choice or a retry
+where applicable. If a replacement file cannot be read, choose another file or
+keep the previous content before saving. The dialog locks during a save and
+keeps the draft if it fails.
 
 The imported tab's rail lists every source in its saved order, without pagination; a
 new source joins the end, and dragging one saves the order with
@@ -271,9 +292,12 @@ regular expression, which matches in time linear in its input. A nonempty
 include list keeps only matching nodes, and the exclude list then removes
 matching ones. A refused rule answers 422 `subscription_source_invalid` whose
 fields map the rule's path, such as `filter.include[1]`, to its code. Only kept
-nodes enter the pool. A changed filter applies to the stored content at once, while a changed format
-applies to the next fetch unless the edit gives new content; `POST /subscription/sources/preview` shows which nodes a
-filter keeps before it is saved.
+nodes enter the pool. A changed filter applies to the stored content at once.
+`POST /subscription/sources/preview` shows which nodes the filter keeps. Editing
+a URL previews the new address, but the pool keeps the current content until
+the next successful refresh. A format change also applies on refresh or when
+file content is replaced. For URL sources, the save notification offers
+**Refresh now** for these edits. Saving alone does not request a refresh.
 
 Sources and node display names use their `updated_at` timestamp as
 their version: RFC 3339 with nanoseconds, strictly increasing for each record.
@@ -343,22 +367,49 @@ A list holds at most 16 MiB and 500,000 matches. A list that fails keeps its las
 good matches. `POST /rules/lists/refresh` downloads the named lists, or every
 one, now and answers their state. `GET /rules/lists/entries?source=` answers a
 list's matches as last read, compressed when the browser accepts it.
+
+Save a new list in an unused set first. Wait for a successful download before
+routing traffic to it or adding it to a live set. A new reference without
+usable content fails with `rule_list_unavailable`. A public rule endpoint
+returns 503 while a required list is missing. Node plans preserve the working
+configuration. The panel checks the combined configuration against the 2 MiB
+limit, including inline rules and the applied manual base. An oversized
+refresh keeps the previous download and records `network_configuration_too_large`.
+For sing-box 1.13.19 and 1.14.0 the rendered remote rule sets use
+`download_detour: direct` so a fresh installation can download its first set.
+
 `GET /rules/match?target=` answers the sets whose lines, lists included, match a
 domain or an address, each with its first matching line.
 
-The rules window lists the sets in their kept order, which dragging changes,
-each with its entry count; updating the lists and adding a set, from a library
-of common services, blank or from imported rule text, sit at the foot of the
-list. A set opens beside the list with its entries, each with its kind, the
-source it comes from and the other sets that hold it too, an entry another of
-its sources repeats marked; its sources, its own lines and then each list, in an
-order dragging changes; or all of it as rule text with line numbers and
-highlighting that reads classic, mihomo and domain-per-line rules as they are
-pasted, keeping a line it cannot read in place and marked. A domain or address
-typed in the search finds the sets that hold it and marks the entry. A set's way
-opens on the network's topology. The window saves the whole list at once,
-counting the unsaved changes; when the rules changed elsewhere the draft stays
-and saving again replaces them.
+The rules window shows each set with its entry count. Dragging a set saves
+the order of the saved sets immediately. A failed or conflicting reorder
+returns to the saved order and keeps local edits. At the foot of the rail
+you can update lists or create a set from the library, a blank set or rule text.
+
+Switching sets keeps the selected view. Entries shows a single source once
+above the list, or the source of each entry when several are present. Filtering
+shows the matching count alongside the total. Follow an overlap to the matching
+or covering entry in another set, or a subscription name to its row in Sources.
+Downloaded entries are read-only. To edit a custom rule value, double-click it or
+choose the pencil. Enter or leaving the field keeps a valid change in the
+current draft, preserving its type and position. Escape cancels the edit.
+
+Sources counts all configured subscriptions, including pending downloads, and
+counts custom rules as one source when present. Pick a source to see its entries
+or clear the filter to see them all. The empty Custom rules row opens Add rules.
+Entries and Sources both accept custom rules and subscription references in
+one batch. Rule definition summarises the two counts and edits only the custom
+rules and references. It shows line numbers and highlights classic, mihomo and
+domain-per-line input. An unreadable line stays marked until fixed or reverted.
+Searching across sets highlights a matching entry. Show route opens the set
+on the network topology.
+
+Save and Revert changes apply only to the open set, including its name, icon
+and source order. Each new or duplicated set stays local until saved. Deleting
+a saved set leaves it selected until you save, undo the deletion or switch
+sets. The panel builds each write from the saved list and its version, keeping
+other sets’ drafts separate. A stale save keeps the draft and reloads the list.
+Saving again applies the current set to the latest saved list.
 
 ## Subscription configuration
 
@@ -398,12 +449,12 @@ Clients receive the changes on their next download.
 
 ## Node network
 
-A managed node enters Network only after it reports an applied configuration
-whose revision and digest match the panel, with a publishable manual proxy
-inbound and a public host or reported IP. A management connection or a private
-inter-node listener alone does not qualify. The same condition governs the
-map, topology, groups, trace and client subscriptions. Imported nodes are
-terminal exits and work even without a managed node.
+A managed node can relay after it reports an applied configuration whose
+revision and digest match the panel and has a usable peer address. A minimal
+`{}` base can receive inter-node traffic. It does not publish a client proxy.
+A direct client target, including every member of a client-facing fleet group,
+also needs a published manual proxy inbound and a client address. Imported
+nodes are terminal exits and work even without a managed node.
 
 The client, each eligible fleet node outside
 a group and each group of fleet nodes has a table: lines tried top to bottom,
@@ -437,52 +488,101 @@ includes the missing IDs in `cleanup`. The panel verifies them again in the
 write transaction. A recovered ID returns 409 even if the routing version
 has stayed the same.
 
-Each fleet node another fleet node sends traffic to gets a network inbound:
-VLESS with Reality and the `xtls-rprx-vision` flow, on a port from 20000 to
-59999 that its own configuration does not use, borrowing the TLS handshake of
-`www.microsoft.com`, with its own key pair, short ID and user. Saving the first link
-reserves its identity in the routing transaction. Reads never allocate
-listeners. It keeps its port and identity when unused. Other nodes reach it at the
-node's public host, or at its reported public IP without one. A link has no way
-when the fleet node it goes to has neither (`address_unavailable`), sing-box
-cannot dial the imported node (`protocol_unsupported`), or the imported node
-dials through a node of its source the pool does not hold
-(`detour_unavailable`). The panel refuses new invalid links. If a saved
-destination becomes unusable and has no usable group member, that traffic
-is rejected.
+### Inter-node connections
 
-The panel sends a fleet node its saved configuration with the network's part
-added: the network inbound when another node sends traffic to it, an outbound
-for each place its table sends traffic to, inline rule sets of the sets' lines
-and, before the configuration's own rules, sniffing and the table's lines in
-order for what enters at its published inbounds and its network inbound. A link
-to a fleet node goes to that node's network inbound; an imported node is the
-pool node's own outbound with the detours of its source, and WireGuard nodes
-cannot be reached; a group is a selector of its members that takes the first, or
-a URL test of them. Traffic a line sends direct follows the configuration's own
-routing, and no later line takes its sets. Every tag the network adds starts with
-`sbp:`, which a saved configuration may not use. The panel keeps the editable file and the effective running
-revision separate. The file's `effective_revision_id` describes the next
-manual start or restart.
+The first incoming edge reserves a receiver and its credentials in the same
+transaction as the routing change. Reading the network creates nothing.
+Removing the last edge stops the listener after application and removes its
+sender credentials. The receiver keeps its settings for later use.
 
-Saving Network, changing a referenced rule, downloading changed list content
-or changing the pool or a link queues a fresh plan. One pass shares the input
-snapshot and expanded rule sets. The panel replaces only the network portion
-on the applied manual base and compares the resulting revision ID. It checks
-and restarts changed running sing-box cores, receivers before senders, with
-up to four independent operations at once. An unpublished edit stays in the
-editor. A client-only edit changes the next subscription download. It needs
-no core restart.
+Choose the protocol under **Node settings → Node network** on the receiver.
+All its senders use that protocol. Neither option needs a site certificate
+or a renewal job on the node. Keep certificate verification enabled for the
+agent's HTTPS connection to the panel. Client-facing proxy inbounds have
+their own authentication requirements.
 
-`GET /network` reports `eligible_nodes`, links, inbounds and manual edits
-waiting for restart (`restart_required`). `syncing` and `sync_failed` describe
-automatic application. `pending` maps node IDs to `offline`, `stopped` or
-`failed`. Reconnecting rechecks pending work. Stopped cores stay stopped and
-take the new routing on their next manual start. A failed application is
-recorded in the panel log. Saving routing confirms persistence, and each
-node confirms its own running revision separately.
-`PUT /network/inbounds/{nodeId}` moves an inbound to another port or handshake
-site. A node's settings show its network inbound once it has one.
+| Protocol | Required connectivity | Authentication |
+| --- | --- | --- |
+| VLESS + REALITY with `xtls-rprx-vision` (default) | TCP to the listener. The receiver needs DNS and TCP 443 to the handshake site, initially `www.microsoft.com`. | Receiver key pair, short ID and a separate VLESS UUID per sender. |
+| Shadowsocks 2022 with `2022-blake3-aes-128-gcm` | TCP and UDP on the same port. No external handshake site. | Server key and an independent user key for each sender. |
+
+The initial port is selected from 20000–59999, excluding the node's manual
+listeners. **Peer host** overrides the node's published host or reported IP
+for inter-node connections only. **Peer port** overrides the listening port
+when the provider or NAT maps it. Blank fields follow the node and listener.
+Only allow the required senders through the firewall. Test both address
+families that the configured DNS names advertise.
+
+`PUT /network/inbounds/{nodeId}` requires `port` and, for REALITY, `server_name`.
+Shadowsocks does not use the handshake site. Optional fields include
+`protocol` (`vless` or `shadowsocks`), `advertised_host` and `advertised_port`.
+An empty host or zero port clears the corresponding override. Set
+`rotate_peer` to a sender ID to renew just that credential, or `rotate` to
+`true` to replace all receiver and sender credentials. Switching protocol
+also replaces them. Network responses never carry the secrets. Upgrades
+preserve the previous listener and REALITY keys and temporarily accept the
+old UUID while authorized senders still report it. Removing a sender or
+rotating credentials revokes this compatibility identity. Revocation reaches
+the running receiver when its new revision takes effect. Protect historical
+bundles and backups because they contain credentials.
+
+A listening port change with the same handshake site and credentials keeps
+the old port while senders still report a different peer port. Both ports
+enforce the current rules and authorization. `retiring_port` identifies the
+old port during the transition. Wait for all senders to switch or return to
+the previous port before moving again. Offline senders can prolong the
+transition. A fixed externally mapped port requires a coordinated forwarding
+change. Protocol, site and key changes may interrupt forwarding until both
+ends update. Every core restart can interrupt established connections.
+
+### Applying the network
+
+The panel adds the listener, peer and imported outbounds, inline rule sets
+and ordered rules to the applied manual base. Managed rules apply to the
+node's supported local proxy inbounds (including loopback), the network
+listener and an enabled host TUN. A direct match follows the existing manual
+routing. When a base has no default outbound the panel preserves implicit
+direct routing ahead of generated exits. With several DNS servers, set
+`route.default_domain_resolver` explicitly to control domain dials. Otherwise
+the panel annotates generated dials using a suitable tagged DNS server. It
+refuses a required resolver it cannot select. Tags beginning with `sbp:` are
+reserved. The file's `effective_revision_id` describes the next manual start
+or restart.
+
+Imported exits use their source detours. WireGuard nodes cannot serve as
+imported node-to-node exits. New unresolvable targets are rejected. A saved
+destination with no usable member resolves to reject. Links can report
+`address_unavailable`, `protocol_unsupported` or `detour_unavailable`.
+
+Routing, referenced rules, refreshed lists, pool and link changes queue a
+plan. One pass shares its routing snapshot and expanded rule sets. The panel
+applies changed revisions to running cores, receivers first, at most four
+operations at once. It checks the actual running bundle even for an unchanged
+receiver. A failed, paused, offline or stopped receiver blocks dependent
+senders. Independent branches can proceed. The sender checks both TCP and
+UDP through the candidate core before replacing its running process.
+Unpublished manual edits stay in the editor. A client-only change that
+leaves the node configuration unchanged requires no restart.
+
+`GET /network` returns `eligible_nodes` for relays, `client_entries` for direct
+client targets, `paused_nodes` for rollback holds and `restart_required` for
+manual drafts. `syncing` and `sync_failed` describe the last pass and queued
+work. `pending` maps node IDs to reasons.
+
+| State | Action |
+| --- | --- |
+| `offline`, `stopped`, `dependency` | Reconnect or start the affected receiver first. Stopped cores stay stopped. |
+| `paused` | Review the rollback and resume under Node settings or use `POST /network/resume/{nodeId}`. |
+| `upgrade_required` | Update the agent to node protocol 1.7. |
+| `address_unavailable`, `network_resolver_required` | Check addresses, applied revision and DNS. |
+| `rule_list_unavailable`, `network_configuration_too_large` | Download missing lists or reduce the combined rules. |
+| `port_unavailable`, `probe_failed` | Check port ownership, binding privileges, network paths and the selected protocol. |
+| `failed` | Inspect the operation log and actual running bundle. |
+
+The panel retries failures with a delay of 15 seconds up to two minutes.
+Saving establishes desired state. Confirm the running revision, test a
+client entry from its actual network and verify direct, forwarded and
+rejected destinations before relying on the deployment.
 
 An upgrade turns the configuration's former entries into the client's table:
 sets clients sent direct or blocked keep doing so, and the rest goes to the
@@ -601,14 +701,27 @@ draft, both views follow the matched sets through the draft's tables.
 The panel's resolver
 may answer otherwise than the one where the traffic leaves.
 
-Every 30 seconds a node measures the nodes its applied configuration sends
-traffic to: each `sbp:` outbound it dials over TCP itself gets four TCP
-connections, and the node reports how many opened and the median time they
-took. Nodes reached over UDP, with a QUIC transport or through another outbound
-are not measured. The panel keeps each node's latest round in memory, marks it
-stale once three rounds pass without a newer one, and has none after it restarts
-until the nodes report again. `GET /network/probes` answers the latest rounds;
-a link whose current round opened nothing is shown as broken. The panel also
+Each node attempts four TCP connections per directly dialed TCP exit every
+30 seconds. `round_trip_ms` is the median connection time. The count measures
+connection failures, not packet loss. Imported UDP-only transports and
+indirect detours have no TCP measurement.
+
+For managed peers the agent also runs a temporary client using the selected
+sing-box executable, peer credentials and DNS dependencies. It checks a
+known DNS reply over proxied TCP and UDP to `192.0.2.1:53` for `sbp.invalid`.
+The receiving core handles it on its authenticated network listener, including
+a receiver that rejects all ordinary destinations. It opens no extra port.
+The listener gives a fixed answer to this name and refuses other sniffed DNS
+questions sent to the diagnostic handler. It does not use an upstream resolver
+for those checks.
+This verifies the protocol path to the receiver. Test the receiver's onward
+Internet access and application rules separately. The agent rotates through
+up to eight managed peers each round. `proxy_tcp` and `proxy_udp` are absent
+when untested. A negative response marks a current link broken even if its
+TCP port opened. `GET /network/probes` reports the latest results. They go
+stale after three missed rounds. Reconnecting or changing the applied bundle
+or reported IP clears current measurements for both ends of affected links.
+Pending or paused links cannot inherit a prior protocol check. The panel
 sums each link's rounds into five-minute buckets and keeps a day of them in
 memory, which a restart loses; `GET /network/probes/history` answers one link's
 buckets and the link's panel draws them as its last 24 hours. A link's live
@@ -1019,6 +1132,7 @@ on the node's settings tab, saved together with the node's name:
 | Field | Meaning | Default |
 | --- | --- | --- |
 | `public_host` | IP address or DNS name, without scheme or port, that subscriptions publish for the node's inbounds; loopback and unspecified addresses are rejected | Empty; the public IP the node reports |
+| `public_ports` | Published ports keyed by local port. An explicit mapping also publishes a loopback listener. Omit the field to keep existing mappings or send `{}` to clear them. | `{}` |
 | `traffic.quota_gib` | The node's quota in GiB; `null` or `0` is unlimited | `null` |
 | `traffic.period_months` | Period length, 1 to 120 months, aligned to months counted from January 1970 | `1` |
 | `traffic.reset_day` | Day of the month, 1 to 28, on which each period starts at 00:00 UTC | `1` |

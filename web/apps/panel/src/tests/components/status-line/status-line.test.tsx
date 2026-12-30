@@ -3,7 +3,7 @@ import { setAppLanguage } from '@shared/i18n/language';
 import { toast } from '@shared/components/ui/toast-manager';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@shared/components/ui/tooltip';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import { ThemeProvider } from '@/theme';
 import { TestRouter } from '@/tests/test-router';
@@ -11,6 +11,7 @@ import { ApiClientProvider } from '@/api/api-client-context';
 import { useCommandSession } from '@/stores/command-session.store';
 import { StatusLine, useShellScope } from '@/components/status-line';
 import { AuthSessionProvider } from '@/stores/auth-session-provider';
+import { useFleetStreamState } from '@/components/app-shell/use-fleet-stream';
 import { createMockApiClient, testMetrics, testNode } from '@/tests/api/mock-api-client';
 
 function Line() {
@@ -46,6 +47,7 @@ describe('status line', () => {
     expect(await screen.findByRole('link', { name: 'Next node: other' })).toHaveAttribute('href', '/nodes/node_other/configuration');
     expect(screen.getByRole('link', { name: 'Previous node: other' })).toHaveAttribute('href', '/nodes/node_other/configuration');
     expect(screen.getByRole('link', { name: 'All nodes' })).toHaveAttribute('href', '/nodes');
+    expect(screen.queryByRole('link', { name: /nodes online/ })).not.toBeInTheDocument();
     expect(screen.queryByText('fleet')).not.toBeInTheDocument();
   });
 
@@ -59,7 +61,6 @@ describe('status line', () => {
     const user = userEvent.setup();
     renderLine('/nodes');
     const action = await screen.findByRole('button', { name: 'Command line' });
-    await screen.findByText('2/2 online');
     await user.click(action);
     expect(action).toHaveAttribute('aria-expanded', 'true');
     const line = screen.getByRole('combobox', { name: 'Command' });
@@ -121,7 +122,18 @@ describe('status line', () => {
     expect(line.selectionStart).toBe(0);
   });
 
-  it('restarts the panel after confirming, showing it in the readout\'s slot until the panel reports a later start', async () => {
+  it('warns only while the fleet stream is down', () => {
+    renderLine('/nodes');
+    try {
+      act(() => useFleetStreamState.setState({ down: true }));
+      expect(screen.getByRole('status')).toHaveTextContent('Node data may be stale');
+    } finally {
+      act(() => useFleetStreamState.setState({ down: false }));
+    }
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('shows restart progress after confirmation until the panel reports a later start', async () => {
     const user = userEvent.setup();
     const notify = vi.spyOn(toast, 'add');
     const client = renderLine('/subscriptions', {
@@ -135,6 +147,6 @@ describe('status line', () => {
     expect(client.restartPanel).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Restarting panel…'));
     await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Panel restarted', type: 'success' })), { timeout: 3_000 });
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

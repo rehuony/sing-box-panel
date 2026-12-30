@@ -142,7 +142,7 @@ boundary against an untrusted executable.
 | Service | Effective scope |
 | --- | --- |
 | Panel | Empty capability set, private devices, protected kernel settings and no direct access to host TUN. |
-| Node | `CAP_NET_ADMIN` and `CAP_NET_RAW`, a narrow bind for `/dev/net/tun` and individual writable exceptions for supported [kernel settings](host-network.md#kernel-settings). It exposes read-only CPU, memory and load counters for metrics. |
+| Node | `CAP_NET_ADMIN`, `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE`, a narrow bind for `/dev/net/tun` and individual writable exceptions for supported [kernel settings](host-network.md#kernel-settings). It exposes read-only CPU, memory and load counters for metrics. |
 
 Only enroll with a trusted panel. Core version detection, configuration checks
 and execution all run programs with the node's permissions. Use trusted
@@ -155,7 +155,9 @@ inputs there. A foreground process run as root lacks the unit's protections.
 Application updates can cross major versions. Review the release notes,
 back up settings and data, and update the panel before its nodes. A Web
 update replaces the executable and restarts the existing unit. It cannot
-change the unit's service user or writable kernel settings. For a release
+change the unit's service user, capabilities or writable kernel settings.
+Refresh the system unit to grant `CAP_NET_BIND_SERVICE` on existing nodes
+that need privileged listening ports. User units remain unprivileged. For a release
 changing that identity or adding writable settings to the node unit,
 rerun the root installer or run the following commands once with the new
 binary on the corresponding hosts.

@@ -1,19 +1,20 @@
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Slider } from '@shared/components/ui/slider';
-import { Languages, RefreshCw, RotateCcw } from 'lucide-react';
+import { Check, Languages, RefreshCw } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@shared/components/ui/toggle-group';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@shared/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 
 import type { PanelSettingsView } from '@/api/api-client';
 
+import { THEME_PRESETS } from '@/theme/appearance';
 import { IconAction } from '@/components/icon-action';
 import { FormActions } from '@/components/form-actions';
 import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
 import { usePanelSettings } from '@/stores/panel-settings.store';
-import { DEFAULT_APPEARANCE, THEME_PRESETS } from '@/theme/appearance';
+import { settingsLayout } from '@/components/settings-navigation';
 import { ReadOnlySetting, SettingsCard, SettingsCardState, SettingsField } from '@/components/settings-field';
 
 import { ThemeChoices } from './theme-choices';
@@ -25,18 +26,17 @@ import { AppearanceColorPicker } from './appearance-color-picker';
 import { usePanelSettingsDraft } from './use-panel-settings-draft';
 
 /** A whole number with its unit at the end of the field. */
-function UnitInput({ id, unit, value, min, max, invalid, className, onChange }: {
+function UnitInput({ id, unit, value, min, max, invalid, onChange }: {
   id: string;
   unit: string;
   value: number;
   min: number;
   max: number;
   invalid?: boolean;
-  className?: string;
   onChange: (value: number) => void;
 }) {
   return (
-    <InputGroup className={className}>
+    <InputGroup className='@lg/field-group:max-w-48'>
       <InputGroupInput aria-invalid={invalid || undefined} className='font-mono' id={id} inputMode='numeric' max={max} min={min} onChange={event => onChange(Number(event.target.value))} required type='number' value={value} />
       <InputGroupAddon align='inline-end'>{unit}</InputGroupAddon>
     </InputGroup>
@@ -49,7 +49,6 @@ function scheduleChoices(current: number): number[] {
   return choices.includes(current) ? choices : [...choices, current].sort((a, b) => a - b);
 }
 
-const settingsLayout = 'grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-[var(--workspace-content-gap)] @max-3xl/settings:grid-cols-1';
 const settingsSurface = 'grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]';
 
 function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
@@ -131,31 +130,25 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
         )}
 
         {section === 'appearance' && (
-          <SettingsCard
-            picker={picker}
-            actions={(
-              <IconAction label={t('panelSettings.reset')} onClick={() => appearance({ color: DEFAULT_APPEARANCE.color, radius: DEFAULT_APPEARANCE.radius })} size='icon-xs'>
-                <RotateCcw aria-hidden='true' />
-              </IconAction>
-            )}
-            title={t('panelSettings.appearanceGroup')}
-          >
-            <SettingsField {...field('theme')} help={t('panelSettings.themeHelp')} label={t('panelSettings.theme')}>
+          <SettingsCard picker={picker} title={t('panelSettings.appearanceGroup')}>
+            <SettingsField {...field('theme')} help={t('panelSettings.themeHelp')} label={t('panelSettings.theme')} stacked>
               <ThemeChoices value={preferences.appearance.theme} onChange={theme => appearance({ theme })} />
             </SettingsField>
             <SettingsField {...field('accent-color')} invalid={!colorValid || invalidField === 'accent-color'} label={t('panelSettings.color')}>
-              <div className='@container flex min-h-10 flex-wrap items-center gap-2'>
-                <ToggleGroup aria-label={t('panelSettings.color')} className='gap-1 @max-[20rem]:gap-0' value={[preferences.appearance.color]} onValueChange={values => {
+              <div className='flex flex-wrap items-center gap-x-3 gap-y-2 @lg/field-group:max-w-96'>
+                <ToggleGroup aria-label={t('panelSettings.color')} className='@container/palette min-w-[min(100%,9rem)] flex-1 gap-0' value={[preferences.appearance.color]} onValueChange={values => {
                   if (values[0]) appearance({ color: values[0] });
                 }}>
                   {THEME_PRESETS.map((color, index) => (
                     <ToggleGroupItem
                       aria-label={t(`panelSettings.colors.${index}`)}
-                      className='size-8 min-w-0 border border-transparent p-0 hover:bg-[var(--color-hover)] focus-visible:border-foreground aria-pressed:bg-transparent @max-[20rem]:size-7 @max-[18rem]:size-6 pointer-coarse:h-11'
+                      className='min-w-0 flex-1 rounded-full border border-transparent p-0 focus-visible:border-foreground aria-pressed:bg-transparent'
                       key={color}
                       value={color}
                     >
-                      <span className='block size-5 rounded-full outline-offset-3 outline-primary group-aria-pressed/toggle:outline-1 @max-[20rem]:size-4.5 @max-[20rem]:outline-offset-2' style={{ background: color }} />
+                      <span className='flex size-6 items-center justify-center rounded-full text-white outline-offset-2 outline-primary group-aria-pressed/toggle:outline-1 @max-[14rem]/palette:size-5 @max-[11rem]/palette:size-4' style={{ backgroundColor: color }}>
+                        {preferences.appearance.color === color && <Check aria-hidden='true' className='size-3.5' strokeWidth={3} />}
+                      </span>
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>
@@ -163,8 +156,16 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
               </div>
             </SettingsField>
             <SettingsField {...field('radius')} help={t('panelSettings.radiusHelp')} label={t('panelSettings.radius')}>
-              <div className='grid grid-cols-[minmax(0,1fr)_6.25rem] items-center gap-3'>
-                <Slider aria-label={t('panelSettings.radius')} max={32} min={0} step={1} value={[preferences.appearance.radius]} onValueChange={value => appearance({ radius: Array.isArray(value) ? value[0]! : value })} />
+              <div className='grid grid-cols-[minmax(0,1fr)_6.25rem] items-center gap-3 @lg/field-group:max-w-96'>
+                <Slider
+                  aria-label={t('panelSettings.radius')}
+                  className='[&_[data-slot=slider-thumb]]:size-4 [&_[data-slot=slider-thumb]]:border-2 [&_[data-slot=slider-track]]:bg-border'
+                  max={32}
+                  min={0}
+                  step={1}
+                  value={[preferences.appearance.radius]}
+                  onValueChange={value => appearance({ radius: Array.isArray(value) ? value[0]! : value })}
+                />
                 <UnitInput id='radius' invalid={invalidField === 'radius'} max={32} min={0} unit='px' value={preferences.appearance.radius} onChange={value => appearance({ radius: Math.max(0, Math.min(32, Math.round(value))) })} />
               </div>
             </SettingsField>
@@ -172,7 +173,7 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
               <Select value={preferences.language} onValueChange={value => {
                 if (value) update('language', value);
               }}>
-                <SelectTrigger id='language'>
+                <SelectTrigger className='@lg/field-group:max-w-96' id='language'>
                   <Languages aria-hidden='true' className='text-muted-foreground' />
                   <SelectValue>{preferences.language === 'zh-CN' ? '简体中文' : 'English'}</SelectValue>
                 </SelectTrigger>
@@ -286,7 +287,7 @@ function SettingsEditor({ initial }: { initial: PanelSettingsView }) {
               <Select value={String(service.backup_interval_hours ?? 24)} onValueChange={(value) => {
                 if (value !== null) updateService('backup_interval_hours', Number(value));
               }}>
-                <SelectTrigger id='backup-interval'><SelectValue>{scheduleLabel(service.backup_interval_hours ?? 24)}</SelectValue></SelectTrigger>
+                <SelectTrigger className='@lg/field-group:max-w-48' id='backup-interval'><SelectValue>{scheduleLabel(service.backup_interval_hours ?? 24)}</SelectValue></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     {scheduleChoices(service.backup_interval_hours ?? 24).map(hours => (
@@ -332,7 +333,6 @@ function SettingsState({ error, reload }: { error: string | null; reload: () => 
             ? <RegionError className='flex-1' error={error} reload={reload} title={t('panelSettings.loadFailed')} />
             : <LoadingState className='min-h-0 flex-1' fullScreen={false} label={t('common.loading')} />}
         </SettingsCardState>
-        <div className='min-h-[calc(var(--control-height)+1rem+1px)] border-t' />
       </div>
     </div>
   );

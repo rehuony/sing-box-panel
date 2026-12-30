@@ -117,7 +117,12 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
       toast.add({ title: t('network.canvas.groupLimit'), type: 'warning' });
       return false;
     }
-    if (!new RoutingGraph(next, catalog).acyclic()) {
+    const candidate = new RoutingGraph(next, catalog);
+    if (candidate.lines(CLIENT).some(line => candidate.why(CLIENT, line.to) === 'entry' && graph.why(CLIENT, line.to) !== 'entry')) {
+      toast.add({ title: t('network.topology.why.entry'), type: 'warning' });
+      return false;
+    }
+    if (!candidate.acyclic()) {
       toast.add({ title: t('network.topology.why.loop'), type: 'warning' });
       return false;
     }

@@ -188,19 +188,25 @@ func (application *Service) RecordComposition(ctx context.Context, nodeID string
 // Manual revisions have parents too. Only a deterministic composition ID
 // identifies a parent as the original, byte-exact base of an overlay.
 func (application *Service) NetworkRevision(ctx context.Context, node store.NetworkNode, compose func(string, []byte) ([]byte, error)) (store.CanonicalRevision, error) {
-	base, err := application.database.NodeRevision(ctx, node.ID, node.AppliedRevisionID)
+	base, err := NetworkBase(ctx, application.database, node)
 	if err != nil {
 		return store.CanonicalRevision{}, err
-	}
-	if base.ParentID != "" && composedID(base.ParentID, base.Document) == base.ID {
-		base, err = application.database.NodeRevision(ctx, node.ID, base.ParentID)
-		if err != nil {
-			return store.CanonicalRevision{}, err
-		}
 	}
 	document, err := compose(node.ID, base.Document)
 	if err != nil {
 		return store.CanonicalRevision{}, err
 	}
 	return composedRevision(base, document), nil
+}
+
+// NetworkBase returns the exact running manual document for a rollout or preflight.
+func NetworkBase(ctx context.Context, database *store.Store, node store.NetworkNode) (store.CanonicalRevision, error) {
+	base, err := database.NodeRevision(ctx, node.ID, node.AppliedRevisionID)
+	if err != nil {
+		return store.CanonicalRevision{}, err
+	}
+	if base.ParentID != "" && composedID(base.ParentID, base.Document) == base.ID {
+		return database.NodeRevision(ctx, node.ID, base.ParentID)
+	}
+	return base, nil
 }

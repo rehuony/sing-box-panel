@@ -132,3 +132,15 @@ func TestIsolatedTunLifecycle(t *testing.T) {
 		})
 	}
 }
+
+// This read-only check runs on hosts and isolated fixtures that prohibit
+// IPv6 on newly created interfaces. No TUN may be created before it fails.
+func TestTunRejectsDisabledIPv6(t *testing.T) {
+	value, err := os.ReadFile("/proc/sys/net/ipv6/conf/default/disable_ipv6")
+	if err != nil || strings.TrimSpace(string(value)) != "1" {
+		t.Skip("requires IPv6 disabled for new interfaces")
+	}
+	if err := preflight(t.Context()); err == nil || !strings.Contains(err.Error(), "net.ipv6.conf.default.disable_ipv6") {
+		t.Fatalf("expected IPv6 preflight refusal, got %v", err)
+	}
+}

@@ -341,7 +341,22 @@ returns `loaded_canonical_revision_id` only for a verified live process; the UI
 compares this identity with the file's effective revision to distinguish loaded
 and restart-required states.
 Rollback uses the previous immutable bundle and its corresponding configuration
-and binary evidence; it does not reinterpret current configuration.
+and binary evidence. A panel rollback puts automatic network updates for
+that node on hold before sending the command. A confirmed refusal releases
+a newly placed hold. After a lost reply, check the actual running version
+before resuming. The hold survives panel restarts and does not change the
+saved topology or prevent explicit manual operations. Review stored links
+and previous credentials, then use **Resume sync** in node settings or
+`POST /api/v1/network/resume/{nodeId}`. This recomposes current routing on
+the rolled-back base while preserving unpublished edits. To undo the
+topology itself, restore its saved routing and rules before resuming.
+
+The node checks newly requested managed TCP and UDP listeners while the
+existing process is still running. A failed bind or authenticated peer
+check leaves that process in place. A later startup failure during restart
+triggers a bounded attempt to restore the last applied bundle. Check the
+runtime status after a failed change. Across hosts, rollouts are ordered
+and can finish partially.
 
 Core operations return the completed resource or observed runtime state in the
 requesting call. The node holds its process lease and serializes configuration
@@ -394,9 +409,11 @@ The API's revision is an opaque JSON-safe fingerprint of the exact file bytes,
 not a sequence number. Manual edits, including formatting changes, invalidate
 older forms; stale writes return a conflict without changing either resource.
 The Web settings window opens on Appearance. A rail or a compact picker selects
-Appearance, Service access, Administrator, Data retention, Backup and restore
-or Version updates. Each section has its own URL. Reloading restores the section.
-The title strip reports the panel version, host platform and process uptime.
+Appearance, Service access, Administrator, Version updates, Data retention
+or Backup and restore. Each section has its own URL. Reloading restores the section.
+The title strip reports the running version, start time and uptime. Hover over
+the version or focus it for the full build and host platform. If saved service
+settings need a restart, the strip says so outside the Service access section.
 Service access shows the data directory in a selectable, read-only field.
 Change it on the panel host.
 
@@ -592,8 +609,7 @@ Preview changes page, controls, charts and dialogs immediately while semantic
 status colors and the logo stay independent. Card/dialog radius is R, controls
 R/2, and the shell min(32,7R/6). Saving persists preferences. Leaving the page with unsaved edits requires confirmation: Cancel
 retains the current view and preview; Discard changes restores saved settings
-before navigating. Reset changes only theme color/radius and still requires
-saving. Help is in hover/click tips.
+before navigating. Help is in hover/click tips.
 
 The theme selected in panel settings is the server default. The status line's theme
 button (the More menu on phones) applies and persists a browser-only override immediately, without making

@@ -519,7 +519,9 @@ func (b *profileBuilder) addSet(set RuleSet, exit, ruleBase string) {
 		// A Loon remote rule carries its own policy.
 		b.loonRemote = append(b.loonRemote, url+",policy="+exit+",tag="+loonOptionValue(tag)+",enabled=true")
 	case RenderFormatSingBox:
-		b.sets = append(b.sets, map[string]any{"type": "remote", "tag": tag, "format": "source", "url": url, "http_client": map[string]any{"detour": "direct"}})
+		// 1.13 cannot parse http_client. Both reviewed cores support
+		// download_detour, including an otherwise empty direct outbound.
+		b.sets = append(b.sets, map[string]any{"type": "remote", "tag": tag, "format": "source", "url": url, "download_detour": "direct"})
 		b.merging = nil
 		b.rules = append(b.rules, singBoxRule("rule_set", tag, exit))
 	default:

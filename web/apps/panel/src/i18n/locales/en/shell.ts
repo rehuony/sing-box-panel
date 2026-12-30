@@ -9,16 +9,12 @@ export const shell = {
     page: 'Loading workspace…',
   },
   bar: {
+    fleetStale: 'Node data may be stale',
     label: 'Status line',
     more: 'More',
     next: 'Next node: {{name}}',
     previous: 'Previous node: {{name}}',
     windows: 'Windows',
-  },
-  readout: {
-    label: '{{online}} of {{total}} nodes online',
-    online: '{{online}}/{{total}} online',
-    stale: 'The fleet stream is down; these values may be out of date',
   },
   restart: {
     action: 'Restart panel',

@@ -30,7 +30,9 @@ func TestRecordProbesKeepsEachEntrysLatestRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A later round replaces the entry's last one; a report that makes no sense changes nothing.
-	if err := service.recordProbes("hk", &nodeapi.ProbeReport{Results: []*nodeapi.ProbeResult{result("de", 2, 190*time.Millisecond)}}); err != nil {
+	measured := result("de", 2, 190*time.Millisecond)
+	measured.ProxyTcp, measured.ProxyUdp = new(true), new(false)
+	if err := service.recordProbes("hk", &nodeapi.ProbeReport{Results: []*nodeapi.ProbeResult{measured}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []*nodeapi.ProbeResult{
@@ -48,6 +50,9 @@ func TestRecordProbesKeepsEachEntrysLatestRound(t *testing.T) {
 		!probes[0].MeasuredAt.Equal(now) || probes[0].Stale || probes[1].EntryNodeID != "jp" || probes[1].Received != 3 {
 		t.Fatalf("Probes() = %+v", probes)
 	}
+	if probes[0].ProxyTCP == nil || !*probes[0].ProxyTCP || probes[0].ProxyUDP == nil || *probes[0].ProxyUDP || probes[1].ProxyUDP != nil {
+		t.Fatal("missing probes and negative probes must remain distinguishable")
+	}
 	// hk measured de in two rounds of the same five minutes: one bucket, its time their mean.
 	history := service.ProbeHistory("hk", "de")
 	if len(history) != 1 || history[0].Rounds != 2 || history[0].Sent != 8 || history[0].Received != 6 ||
@@ -58,6 +63,14 @@ func TestRecordProbesKeepsEachEntrysLatestRound(t *testing.T) {
 	now = now.Add(3*nodeapi.ProbeInterval + time.Second)
 	if probes := service.Probes(); len(probes) != 2 || !probes[0].Stale || !probes[1].Stale {
 		t.Fatalf("Probes() later = %+v", probes)
+	}
+	// A bundle change invalidates both directions, without erasing history.
+	if err := service.recordProbes("de", &nodeapi.ProbeReport{Results: []*nodeapi.ProbeResult{result("hk", 4, 20*time.Millisecond)}}); err != nil {
+		t.Fatal(err)
+	}
+	service.probes.invalidate("hk")
+	if remaining := service.Probes(); len(remaining) != 1 || remaining[0].EntryNodeID != "jp" || len(service.ProbeHistory("hk", "de")) != 1 {
+		t.Fatalf("current probes after a bundle change = %+v", remaining)
 	}
 	// A day later the history is gone, and the next round starts it again.
 	now = now.Add(24 * time.Hour)

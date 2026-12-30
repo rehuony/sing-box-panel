@@ -174,10 +174,16 @@ export const node = {
   objectRow: 'Node {{name}}',
   settings: {
     conflict: 'The settings changed elsewhere. They are reloaded; review them and save again.',
+    groups: {
+      identity: 'Node identity', publishing: 'Subscription publishing', traffic: 'Traffic limits',
+      listener: 'Listener', peers: 'Peer connections',
+      host: 'Host information', service: 'Node service',
+    },
     invalid: {
       months: 'Enter a period from 1 to 120 months.',
       name: 'Enter a name of 1 to 64 characters without surrounding spaces.',
       publicHost: 'Enter an IP address or DNS name without a scheme, port or path.',
+      publicPorts: 'Use local=published, separated by commas. Use each local port once and ports 1 to 65535.',
       quota: 'Enter a whole number of GiB, or leave the quota empty for unlimited.',
       resetDay: 'Enter a reset day from 1 to 28.',
       tags: {
@@ -191,6 +197,8 @@ export const node = {
     period: 'Traffic period',
     publicHost: 'Published host',
     publicHostHelp: 'The address subscriptions publish for this node’s inbounds. Empty uses the public IP the node reports.',
+    publicPorts: 'Published ports',
+    publicPortsHelp: 'Enter local=published, separated by commas. Only mapped loopback listeners are published. Set up forwarding separately.',
     quota: 'Traffic quota',
     quotaHelp: 'Upload and download together in each period. Empty is unlimited.',
     title: 'Node settings',

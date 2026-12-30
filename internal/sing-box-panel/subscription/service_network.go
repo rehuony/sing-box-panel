@@ -4,15 +4,14 @@ package subscription
 
 import (
 	"context"
-	"crypto/ecdh"
-	"encoding/base64"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
+	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 )
 
@@ -30,6 +29,8 @@ const (
 // node to a node its table sends traffic to, and the network inbounds of the
 // fleet nodes links reach.
 type Network struct {
+	Paused          []string             `json:"paused_nodes"`
+	ClientEntries   []string             `json:"client_entries"`
 	RestartRequired []string             `json:"restart_required"`
 	Eligible        []string             `json:"eligible_nodes"`
 	Links           []NetworkLink        `json:"links"`
@@ -49,18 +50,27 @@ type NetworkLink struct {
 // node has no public host and reports no public IP. InUse tells whether a
 // node sends traffic to it now.
 type NetworkInboundView struct {
-	NodeID     string `json:"node_id"`
-	Host       string `json:"host"`
-	Port       int    `json:"port"`
-	ServerName string `json:"server_name"`
-	InUse      bool   `json:"in_use"`
+	Protocol       string `json:"protocol"`
+	RetiringPort   int    `json:"retiring_port,omitempty"`
+	AdvertisedHost string `json:"advertised_host"`
+	AdvertisedPort int    `json:"advertised_port"`
+	NodeID         string `json:"node_id"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	ServerName     string `json:"server_name"`
+	InUse          bool   `json:"in_use"`
 }
 
 // UpdateNetworkInboundRequest changes where a node's network inbound
 // listens and whose handshake it borrows.
 type UpdateNetworkInboundRequest struct {
-	Port       int    `json:"port"`
-	ServerName string `json:"server_name"`
+	Protocol       string  `json:"protocol,omitempty"`
+	AdvertisedHost *string `json:"advertised_host,omitempty"`
+	AdvertisedPort *int    `json:"advertised_port,omitempty"`
+	Rotate         bool    `json:"rotate,omitempty"`
+	RotatePeer     string  `json:"rotate_peer,omitempty"`
+	Port           int     `json:"port"`
+	ServerName     string  `json:"server_name"`
 }
 
 // Network reads the routing without allocating identities or loading rule bodies.
@@ -73,13 +83,19 @@ func (application *Service) Network(ctx context.Context) (Network, error) {
 	if err != nil {
 		return Network{}, err
 	}
-	network := Network{RestartRequired: []string{}, Eligible: []string{}, Links: []NetworkLink{}, Inbounds: []NetworkInboundView{}}
+	network := Network{Paused: []string{}, ClientEntries: []string{}, RestartRequired: []string{}, Eligible: []string{}, Links: []NetworkLink{}, Inbounds: []NetworkInboundView{}}
 	for _, node := range input.nodes {
+		if node.NetworkPaused {
+			network.Paused = append(network.Paused, node.ID)
+		}
 		if node.SavedRevisionID != "" && node.AppliedRevisionID != "" && node.SavedRevisionID != node.AppliedRevisionID && node.SavedRevisionID != node.AppliedParentID {
 			network.RestartRequired = append(network.RestartRequired, node.ID)
 		}
 		if input.router.fleet[node.ID] {
 			network.Eligible = append(network.Eligible, node.ID)
+			if !input.router.relayOnly[node.ID] {
+				network.ClientEntries = append(network.ClientEntries, node.ID)
+			}
 		}
 	}
 	for _, link := range input.links {
@@ -87,7 +103,8 @@ func (application *Service) Network(ctx context.Context) (Network, error) {
 	}
 	for _, inbound := range state.Inbounds {
 		network.Inbounds = append(network.Inbounds, NetworkInboundView{NodeID: inbound.NodeID, Host: input.hosts[inbound.NodeID],
-			Port: inbound.Port, ServerName: inbound.ServerName, InUse: input.targets[inbound.NodeID]})
+			Protocol: inbound.Protocol, AdvertisedHost: inbound.AdvertisedHost, AdvertisedPort: inbound.AdvertisedPort,
+			Port: inbound.Port, RetiringPort: inbound.RetiringPort, ServerName: inbound.ServerName, InUse: input.targets[inbound.NodeID]})
 	}
 	return network, nil
 }
@@ -97,12 +114,39 @@ func (application *Service) UpdateNetworkInbound(ctx context.Context, nodeID str
 	if request.Port < 1 || request.Port > 65535 {
 		return NetworkInboundView{}, policyError("port", "invalid_value")
 	}
-	if !validRuleDomain(request.ServerName) || !validHost(request.ServerName) {
-		return NetworkInboundView{}, policyError("server_name", "invalid_value")
-	}
+	application.policyMu.Lock()
+	defer application.policyMu.Unlock()
 	current, err := application.database.NetworkInbound(ctx, nodeID)
 	if err != nil {
 		return NetworkInboundView{}, err
+	}
+	if request.Protocol == "" {
+		request.Protocol = current.Protocol
+	}
+	if request.Protocol != networkVLESS && request.Protocol != networkShadowsocks {
+		return NetworkInboundView{}, policyError("protocol", "invalid_value")
+	}
+	if request.Protocol == networkShadowsocks && request.ServerName == "" {
+		request.ServerName = current.ServerName
+	} else {
+		request.ServerName, err = store.NormalizePublishedHost(request.ServerName)
+		_, ipErr := netip.ParseAddr(request.ServerName)
+		if err != nil || !strings.Contains(request.ServerName, ".") || ipErr == nil {
+			return NetworkInboundView{}, policyError("server_name", "invalid_value")
+		}
+	}
+	if request.AdvertisedHost != nil {
+		current.AdvertisedHost, err = store.NormalizePublishedHost(*request.AdvertisedHost)
+		if err != nil {
+			return NetworkInboundView{}, policyError("advertised_host", "invalid_value")
+		}
+	}
+	previous := current
+	if request.AdvertisedPort != nil {
+		if *request.AdvertisedPort < 0 || *request.AdvertisedPort > 65535 {
+			return NetworkInboundView{}, policyError("advertised_port", "invalid_value")
+		}
+		current.AdvertisedPort = *request.AdvertisedPort
 	}
 	if current.Port != request.Port {
 		taken, err := application.listenPorts(ctx, nodeID)
@@ -113,27 +157,77 @@ func (application *Service) UpdateNetworkInbound(ctx context.Context, nodeID str
 			return NetworkInboundView{}, policyError("port", "invalid_value")
 		}
 	}
-	updated, err := application.database.UpdateNetworkInbound(ctx, nodeID, request.Port, request.ServerName)
+	current.Port, current.ServerName = request.Port, request.ServerName
+	// Only keep a port for existing senders that must move. Never open
+	// an old listener with a different protocol or revoked credentials.
+	if current.Port != previous.Port && len(current.Peers) > 0 && current.Protocol == request.Protocol && !request.Rotate {
+		if previous.RetiringPort != 0 && current.Port != previous.RetiringPort {
+			return NetworkInboundView{}, policyError("port", "network_port_migrating")
+		}
+		current.RetiringPort = 0
+		if current.PeerPort() != previous.PeerPort() && current.ServerName == previous.ServerName {
+			current.RetiringPort = previous.Port
+		}
+	}
+	if request.RotatePeer != "" {
+		if request.Rotate || current.Protocol != request.Protocol || current.Peers[request.RotatePeer] == "" {
+			return NetworkInboundView{}, policyError("rotate_peer", "invalid_value")
+		}
+		current.LegacyUserID = ""
+		current.Peers[request.RotatePeer], err = application.peerSecret(current.Protocol)
+		if err != nil {
+			return NetworkInboundView{}, err
+		}
+	} else if request.Rotate || current.Protocol != request.Protocol {
+		current.Protocol = request.Protocol
+		if err := application.rotateReceiver(&current); err != nil {
+			return NetworkInboundView{}, err
+		}
+	}
+	state, err := application.database.LoadNetworkState(ctx, true)
 	if err != nil {
+		return NetworkInboundView{}, err
+	}
+	for i, node := range state.Nodes {
+		if node.ID == nodeID {
+			state.Nodes[i].PeerHost = current.AdvertisedHost
+			if networkHost(state.Nodes[i]) == "" && len(current.Peers) > 0 {
+				return NetworkInboundView{}, policyError("advertised_host", UnreachableAddress)
+			}
+		}
+	}
+	input, err := newNetworkInput(state)
+	if err != nil {
+		return NetworkInboundView{}, err
+	}
+	plan := newNetworkPlan(input, state.Inbounds)
+	plan.inbounds[nodeID] = current
+	// A listener edit affects the receiver and its direct senders.
+	// An unrelated branch waiting for a rule list must not block it.
+	for _, node := range input.nodes {
+		if node.ID == nodeID || slices.Contains(plan.Receivers(node.ID), nodeID) {
+			if err := application.preflightNode(ctx, plan, node); err != nil {
+				return NetworkInboundView{}, networkPolicyError("inbound", err)
+			}
+		}
+	}
+	if err := application.database.SaveNetworkInbounds(ctx, []store.NetworkInbound{current}); err != nil {
 		return NetworkInboundView{}, err
 	}
 	application.RequestNetworkSync()
-	network, err := application.Network(ctx)
-	if err != nil {
-		return NetworkInboundView{}, err
-	}
-	for _, inbound := range network.Inbounds {
-		if inbound.NodeID == updated.NodeID {
-			return inbound, nil
-		}
-	}
-	return NetworkInboundView{NodeID: updated.NodeID, Port: updated.Port, ServerName: updated.ServerName}, nil
+	return NetworkInboundView{NodeID: nodeID, Host: input.hosts[nodeID], Port: current.Port, RetiringPort: current.RetiringPort,
+		AdvertisedHost: current.AdvertisedHost, AdvertisedPort: current.AdvertisedPort,
+		Protocol: current.Protocol, ServerName: current.ServerName, InUse: input.targets[nodeID]}, nil
 }
 
-// validHost accepts a domain of labels joined by dots.
-func validHost(value string) bool {
-	_, err := store.NormalizePublishedHost(value)
-	return err == nil
+// ResumeNetwork releases an explicit runtime rollback. The next pass
+// recomposes against the rolled-back base, leaving manual drafts untouched.
+func (application *Service) ResumeNetwork(ctx context.Context, nodeID string) error {
+	if err := application.database.SetNetworkPaused(ctx, nodeID, false); err != nil {
+		return err
+	}
+	application.RequestNetworkSync()
+	return nil
 }
 
 // RequestNetworkSync coalesces changes without blocking a save or a node session.
@@ -148,11 +242,14 @@ func (application *Service) NetworkChanges() <-chan struct{} { return applicatio
 
 // NetworkPlan is immutable. One rollout shares the routing, rule lists and link identities.
 type NetworkPlan struct {
-	input    networkInput
-	inbounds map[string]store.NetworkInbound
+	receivers map[string][]string
+	input     networkInput
+	inbounds  map[string]store.NetworkInbound
 }
 
 func (application *Service) NetworkPlan(ctx context.Context) (*NetworkPlan, error) {
+	application.policyMu.Lock()
+	defer application.policyMu.Unlock()
 	state, err := application.database.LoadNetworkState(ctx, true)
 	if err != nil {
 		return nil, err
@@ -161,24 +258,41 @@ func (application *Service) NetworkPlan(ctx context.Context) (*NetworkPlan, erro
 	if err != nil {
 		return nil, err
 	}
-	plan := &NetworkPlan{input: input, inbounds: make(map[string]store.NetworkInbound, len(state.Inbounds))}
-	for _, inbound := range state.Inbounds {
+	updates, err := application.reserveInbounds(ctx, input, state.Inbounds)
+	if err != nil {
+		return nil, err
+	}
+	if len(updates) > 0 {
+		if err := application.database.SaveNetworkInbounds(ctx, updates); err != nil {
+			return nil, err
+		}
+	}
+	return newNetworkPlan(input, append(state.Inbounds, updates...)), nil
+}
+
+func newNetworkPlan(input networkInput, inbounds []store.NetworkInbound) *NetworkPlan {
+	plan := &NetworkPlan{receivers: map[string][]string{}, input: input, inbounds: make(map[string]store.NetworkInbound, len(inbounds))}
+	for _, link := range input.links {
+		if input.targets[link.To] {
+			plan.receivers[link.From] = append(plan.receivers[link.From], link.To)
+		}
+	}
+	for _, inbound := range inbounds {
 		plan.inbounds[inbound.NodeID] = inbound
 	}
-	return plan, nil
+	return plan
 }
+
+// Receivers are the next hops whose running configuration this node relies on.
+func (plan *NetworkPlan) Receivers(id string) []string { return plan.receivers[id] }
+
+func (plan *NetworkPlan) IsReceiver(id string) bool { return plan.input.targets[id] }
 
 // Batches groups independent nodes, receivers before senders. Saving
 // routing rejects cycles. A former participant may still need its overlay
 // removed, even when the new graph has no edges.
 func (plan *NetworkPlan) Batches() [][]store.NetworkNode {
 	input := plan.input
-	next := make(map[string][]string)
-	for _, link := range input.links {
-		if input.targets[link.To] {
-			next[link.From] = append(next[link.From], link.To)
-		}
-	}
 	levels := make(map[string]int)
 	var level func(string) int
 	level = func(id string) int {
@@ -186,7 +300,7 @@ func (plan *NetworkPlan) Batches() [][]store.NetworkNode {
 			return index
 		}
 		index := 0
-		for _, target := range next[id] {
+		for _, target := range plan.receivers[id] {
 			index = max(index, level(target)+1)
 		}
 		levels[id] = index
@@ -209,9 +323,16 @@ func (plan *NetworkPlan) Batches() [][]store.NetworkNode {
 	return batches
 }
 
+var ErrNetworkNodeUnavailable = errors.New("the node's address or applied configuration is temporarily unavailable")
+
+func (plan *NetworkPlan) unavailable(nodeID string) bool {
+	refs := plan.input.routing.Unresolved
+	return refs != nil && slices.Contains(refs.Unavailable, nodeID)
+}
+
 func (plan *NetworkPlan) managed(nodeID string) bool {
 	table := plan.input.table(nodeID)
-	return plan.input.targets[nodeID] || len(table.Lines) != 0 || table.Rest != TargetDirect
+	return plan.unavailable(nodeID) || plan.input.targets[nodeID] || len(table.Lines) != 0 || table.Rest != TargetDirect
 }
 
 func (application *Service) ComposeNetwork(ctx context.Context, nodeID string, document []byte) ([]byte, error) {
@@ -226,10 +347,15 @@ func (application *Service) ComposeNetwork(ctx context.Context, nodeID string, d
 // The selected core checks version-specific support before installing the candidate.
 func (plan *NetworkPlan) Compose(nodeID string, document []byte) ([]byte, error) {
 	input := plan.input
+	// A temporary loss of the source address must never turn a managed
+	// policy into the bare manual configuration, even on a manual restart.
+	if plan.unavailable(nodeID) {
+		return nil, ErrNetworkNodeUnavailable
+	}
 	if !plan.managed(nodeID) {
 		return composeNetwork(document, networkOverlay{})
 	}
-	result, err := convertInbounds(input.versions[nodeID], InboundRequest{PublicHost: input.hosts[nodeID], FinalStartupJSON: document})
+	result, err := convertInbounds(input.versions[nodeID], InboundRequest{PublicHost: input.hosts[nodeID], FinalStartupJSON: document, IncludeLocal: true})
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +365,11 @@ func (plan *NetworkPlan) Compose(nodeID string, document []byte) ([]byte, error)
 			tags = append(tags, item.OriginTag)
 		}
 	}
-	return composeNetwork(document, input.overlay(nodeID, tags, plan.inbounds))
+	overlay, err := input.overlay(nodeID, tags, plan.inbounds)
+	if err != nil {
+		return nil, err
+	}
+	return composeNetwork(document, overlay)
 }
 
 // StripNetwork removes the network's part from a configuration a node runs.
@@ -253,58 +383,6 @@ func (application *Service) networkInput(ctx context.Context) (networkInput, err
 		return networkInput{}, err
 	}
 	return newNetworkInput(state)
-}
-
-// reserveInbounds prepares only the new identities. A failed routing CAS never persists them.
-func (application *Service) reserveInbounds(ctx context.Context, targets map[string]bool, existing []store.NetworkInbound) ([]store.NetworkInbound, error) {
-	var reserved []store.NetworkInbound
-	for _, inbound := range existing {
-		delete(targets, inbound.NodeID)
-	}
-	for node := range targets {
-		candidate, err := application.newNetworkInbound(ctx, node)
-		if err != nil {
-			return nil, err
-		}
-		reserved = append(reserved, candidate)
-	}
-	return reserved, nil
-}
-
-// newNetworkInbound draws a network inbound for node: a port its own
-// configuration does not listen on and a fresh VLESS Reality identity.
-func (application *Service) newNetworkInbound(ctx context.Context, node string) (store.NetworkInbound, error) {
-	taken, err := application.listenPorts(ctx, node)
-	if err != nil {
-		return store.NetworkInbound{}, err
-	}
-	random := make([]byte, 2+8+16)
-	if _, err := application.random(random); err != nil {
-		return store.NetworkInbound{}, err
-	}
-	port := networkPortFirst + int(binary.BigEndian.Uint16(random[:2]))%networkPortCount
-	for scanned := 0; taken[port]; scanned++ {
-		if scanned >= networkPortCount {
-			return store.NetworkInbound{}, policyError("port", "invalid_value")
-		}
-		port = networkPortFirst + (port-networkPortFirst+1)%networkPortCount
-	}
-	key, err := ecdh.X25519().GenerateKey(randomReader(application.random))
-	if err != nil {
-		return store.NetworkInbound{}, err
-	}
-	user := random[10:]
-	user[6] = user[6]&0x0f | 0x40
-	user[8] = user[8]&0x3f | 0x80
-	encoded := hex.EncodeToString(user)
-	return store.NetworkInbound{
-		NodeID: node, Port: port, ServerName: defaultNetworkServerName,
-		PrivateKey: base64.RawURLEncoding.EncodeToString(key.Bytes()),
-		PublicKey:  base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
-		ShortID:    hex.EncodeToString(random[2:10]),
-		UserID:     fmt.Sprintf("%s-%s-%s-%s-%s", encoded[:8], encoded[8:12], encoded[12:16], encoded[16:20], encoded[20:]),
-		CreatedAt:  application.now().UTC(),
-	}, nil
 }
 
 // Check both bases: automatic updates use the running revision and the
@@ -323,7 +401,7 @@ func (application *Service) listenPorts(ctx context.Context, node string) (map[i
 		inbounds, _ := parsed.Configuration()["inbounds"].([]any)
 		for _, value := range inbounds {
 			object, _ := value.(map[string]any)
-			if object["tag"] == networkInboundTag {
+			if object["tag"] == networkInboundTag || object["tag"] == nodeapi.RetiringInboundTag {
 				continue
 			}
 			if port, ok := object["listen_port"].(json.Number); ok {

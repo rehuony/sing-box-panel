@@ -43,6 +43,8 @@ export interface LinkReading {
   /** The node has reported no newer round for three rounds: kept, and shown as old. */
   stale: boolean;
   received: number;
+  proxyTCP?: boolean;
+  proxyUDP?: boolean;
   /** The median connection's time; absent when none opened. */
   roundTripMs?: number;
 }
@@ -71,6 +73,7 @@ export interface NetLink {
   reading?: LinkReading;
   /** Why the node has no way there; that traffic leaves at the node. */
   problem?: NetworkLink['problem'];
+  protocol?: Network['inbounds'][number]['protocol'];
 }
 
 export interface NetModel {
@@ -82,6 +85,10 @@ export interface NetModel {
   nodes: Map<string, NetNode>;
 }
 
+export function syncError(state: Network['pending'][string]) {
+  return !['offline', 'stopped', 'dependency', 'paused'].includes(state);
+}
+
 export interface NetworkSync {
   kind: 'applying' | 'planFailed' | 'pending' | 'issues';
   nodes: { id: string; name: string; state: Network['pending'][string] }[];
@@ -89,13 +96,15 @@ export interface NetworkSync {
 
 /** Pending work can include removing routing from a node that no longer has a proxy inbound. */
 export function syncOf(network: Network, fleet: readonly NodeStatus[]): NetworkSync | null {
-  if (network.syncing) return { kind: 'applying', nodes: [] };
-  if (network.sync_failed) return { kind: 'planFailed', nodes: [] };
-  const pending = Object.entries(network.pending);
+  const states = { ...network.pending };
+  for (const id of network.paused_nodes) states[id] = 'paused';
+  const pending = Object.entries(states);
+  if (!pending.length && network.syncing) return { kind: 'applying', nodes: [] };
+  if (!pending.length && network.sync_failed) return { kind: 'planFailed', nodes: [] };
   if (!pending.length) return null;
   const names = new Map(fleet.map(({ node }) => [node.id, node.name]));
   const nodes = pending.map(([id, state]) => ({ id, name: names.get(id) ?? id, state }));
-  return { kind: nodes.some(node => node.state === 'failed') ? 'issues' : 'pending', nodes };
+  return { kind: nodes.some(node => syncError(node.state)) ? 'issues' : 'pending', nodes };
 }
 
 export const userID = (keyID: string) => `key:${keyID}`;
@@ -190,6 +199,7 @@ export function buildModel({ fleet, network, places, pool, preview, probes, rout
     });
   }
   const links = new Map<string, NetLink>();
+  const protocols = new Map(network?.inbounds.map(each => [each.node_id, each.protocol]));
   const reported = new Map(network?.links.map(link => [linkKey(link.from, link.to), link]));
   for (const each of preview?.links ?? reported.values()) {
     if (!nodes.has(each.from) || !nodes.has(each.to)) continue;
@@ -197,13 +207,19 @@ export function buildModel({ fleet, network, places, pool, preview, probes, rout
     const saved = reported.get(key);
     links.set(key, {
       broken: false, from: each.from, key, offline: false, problem: saved?.problem, to: each.to,
-      ...(!saved && { preview: true }),
+      ...(saved ? { protocol: protocols.get(each.to) } : { preview: true }),
     });
   }
+  // Probes describe the applied revision. A pending edit may have
+  // changed credentials, protocol or destination without changing IDs.
+  const pending = new Set([...Object.keys(network?.pending ?? {}), ...(network?.paused_nodes ?? [])]);
   for (const probe of probes?.items ?? []) {
     const link = links.get(linkKey(probe.entry_node_id, probe.exit_id));
-    if (!link || link.preview) continue;
-    link.reading = { received: probe.received, roundTripMs: probe.round_trip_ms, sent: probe.sent, stale: probe.stale };
+    if (!link || link.preview || pending.has(link.from) || pending.has(link.to)) continue;
+    link.reading = {
+      received: probe.received, roundTripMs: probe.round_trip_ms, sent: probe.sent, stale: probe.stale,
+      proxyTCP: probe.proxy_tcp, proxyUDP: probe.proxy_udp,
+    };
   }
   for (const link of links.values()) {
     const live = link.preview ? undefined : nodes.get(link.from)?.status?.metrics.live_sample;
@@ -214,7 +230,8 @@ export function buildModel({ fleet, network, places, pool, preview, probes, rout
     }
     link.offline = !nodes.get(link.from)?.online || !nodes.get(link.to)?.online;
     link.broken = link.offline || link.problem !== undefined
-      || (link.reading !== undefined && !link.reading.stale && link.reading.received === 0);
+      || (link.reading !== undefined && !link.reading.stale
+        && (link.reading.received === 0 || link.reading.proxyTCP === false || link.reading.proxyUDP === false));
   }
   const keys = new Map((tokens ?? []).map(each => [each.id, each]));
   const users: NetUser[] = [];

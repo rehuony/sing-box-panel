@@ -32,6 +32,7 @@ type runtimeServices struct {
 type runtimeManager interface {
 	PruneStartupConfigs(context.Context)
 	Check(context.Context, coreruntime.AppliedBundle) error
+	ProbeNetwork(context.Context, coreruntime.AppliedBundle, []string) (map[string]coreruntime.LinkCheck, error)
 	Start(context.Context, coreruntime.AppliedBundle) error
 	Stop(context.Context) error
 	Restart(context.Context, coreruntime.AppliedBundle) error
@@ -206,7 +207,7 @@ func (services *runtimeServices) ReconcileStartup(ctx context.Context) (reconcil
 	}
 	if recovery.Intent != nil {
 		recordRuntimeRecoveryAttempt(services.commands, recovery)
-		return services.executeIntent(ctx, recovery.Intent)
+		return services.executeIntent(ctx, recovery.Intent, false)
 	}
 	if !recovery.Exhausted && recovery.EpisodeID != "" {
 		recordRuntimeRecoveryScheduled(services.commands, recovery)

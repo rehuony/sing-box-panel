@@ -33,11 +33,15 @@ func (manager *configurationCheckManager) Check(ctx context.Context, bundle core
 }
 
 func TestConfigurationRuntimePreflightPreservesProcessAndFencesChanges(t *testing.T) {
-	for _, scenario := range []string{"success", "binary-rejected", "edited-during-check", "superseded-during-check"} {
+	for _, scenario := range []string{"success", "binary-rejected", "peer-unreachable", "edited-during-check", "superseded-during-check"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			db, commands, observation := seedRuntimeObservation(t, ctx)
-			saved, err := receive(ctx, commands, `{"log":{"level":"debug","output":"9007199254740993"}}`)
+			document := `{"log":{"level":"debug","output":"9007199254740993"}}`
+			if scenario == "peer-unreachable" {
+				document = `{"outbounds":[{"tag":"sbp:node_b","type":"vless"}]}`
+			}
+			saved, err := receive(ctx, commands, document)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +79,7 @@ func TestConfigurationRuntimePreflightPreservesProcessAndFencesChanges(t *testin
 				}
 			}
 			services := &runtimeServices{database: db, commands: commands, manager: manager}
-			bound, err := services.checkConfigurationForIntent(ctx, queued, successfulRuntimeGuard{})
+			bound, err := services.checkConfigurationForIntent(ctx, queued, successfulRuntimeGuard{}, true)
 			if scenario == "success" {
 				if err != nil || bound.ActivationBundleID == "" {
 					t.Fatalf("bind: %+v %v", bound, err)
@@ -87,6 +91,8 @@ func TestConfigurationRuntimePreflightPreservesProcessAndFencesChanges(t *testin
 				if material.Startup.CanonicalRevisionID != saved.ID || !strings.Contains(string(manager.checkedBundle.StartupConfig), "9007199254740993") {
 					t.Fatal("checked bytes did not match saved configuration")
 				}
+			} else if scenario == "peer-unreachable" && !errors.Is(err, coreruntime.ErrNetworkProbe) {
+				t.Fatalf("unreachable peer: %v", err)
 			} else if err == nil {
 				t.Fatal("unsafe preflight was accepted")
 			}
@@ -106,7 +112,9 @@ type configurationLaunchManager struct {
 
 func (manager *configurationLaunchManager) Start(_ context.Context, bundle coreruntime.AppliedBundle) error {
 	manager.launches++
-	if manager.launchError != nil {
+	if manager.launchError != nil && manager.launches == 1 {
+		// Model a failure after the previous process stopped.
+		manager.live = coreruntime.LiveIdentity{}
 		return manager.launchError
 	}
 	manager.live = coreruntime.LiveIdentity{
@@ -136,7 +144,7 @@ func TestSavedConfigurationRestartCommitsCheckedBytesAndLoadedIdentity(t *testin
 	manager.live = coreruntime.LiveIdentity{Running: true, PID: previous.PID, BundleID: previous.ActivationBundleID}
 	resolver := &fakeRuntimeIdentityResolver{startToken: "new-incarnation"}
 	services := &runtimeServices{database: db, commands: commands, manager: manager, identity: resolver}
-	if err := services.executeIntent(ctx, &queued); err != nil {
+	if err := services.executeIntent(ctx, &queued, false); err != nil {
 		t.Fatal(err)
 	}
 	if manager.launches != 1 || manager.checkedBundle == nil {
@@ -178,7 +186,7 @@ func TestStartDoesNotReloadAnAlreadyRunningProcess(t *testing.T) {
 	manager := &configurationLaunchManager{}
 	manager.live = coreruntime.LiveIdentity{Running: true, PID: previous.PID, BundleID: previous.ActivationBundleID}
 	services := &runtimeServices{database: db, commands: commands, manager: manager}
-	if err := services.executeIntent(ctx, &intent); err == nil {
+	if err := services.executeIntent(ctx, &intent, false); err == nil {
 		t.Fatal("start silently reloaded a changed configuration")
 	}
 	if manager.launches != 0 || manager.stopCalls != 0 {
@@ -248,7 +256,7 @@ func TestStoppedCoreSelectionCommitsWithoutLaunchingAndRetainsVersion(t *testing
 					}
 				}
 			}
-			handleErr := services.executeIntent(actionContext, &queued)
+			handleErr := services.executeIntent(actionContext, &queued, false)
 			if scenario == "success" && handleErr != nil {
 				t.Fatal(handleErr)
 			}

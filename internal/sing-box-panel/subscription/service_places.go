@@ -110,7 +110,7 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 		}
 		host := node.ReportedPublicIP
 		if _, err := netip.ParseAddr(host); err != nil {
-			host = node.PublicHost
+			host = networkHost(node)
 		}
 		places.Nodes = append(places.Nodes, application.placeNode(ctx, node.ID, host))
 	}

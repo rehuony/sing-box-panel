@@ -148,6 +148,7 @@ func (manager *Manager) startLocked(ctx context.Context, bundle AppliedBundle) e
 	startedAt := manager.options.Clock.Now().UTC()
 	process := &managedProcess{
 		child:        child,
+		listeners:    networkListeners(bundle.StartupConfig),
 		output:       output,
 		config:       config,
 		generation:   generation,

@@ -27,13 +27,26 @@
   z-index: 1;
 }
 
-/* In hand mode the pane receives drags even over cards, handles and labels. */
+/* Keep the pan cursor over cards, handles and labels, including middle-button pans. */
 .topology-hand .react-flow__pane::before {
   z-index: 10;
 }
 
-.topology-flow .react-flow__pane.selection:not(.dragging)::before {
+.topology-flow .react-flow__pane.selection::before {
   cursor: default;
+}
+
+/* React Flow keeps the selection class while the middle button pans. */
+.topology-hand .react-flow__pane.selection::before {
+  cursor: inherit;
+}
+
+.topology-hand .react-flow__pane.selection {
+  cursor: grab;
+}
+
+.topology-hand .react-flow__pane.selection.dragging {
+  cursor: grabbing;
 }
 
 .topology-flow .topology-port {

@@ -128,21 +128,38 @@ func (reporter *reporter) probeRound(ctx context.Context) *nodeapi.ProbeReport {
 		})
 	}
 	wait.Wait()
+	// Bound process creation on large fleets. Rotate the subset on each
+	// round and leave skipped checks absent instead of claiming success.
+	peers, _ := nodeapi.NetworkLinks(revision.Document)
+	const perRound = 8
+	if len(peers) > perRound {
+		start := reporter.probeCursor % len(peers)
+		peers = append(slices.Clone(peers[start:]), peers[:start]...)[:perRound]
+		reporter.probeCursor = start + perRound
+	}
+	checks := reporter.node.ProbeNetwork(ctx, hub.AppliedBundleID, peers)
+	// A long round can span a restart. Do not report the previous
+	// bundle's measurements against the new links.
+	current, err := reporter.database.RuntimeHubState(ctx)
+	if err != nil || current.AppliedBundleID != hub.AppliedBundleID {
+		return nil
+	}
+	for _, result := range report.Results {
+		if check, ok := checks[result.ExitId]; ok {
+			result.ProxyTcp = new(check.TCP)
+			result.ProxyUdp = new(check.UDP)
+		}
+	}
 	return report
 }
 
 // measure connects to one exit probeAttempts times.
 func measure(ctx context.Context, target probeTarget) *nodeapi.ProbeResult {
 	result := &nodeapi.ProbeResult{ExitId: target.exitID, Sent: probeAttempts}
-	// The name is resolved once, so the times hold only the connections.
-	resolving, cancel := context.WithTimeout(ctx, probeTimeout)
+	// Let the marked dialer race both address families and try additional
+	// addresses instead of declaring the peer down after the first IP.
 	dialer := hostnetwork.DirectDialer(probeTimeout)
-	addresses, err := dialer.Resolver.LookupNetIP(resolving, "ip", target.host)
-	cancel()
-	if err != nil || len(addresses) == 0 {
-		return result
-	}
-	address := net.JoinHostPort(addresses[0].Unmap().String(), strconv.Itoa(int(target.port)))
+	address := net.JoinHostPort(target.host, strconv.Itoa(int(target.port)))
 	var times []time.Duration
 	for attempt := range probeAttempts {
 		if attempt > 0 && !sleep(ctx, probeSpacing) {

@@ -1,3 +1,5 @@
+import type { UserEvent } from '@testing-library/user-event';
+
 import { EditorView } from '@codemirror/view';
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
@@ -17,8 +19,19 @@ function mount(client = createMockApiClient()) {
   return client;
 }
 
+async function addRules(user: UserEvent, insert: string, action: string) {
+  const adding = within(await screen.findByRole('dialog', { name: 'Add rules' }));
+  const field = EditorView.findFromDOM(adding.getByRole('textbox', { name: 'What to add, one a line' }))!;
+  act(() => field.dispatch({ changes: { from: 0, insert } }));
+  await user.click(adding.getByRole('button', { name: action }));
+}
+
+async function deleteCurrentSet(user: UserEvent) {
+  await user.click(await screen.findByRole('button', { name: 'Delete' }));
+}
+
 describe('rules page', () => {
-  it('adds library sets and typed entries, then saves every set at once at the version it was read', async () => {
+  it('adds mixed rules to a new set and saves only that set from a library batch', async () => {
     const user = userEvent.setup();
     const client = mount();
     await screen.findByRole('button', { name: /^Streaming/ });
@@ -28,24 +41,152 @@ describe('rules page', () => {
     await user.click(within(library).getByRole('checkbox', { name: 'Telegram' }));
     await user.click(within(library).getByRole('checkbox', { name: 'GitHub' }));
     await user.click(within(library).getByRole('button', { name: 'Add 2' }));
-    // The last set added opens; entries typed into it join its own lines, and a list it has is skipped.
+    // The last set added opens with one subscription and no custom rules.
     const pane = await screen.findByRole('region', { name: 'GitHub' });
-    await user.click(within(pane).getByRole('button', { name: 'Add entries' }));
-    const adding = await screen.findByRole('dialog', { name: 'Add entries' });
-    const field = EditorView.findFromDOM(within(adding).getByRole('textbox', { name: 'What to add, one a line' }))!;
-    act(() => field.dispatch({ changes: { from: 0, insert: 'gist.example.com\ngeosite:github' } }));
-    await user.click(within(adding).getByRole('button', { name: 'Add 1 item' }));
-    expect(screen.getByText('2 unsaved changes')).toBeVisible();
-
+    await user.click(within(pane).getByRole('button', { name: 'Go to source geosite:github' }));
+    expect(within(pane).getByRole('tab', { name: /^Sources\s*1$/, selected: true })).toBeVisible();
+    expect(within(pane).getByText('Add the first rule')).toBeVisible();
+    await user.click(within(pane).getByRole('button', { name: 'Add custom rules' }));
+    await addRules(user, 'gist.example.com\ngeosite:github\ngeoip:github', 'Add 2 items');
+    expect(await screen.findByRole('tab', { name: /^Sources\s*3$/, selected: true })).toBeVisible();
+    expect(screen.getByText('Saved with the rules')).toBeVisible();
+    expect(screen.getByText('geoip:github')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(client.saveRules).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: /^GitHub/, current: true })).toBeVisible();
     const [input, version] = vi.mocked(client.saveRules).mock.calls[0];
     expect(version).toBe(testRules.updated_at);
-    expect(input.sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'Telegram', 'GitHub']);
-    expect(input.sets[0].id).toBe('rule_set_streaming');
+    expect(input.sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'GitHub']);
     expect(input.sets[2].id).toBeUndefined();
-    expect(input.sets[3].lines).toEqual([{ kind: 'list', value: 'geosite:github' }, { kind: 'domain_suffix', value: 'gist.example.com' }]);
-    await waitFor(() => expect(screen.queryByText(/\d changes?$/)).not.toBeInTheDocument());
+    expect(input.sets[2].lines).toEqual([
+      { kind: 'list', value: 'geosite:github' },
+      { kind: 'list', value: 'geoip:github' },
+      { kind: 'domain_suffix', value: 'gist.example.com' },
+    ]);
+
+    await user.click(screen.getByRole('button', { name: /^Telegram/ }));
+    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
+    expect(screen.queryByRole('button', { name: /^Telegram/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^GitHub/ })).toBeVisible();
+    expect(client.saveRules).toHaveBeenCalledOnce();
+  });
+
+  it('locates a source and clears filters after adding a rule or requesting all entries', async () => {
+    const user = userEvent.setup();
+    mount();
+    const entry = (await screen.findByText('nflxvideo.net')).closest('li')!;
+    await user.click(within(entry).getByRole('button', { name: 'Go to source geosite:netflix' }));
+    const source = screen.getByRole('button', { name: 'Show the entries of geosite:netflix' });
+    expect(source.closest('li')).toHaveAttribute('aria-current', 'true');
+    await user.click(source);
+    expect(await screen.findByText('nflxvideo.net')).toBeVisible();
+    expect(screen.getByRole('tab', { name: /^Entries\s*2 \/ 3$/, selected: true })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Remove netflix.com' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add rules' }));
+    await addRules(user, 'sample.example.com', 'Add 1 item');
+    expect(await within(screen.getByRole('list', { name: 'Entries' })).findByText('sample.example.com')).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: /^Sources/ }));
+    expect(screen.getByRole('button', { name: 'Show the entries of geosite:netflix' }).closest('li')).not.toHaveAttribute('aria-current');
+    await user.click(screen.getByRole('button', { name: 'Show the entries of Custom rules' }));
+    expect(screen.getByRole('tab', { name: /^Entries\s*2 \/ 4$/, selected: true })).toBeVisible();
+    expect(screen.queryByText('nflxvideo.net')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('nflxvideo.net')).toBeVisible();
+  });
+
+  it.each([
+    ['geosite:netflix', /^Remove netflix\.com$/],
+    ['Custom rules', /^Direct/],
+  ] as const)('selects the only source %s when opening its entries from Sources', async (source, action) => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: action }));
+    await user.click(screen.getByRole('tab', { name: /^Sources\s*1$/ }));
+    await user.click(screen.getByRole('button', { name: `Show the entries of ${source}` }));
+    await user.click(screen.getByRole('button', { name: `Source: ${source}` }));
+    expect(await screen.findByRole('menuitemradio', { checked: true })).toHaveTextContent(source);
+  });
+
+  it('filters by a single source and keeps both filters available when the last entry is removed', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: /^Direct/ }));
+    await user.click(screen.getByRole('button', { name: 'Source' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /^Custom rules\s*1$/ }));
+    expect(screen.getByRole('tab', { name: /^Entries\s*1 \/ 1$/ })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Source: Custom rules' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: /^All sources/ }));
+    expect(screen.getByRole('tab', { name: /^Entries\s*1$/ })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Remove cn' }));
+    expect(screen.getByRole('button', { name: 'Overlap' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Source' }));
+    expect(await screen.findByRole('menuitemradio', { name: /^All sources\s*0$/, checked: true })).toBeVisible();
+    expect(screen.queryByRole('menuitemradio', { name: /^Custom rules/ })).not.toBeInTheDocument();
+  });
+
+  it('cancels or drafts an inline edit and opens the resulting overlap in its other set', async () => {
+    const user = userEvent.setup();
+    const client = mount();
+    await user.click(await screen.findByRole('button', { name: /^Direct/ }));
+    await user.dblClick(screen.getByText('cn'));
+    await user.type(screen.getByRole('textbox', { name: 'Edit cn' }), 'test{Escape}');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Edit cn' }));
+    const field = screen.getByRole('textbox', { name: 'Edit cn' });
+    await user.clear(field);
+    await user.type(field, 'nflxvideo.net{Enter}');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await user.click(await screen.findByRole('button', { name: 'Show overlap in Streaming' }));
+    const pane = within(screen.getByRole('region', { name: 'Streaming' }));
+    expect(pane.getByText('nflxvideo.net').closest('li')).toHaveAttribute('aria-current', 'true');
+    expect(pane.queryByRole('button', { name: 'Edit nflxvideo.net' })).not.toBeInTheDocument();
+    expect(client.saveRules).not.toHaveBeenCalled();
+  });
+
+  it('keeps definitions separate and protects an unreadable edit until reverted', async () => {
+    const user = userEvent.setup();
+    mount();
+    const editor = () => EditorView.findFromDOM(screen.getByRole('textbox', { name: /^Rule text of/ }))!;
+    await user.click(await screen.findByRole('tab', { name: 'Rule definition' }));
+    expect(screen.getByText('1 subscription · 1 custom rule')).toBeVisible();
+    const initial = editor().state.doc.toString();
+    expect(initial).toBe('DOMAIN-SUFFIX,netflix.com\nRULE-SET,geosite:netflix');
+    act(() => editor().dispatch({ changes: { from: 0, insert: 'DOMAIN,new.example.com\n' } }));
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
+    expect(editor().state.doc.toString()).toBe('DOMAIN-SUFFIX,cn');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    act(() => editor().dispatch({ changes: { from: 0, insert: 'DOMAIN,direct.example.com\n' } }));
+    await user.click(screen.getByRole('button', { name: /^Streaming/ }));
+    expect(editor().state.doc.toString()).toContain('DOMAIN,new.example.com');
+    act(() => editor().dispatch({ changes: { from: 0, insert: 'DOMAIN,?\n' } }));
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
+    expect(editor().state.doc.toString()).toContain('DOMAIN,?');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
+    expect(editor().state.doc.toString()).toBe(initial);
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
+    expect(editor().state.doc.toString()).toContain('DOMAIN,direct.example.com');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('can revert or save the removal of the last rule set', async () => {
+    const user = userEvent.setup();
+    const client = mount(createMockApiClient({
+      getRules: async () => ({ ...testRules, sets: testRules.sets.slice(1), lists: [] }),
+    }));
+    await deleteCurrentSet(user);
+    expect(screen.getByRole('button', { name: /^Direct/, current: true })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
+    const restored = within(screen.getByRole('region', { name: 'Direct' }));
+    for (const name of ['Show route', 'Copy text', 'Duplicate']) {
+      expect(restored.getByRole('button', { name })).toBeVisible();
+    }
+    await deleteCurrentSet(user);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Direct/ })).not.toBeInTheDocument());
+    expect(client.saveRules).toHaveBeenCalledWith({ sets: [] }, testRules.updated_at);
   });
 
   it('names a set only through its rename line: a taken name stays open, Escape restores and Enter keeps', async () => {
@@ -64,6 +205,7 @@ describe('rules page', () => {
     await user.type(line, 'Ads{Enter}');
     const pane = await screen.findByRole('region', { name: 'Ads' });
     expect(within(pane).queryByRole('textbox', { name: 'Rule set name' })).not.toBeInTheDocument();
+    expect(within(pane).getByRole('tab', { name: /^Sources\s*0$/ })).toBeVisible();
 
     await user.click(within(pane).getByRole('button', { name: 'Rename' }));
     await user.type(within(pane).getByRole('textbox', { name: 'Rule set name' }), ' and trackers{Escape}');
@@ -73,7 +215,7 @@ describe('rules page', () => {
     expect(vi.mocked(client.saveRules).mock.calls[0][0].sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'Ads']);
   });
 
-  it('warns about TUN hosts upstream of a changed rule and keeps the draft when cancelled', async () => {
+  it('keeps a pending deletion separate and asks about affected TUN hosts only when saving it', async () => {
     const user = userEvent.setup();
     const client = mount(createMockApiClient({
       getFleetStatus: async () => ({
@@ -93,20 +235,37 @@ describe('rules page', () => {
       }),
     }));
     await user.click(await screen.findByRole('button', { name: /^Direct/ }));
-    await user.click(within(screen.getByRole('region', { name: 'Direct' })).getByRole('button', { name: 'Delete' }));
+    await deleteCurrentSet(user);
+    await user.click(screen.getByRole('button', { name: /^Streaming/ }));
+    await user.click(await screen.findByRole('button', { name: 'Remove netflix.com' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+    const streaming = { ...testRules.sets[0], lines: [{ kind: 'list', value: 'geosite:netflix' }] };
+    expect(client.saveRules).toHaveBeenCalledWith({ sets: [streaming, testRules.sets[1]] }, testRules.updated_at);
+
+    // The clean set's footer stays idle, but navigating away still protects the other draft.
+    await user.click(screen.getByRole('button', { name: 'Show route' }));
+    const leaving = within(await screen.findByRole('alertdialog'));
+    expect(leaving.getByRole('button', { name: 'Discard changes' })).toBeVisible();
+    await user.click(leaving.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     const dialog = within(await screen.findByRole('alertdialog'));
     expect(dialog.getByText(testNode.name)).toBeVisible();
     expect(dialog.queryByText('unrelated')).not.toBeInTheDocument();
     await user.click(dialog.getByRole('button', { name: 'Cancel' }));
-    expect(client.saveRules).not.toHaveBeenCalled();
+    expect(client.saveRules).toHaveBeenCalledOnce();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: 'Apply changes' }));
-    expect(client.saveRules).toHaveBeenCalledTimes(1);
+    const saved = await vi.mocked(client.saveRules).mock.results[0].value;
+    expect(client.saveRules).toHaveBeenNthCalledWith(2, { sets: [streaming] }, saved.updated_at);
   });
 
-  it('keeps the draft when the rules changed elsewhere, so saving again replaces them', async () => {
+  it('retries the current deletion on the latest version without overwriting another set', async () => {
     const user = userEvent.setup();
+    const external = { ...testRules.sets[0], name: 'Updated elsewhere' };
+    const latest = { ...testRules, sets: [external, testRules.sets[1]], updated_at: '2026-08-26T08:00:00Z' };
     const client = mount(createMockApiClient({
       saveRules: vi.fn<ApiClient['saveRules']>()
         .mockRejectedValueOnce(new ApiRequestError('stale', { status: 412, code: 'precondition_failed' }))
@@ -115,26 +274,26 @@ describe('rules page', () => {
           sets: input.sets.map((set, index) => ({ ...set, id: set.id || `new_${index}` })),
           updated_at: '2026-08-26T09:00:00Z',
         })),
-      getRules: vi.fn()
-        .mockResolvedValueOnce(testRules)
-        .mockResolvedValue({ ...testRules, updated_at: '2026-08-26T08:00:00Z' }),
+      getRules: vi.fn().mockResolvedValueOnce(testRules).mockResolvedValue(latest),
     }));
     await user.click(await screen.findByRole('button', { name: /^Direct/ }));
-    await user.click(within(screen.getByRole('region', { name: 'Direct' })).getByRole('button', { name: 'Delete' }));
+    await deleteCurrentSet(user);
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(client.saveRules).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(client.getRules).toHaveBeenCalledTimes(2));
-    expect(screen.getByText('1 unsaved change')).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(client.saveRules).toHaveBeenLastCalledWith(expect.objectContaining({ sets: [expect.objectContaining({ name: 'Streaming' })] }), '2026-08-26T08:00:00Z'));
+    await waitFor(() => expect(client.saveRules).toHaveBeenNthCalledWith(2, { sets: [external] }, latest.updated_at));
   });
 
-  it('finds the sets holding a domain, from their own lines and their lists, and marks the entry picked', async () => {
+  it('keeps the sources view across sets until a search opens and highlights a matching entry', async () => {
     const user = userEvent.setup();
     const client = mount();
-    await screen.findByRole('button', { name: /^Streaming/ });
+    await user.click(await screen.findByRole('tab', { name: /^Sources/ }));
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
+    expect(screen.getByRole('tab', { name: /^Sources\s*1$/, selected: true })).toBeVisible();
     await waitFor(() => expect(client.getRuleListEntries).toHaveBeenCalledWith('geosite:netflix', expect.any(AbortSignal)));
-    await user.type(screen.getByRole('searchbox', { name: 'Enter a domain, IP or keyword to find the rule sets that hold it' }), 'www.nflxvideo.net');
+    await user.type(screen.getByRole('searchbox', { name: 'Find a domain, IP or keyword across rule sets' }), 'www.nflxvideo.net');
     expect(await screen.findByText('Streaming · 1 match')).toBeVisible();
     await user.click(screen.getByRole('option', { name: /^nflxvideo\.net/ }));
     const pane = screen.getByRole('region', { name: 'Streaming' });

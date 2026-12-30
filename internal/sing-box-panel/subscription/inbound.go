@@ -17,6 +17,8 @@ var (
 type InboundRequest struct {
 	FinalStartupJSON []byte
 	PublicHost       string
+	PublicPorts      map[int]int
+	IncludeLocal     bool
 }
 
 type InboundResult struct {

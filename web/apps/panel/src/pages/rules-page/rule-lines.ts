@@ -124,6 +124,20 @@ export function readLine(raw: string, plain?: LineKind): RuleLine | 'blank' | nu
   return make('domain_keyword', keyword(text));
 }
 
+/** Edit a single manual value without moving the rule or changing its kind. */
+export function replaceManualRule(
+  lines: RuleLine[], row: Pick<RuleLine, 'kind' | 'value'>, value: string,
+): RuleLine[] | 'invalid' | 'duplicate' {
+  const index = lines.findIndex(line => line.kind === row.kind && line.value === row.value);
+  if (index < 0 || row.kind === 'list') return 'invalid';
+  if (value === row.value) return lines;
+  const next = readLine(value, row.kind);
+  if (!next || next === 'blank' || next.kind !== row.kind) return 'invalid';
+  if (next.value === row.value) return lines;
+  if (lines.some(line => line.kind === next.kind && line.value === next.value)) return 'duplicate';
+  return lines.with(index, next);
+}
+
 export interface ReadLines {
   lines: RuleLine[];
   /** The lines, counted from 1, that are not a rule line. */
@@ -154,13 +168,8 @@ export function textOf(set: { lines: readonly RuleLine[] }): string {
   return set.lines.map(lineText).join('\n');
 }
 
-/** The lines of a text that do not read, counted from 1. */
-export function unreadLines(text: string): number[] {
-  const out: number[] = [];
-  text.split(/\r?\n/).forEach((line, index) => {
-    if (readLine(line) === null) out.push(index + 1);
-  });
-  return out;
+export function sameLines(a: readonly RuleLine[], b: readonly RuleLine[]): boolean {
+  return a === b || (a.length === b.length && a.every((line, index) => lineKey(line) === lineKey(b[index]!)));
 }
 
 /** Selects a line of the editor and brings it into view. */
@@ -185,10 +194,9 @@ export interface TypedLine {
 
 /**
  * Reads typed text line by line against the lines a set holds. A line with
- * no comma may hold several values apart by spaces; with lists only, a line
- * that is not a list does not read.
+ * no comma may hold several values separated by spaces.
  */
-export function readTyped(text: string, plain: PlainKind, held: ReadonlySet<string>, listsOnly = false): TypedLine[] {
+export function readTyped(text: string, plain: PlainKind, held: ReadonlySet<string>): TypedLine[] {
   const seen = new Set(held);
   return text.split(/\r?\n/).map((raw): TypedLine => {
     if (readLine(raw) === 'blank') return { state: 'blank', lines: [], repeats: 0 };
@@ -196,7 +204,7 @@ export function readTyped(text: string, plain: PlainKind, held: ReadonlySet<stri
     let repeats = 0;
     for (const part of raw.includes(',') ? [raw] : raw.trim().split(/\s+/)) {
       const line = readLine(part, plain === 'auto' ? undefined : plain);
-      if (line === null || (line !== 'blank' && listsOnly && line.kind !== 'list')) return { state: 'unread', lines: [], repeats: 0 };
+      if (line === null) return { state: 'unread', lines: [], repeats: 0 };
       if (line === 'blank') continue;
       if (seen.has(lineKey(line))) {
         repeats += 1;

@@ -1327,25 +1327,41 @@ paths:
         What the routing makes of the fleet. A client reaches the fleet nodes
         its table names at the inbounds they publish, and imported nodes
         directly. A fleet node routes what reaches it by its table: on to
-        another fleet node over a VLESS Reality link to that node's network
+        another fleet node over an authenticated link to that node's network
         inbound, or to an imported node it connects to. Each link is listed
         from the fleet node, with why it has no way when it has none; such
         traffic is rejected. Reading the network does not create listeners.
-        Saving routing reserves the required inter-node identities. Only nodes
-        with an applied, published proxy inbound are eligible.
+        Saving routing reserves per-sender credentials. An address and an applied
+        revision suffice to relay traffic. Client entries also need a published
+        proxy inbound.
       responses:
         "200":
           description: The links and the network inbounds.
           content: {application/json: {schema: {$ref: "#/components/schemas/Network"}}}
         default:
           $ref: "#/components/responses/Problem"
+  /network/resume/{nodeId}:
+    post:
+      operationId: resumeNetwork
+      description: Resume automatic network updates after a runtime rollback.
+      parameters:
+        - name: nodeId
+          in: path
+          required: true
+          schema: {type: string}
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "204":
+          description: Automatic network updates are enabled.
+        default:
+          $ref: "#/components/responses/Problem"
   /network/inbounds/{nodeId}:
     put:
       operationId: updateNetworkInbound
       description: >-
-        Changes the port a fleet node's network inbound listens on and the
-        site whose TLS handshake it borrows. Changes to an active link are applied
-        automatically to affected running cores.
+        Configure a receiving node and optionally renew its credentials. Omitted
+        protocol and advertised address fields retain their values. Active
+        links are applied automatically, starting with receivers.
       parameters:
         - name: nodeId
           in: path
@@ -4031,15 +4047,17 @@ components:
     Network:
       type: object
       additionalProperties: false
-      required: [links, inbounds, restart_required, eligible_nodes, syncing, sync_failed, pending]
+      required: [links, inbounds, restart_required, eligible_nodes, client_entries, paused_nodes, syncing, sync_failed, pending]
       properties:
-        eligible_nodes: {type: array, items: {type: string}}
+        eligible_nodes: {type: array, items: {type: string}, description: Managed nodes available for inter-node routing.}
+        client_entries: {type: array, items: {type: string}, description: Eligible managed nodes with a published proxy.}
+        paused_nodes: {type: array, items: {type: string}, description: Automatic application is on hold after rollback.}
         syncing: {type: boolean, description: A network update is queued or running.}
-        sync_failed: {type: boolean, description: The latest network plan could not be prepared.}
+        sync_failed: {type: boolean, description: The last network pass had an error. See pending for individual nodes.}
         pending:
           type: object
           description: Nodes waiting for automatic network application, keyed by node ID.
-          additionalProperties: {type: string, enum: [offline, stopped, failed]}
+          additionalProperties: {type: string, enum: [offline, stopped, failed, dependency, paused, upgrade_required, address_unavailable, rule_list_unavailable, network_configuration_too_large, network_resolver_required, probe_failed, port_unavailable]}
         links: {type: array, items: {$ref: "#/components/schemas/NetworkLink"}}
         inbounds: {type: array, items: {$ref: "#/components/schemas/NetworkInbound"}}
         restart_required:
@@ -4061,20 +4079,29 @@ components:
     NetworkInbound:
       type: object
       additionalProperties: false
-      required: [node_id, host, port, server_name, in_use]
+      required: [node_id, protocol, host, port, advertised_host, advertised_port, server_name, in_use]
       properties:
         node_id: {type: string}
-        host: {type: string, description: Where other nodes reach the node; empty without a public host or a reported public IP.}
+        protocol: {type: string, enum: [vless, shadowsocks]}
+        host: {type: string, description: Effective host for inter-node connections.}
+        retiring_port: {type: integer, minimum: 1, maximum: 65535, description: Previous listening port retained for senders that have not migrated.}
+        advertised_host: {type: string, description: Inter-node host override. Empty follows the node address.}
+        advertised_port: {type: integer, minimum: 0, maximum: 65535, description: Peer-facing port. Zero follows the listening port.}
         port: {type: integer, minimum: 1, maximum: 65535}
         server_name: {type: string, description: The site whose TLS handshake the inbound borrows.}
         in_use: {type: boolean, description: Another node sends traffic to the node now.}
     NetworkInboundUpdate:
       type: object
       additionalProperties: false
-      required: [port, server_name]
+      required: [port]
       properties:
+        protocol: {type: string, enum: [vless, shadowsocks]}
+        advertised_host: {type: string, maxLength: 253}
+        advertised_port: {type: integer, minimum: 0, maximum: 65535}
+        rotate: {type: boolean, description: Renew all credentials including the server key. Switching protocol always does this.}
+        rotate_peer: {type: string, description: Renew only the named sender. Cannot be combined with rotate or a protocol change.}
         port: {type: integer, minimum: 1, maximum: 65535}
-        server_name: {type: string, minLength: 1, maxLength: 253}
+        server_name: {type: string, maxLength: 253, description: Required for REALITY. Empty retains the previous name for Shadowsocks.}
     GeoPlace:
       type: object
       additionalProperties: false
@@ -4116,7 +4143,9 @@ components:
             properties:
               entry_node_id: {type: string, description: The fleet node that measured.}
               exit_id: {type: string, description: The fleet node or imported node measured.}
-              sent: {type: integer, minimum: 1, description: The connections tried.}
+              sent: {type: integer, minimum: 1, description: The TCP connections tried.}
+              proxy_tcp: {type: boolean, description: Whether the authenticated TCP exchange succeeded. Omitted when untested.}
+              proxy_udp: {type: boolean, description: Whether the authenticated UDP exchange succeeded. Omitted when untested.}
               received: {type: integer, minimum: 0, description: The connections that opened.}
               round_trip_ms: {type: number, minimum: 0, description: "The median time an opened connection took; omitted when none opened."}
               measured_at: {type: string, format: date-time, description: When the panel received the round.}
@@ -4163,7 +4192,7 @@ components:
             properties:
               start: {type: string, format: date-time}
               rounds: {type: integer, minimum: 1, description: The rounds summed.}
-              sent: {type: integer, minimum: 1, description: The connections tried.}
+              sent: {type: integer, minimum: 1, description: The TCP connections tried.}
               received: {type: integer, minimum: 0, description: The connections that opened.}
               round_trip_ms: {type: number, minimum: 0, description: "The mean of the rounds' median times; omitted when no connection opened."}
     NetworkPlaces:
@@ -4634,6 +4663,10 @@ components:
           type: string
           maxLength: 253
           description: The IP address or DNS name subscriptions publish for the node's inbounds, without scheme or port; empty uses the public IP the node reports.
+        public_ports:
+          type: object
+          description: Subscription ports keyed by local port. Explicit mappings also publish loopback listeners. An empty map clears all mappings. Omission preserves them.
+          additionalProperties: {type: integer, minimum: 1, maximum: 65535}
         traffic: {$ref: "#/components/schemas/NodeTrafficSettings"}
         tags:
           type: array

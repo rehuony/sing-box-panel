@@ -11,6 +11,8 @@ const network: Network = {
   inbounds: [],
   links: ['de', 'us', 'jp'].map(exit => ({ from: 'hk', to: exit })),
   eligible_nodes: [testNode.id],
+  client_entries: [testNode.id],
+  paused_nodes: [],
   pending: {},
   syncing: false,
   sync_failed: false,

@@ -290,7 +290,7 @@ export function HostNetworkCard({ node, picker, visible }: { node: FleetNode; pi
               <FieldLabel className='font-normal text-[var(--color-text-secondary)]' htmlFor='host-tun'>{t('node.host.tun')}</FieldLabel>
               <InfoTooltip label={t('node.host.tun')}>{t('node.host.tunHelp')}</InfoTooltip>
             </div>
-            <span className='truncate text-compact text-muted-foreground @max-lg/field-group:text-xs @lg/field-group:text-end' id='host-tun-state' title={tunState}>{tunState}</span>
+            <span className='text-compact wrap-anywhere text-muted-foreground @max-lg/field-group:text-xs @lg/field-group:text-end' id='host-tun-state'>{tunState}</span>
           </div>
           <Switch
             aria-describedby='host-tun-state'

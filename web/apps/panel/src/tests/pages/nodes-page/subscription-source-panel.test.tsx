@@ -1,9 +1,10 @@
 import userEvent from '@testing-library/user-event';
 import { toast } from '@shared/components/ui/toast-manager';
-import { render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import '@/i18n';
+import { deferred } from '@/tests/deferred';
 import { TestRouter } from '@/tests/test-router';
 import { ApiRequestError } from '@/api/api-client';
 import { NodesPage } from '@/pages/nodes-page/nodes-page';
@@ -11,6 +12,7 @@ import { ApiClientProvider } from '@/api/api-client-context';
 import { createMockApiClient, testSubscriptionSources } from '@/tests/api/mock-api-client';
 
 const content = 'vless://id@hk.example:443#HK%2001\ntrojan://secret@us.example:443#US%2001';
+const emptyPreview = 'No nodes to import. Check the content or format';
 
 beforeEach(() => window.history.replaceState(null, '', '/nodes#nodes-imported'));
 afterEach(() => vi.restoreAllMocks());
@@ -65,6 +67,110 @@ describe('subscription sources', () => {
     expect(client.createSubscriptionSource).toHaveBeenLastCalledWith({ content, filter, format: 'auto', kind: 'file', name: 'Provider' });
   });
 
+  it('keeps the inputs separate and previews and saves only the selected import method', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    render(<TestRouter initialEntries={['/nodes#nodes-imported']}><ApiClientProvider client={client}><NodesPage /></ApiClientProvider></TestRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Add source' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add source' }));
+    const select = (name: string) => user.click(dialog.getByRole('radio', { name }));
+    const url = 'https://sub.example/feed';
+    const proxy = 'http://proxy.example:8080';
+    await user.type(dialog.getByLabelText('Source'), url);
+    await select('Paste');
+    await user.click(dialog.getByLabelText('Content'));
+    await user.paste(proxy);
+    // A single HTTP proxy in the text editor is content, never a URL to fetch.
+    await waitFor(() => expect(client.previewSubscriptionSource).toHaveBeenLastCalledWith(
+      { content: proxy, format: 'auto', filter: { include: [], exclude: [] } }, expect.any(AbortSignal),
+    ), { timeout: 2_000 });
+    await select('File');
+    await user.click(dialog.getByRole('button', { name: 'Save source' }));
+    expect(client.createSubscriptionSource).not.toHaveBeenCalled();
+    const upload = new File([content], 'provider.txt', { type: 'text/plain' });
+    await user.upload(dialog.getByLabelText('Choose file', { selector: 'input' }), upload);
+    expect(await dialog.findByText(upload.name)).toBeVisible();
+    await user.type(dialog.getByLabelText('Exclude'), 'US{Enter}');
+    await select('URL');
+    expect(dialog.getByLabelText('Source')).toHaveValue(url);
+    await select('Paste');
+    expect(dialog.getByLabelText('Content')).toHaveValue(proxy);
+    await select('File');
+    const filter = { include: [], exclude: ['US'] };
+    expect(await dialog.findByText(emptyPreview, {}, { timeout: 2_000 })).toBeVisible();
+    expect(client.previewSubscriptionSource).toHaveBeenLastCalledWith({ content, format: 'auto', filter }, expect.any(AbortSignal));
+    await user.click(dialog.getByRole('button', { name: 'Save source' }));
+    await waitFor(() => expect(client.createSubscriptionSource).toHaveBeenCalledWith({ content, filter, format: 'auto', kind: 'file', name: 'provider' }));
+  });
+
+  it('ignores a clipboard read that finishes after selecting another method', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    const clipboard = deferred<string>();
+    vi.spyOn(navigator.clipboard, 'readText').mockReturnValue(clipboard.promise);
+    render(<TestRouter initialEntries={['/nodes#nodes-imported']}><ApiClientProvider client={client}><NodesPage /></ApiClientProvider></TestRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Add source' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add source' }));
+    await user.click(dialog.getByRole('button', { name: 'Paste' }));
+    await user.click(dialog.getByRole('radio', { name: 'File' }));
+    await act(async () => clipboard.resolve(content));
+    expect(dialog.getByRole('radio', { name: 'File' })).toBeChecked();
+    await user.click(dialog.getByRole('radio', { name: 'Paste' }));
+    expect(dialog.getByLabelText('Content')).toHaveValue('');
+  });
+
+  it('blocks saving the previous file during a read and ignores the result after changing methods', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    render(<TestRouter initialEntries={['/nodes#nodes-imported']}><ApiClientProvider client={client}><NodesPage /></ApiClientProvider></TestRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Add source' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add source' }));
+    await user.click(dialog.getByRole('radio', { name: 'File' }));
+    const input = dialog.getByLabelText('Choose file', { selector: 'input' });
+    await user.upload(input, new File([content], 'first.txt'));
+    await dialog.findByText(emptyPreview, {}, { timeout: 2_000 });
+
+    const pending = deferred<string>();
+    const file = new File(['replacement'], 'second.txt');
+    vi.spyOn(file, 'text').mockReturnValue(pending.promise);
+    await user.upload(input, file);
+    await user.click(dialog.getByRole('button', { name: 'Save source' }));
+    expect(client.createSubscriptionSource).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('radio', { name: 'Paste' }));
+    await act(async () => pending.resolve('replacement'));
+    expect(dialog.getByRole('radio', { name: 'Paste' })).toBeChecked();
+    await user.click(dialog.getByRole('radio', { name: 'File' }));
+    expect(dialog.getByText('first.txt')).toBeVisible();
+  });
+
+  it('keeps a failed replacement separate until the previous file is explicitly restored', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    render(<TestRouter initialEntries={['/nodes#nodes-imported']}><ApiClientProvider client={client}><NodesPage /></ApiClientProvider></TestRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Add source' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add source' }));
+    await user.click(dialog.getByRole('radio', { name: 'File' }));
+    const input = dialog.getByLabelText('Choose file', { selector: 'input' });
+    await user.upload(input, new File([content], 'first.txt'));
+    await dialog.findByText(emptyPreview, {}, { timeout: 2_000 });
+    const broken = new File([], 'broken.txt');
+    vi.spyOn(broken, 'text').mockRejectedValue(new Error('Read failed'));
+    await user.upload(input, broken);
+    expect(await dialog.findByText(/broken\.txt.*first\.txt/)).toBeVisible();
+    expect(dialog.queryByText(emptyPreview)).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('radio', { name: 'Paste' }));
+    expect(dialog.queryByText(/broken\.txt/)).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('radio', { name: 'File' }));
+    const save = dialog.getByRole('button', { name: 'Save source' });
+    expect(save).toBeDisabled();
+    await user.type(dialog.getByLabelText('Name'), 'Files{Enter}');
+    expect(client.createSubscriptionSource).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Keep previous content' }));
+    await dialog.findByText(emptyPreview, {}, { timeout: 2_000 });
+    await user.click(save);
+    await waitFor(() => expect(client.createSubscriptionSource).toHaveBeenCalledWith(expect.objectContaining({ name: 'Files', content })));
+  });
+
   it('saves a file source\'s settings and new content together at the version it was read', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();
@@ -75,6 +181,10 @@ describe('subscription sources', () => {
     const dialog = await screen.findByRole('dialog', { name: source.name });
     await user.clear(within(dialog).getByLabelText('Name'));
     await user.type(within(dialog).getByLabelText('Name'), 'Renamed');
+    const large = new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'large.txt');
+    fireEvent.drop(within(dialog).getByLabelText('Content'), { dataTransfer: { files: [large] } });
+    expect(await within(dialog).findByText(/large\.txt.*4 MiB.*Current content/)).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Save source' })).toBeDisabled();
     await user.click(within(dialog).getByLabelText('Content'));
     await user.paste(content);
     // The pasted text can be read back before it is saved.
@@ -82,7 +192,7 @@ describe('subscription sources', () => {
     expect(await screen.findByText('trojan://secret@us.example:443#US%2001')).toBeVisible();
     await user.keyboard('{Escape}');
     // New content is read before it is saved.
-    expect(await within(dialog).findByText('0 of 0 nodes kept', {}, { timeout: 2_000 })).toBeVisible();
+    expect(await within(dialog).findByText(emptyPreview, {}, { timeout: 2_000 })).toBeVisible();
     await user.click(within(dialog).getByRole('button', { name: 'Save source' }));
     await waitFor(() => expect(client.updateSubscriptionSource).toHaveBeenCalledWith(
       source.id, { content, filter: source.filter, format: 'auto', name: 'Renamed' }, source.updated_at,
@@ -107,10 +217,11 @@ describe('subscription sources', () => {
     await user.paste(url);
     expect(within(dialog).getByLabelText('Name')).toHaveAttribute('placeholder', 'example.com');
     expect(await within(dialog).findByText('The link answered HTTP 404', {}, { timeout: 2_000 })).toBeVisible();
-    // What cannot be read is not sent to be saved.
+    // The preview already gives the reason. A failed read needs no second message.
     const feedback = vi.spyOn(toast, 'add');
+    expect(within(dialog).getByRole('button', { name: 'Save source' })).toBeDisabled();
     await user.click(within(dialog).getByRole('button', { name: 'Save source' }));
-    expect(feedback).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'The source cannot be read; fix what the nodes line says first', type: 'error' }));
+    expect(feedback).not.toHaveBeenCalled();
     expect(client.createSubscriptionSource).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
     expect(await within(dialog).findByText('1 of 1 nodes kept', {}, { timeout: 2_000 })).toBeVisible();
@@ -118,6 +229,40 @@ describe('subscription sources', () => {
     await waitFor(() => expect(client.createSubscriptionSource).toHaveBeenCalledWith({
       filter: { exclude: [], include: [] }, format: 'auto', kind: 'url', name: 'example.com', refresh_minutes: 360, url,
     }));
+  });
+
+  it('moves a failed HTTP link to Paste only on request and protects a different draft', async () => {
+    const user = userEvent.setup();
+    const proxy = 'http://127.0.0.1:1080#A';
+    const client = createMockApiClient({
+      listSubscriptionSources: vi.fn().mockResolvedValue({ items: [{ ...testSubscriptionSources[0], name: 'Pasted source' }] }),
+      previewSubscriptionSource: vi.fn().mockImplementation(async input => {
+        if (input.url) throw new ApiRequestError('Rejected', { code: 'subscription_source_url_rejected', fields: { reason: 'invalid_url' }, status: 422 });
+        return { items: [{ location: 'line 1', name: 'A', protocol: 'http', kept: false }] };
+      }),
+    });
+    render(<TestRouter initialEntries={['/nodes#nodes-imported']}><ApiClientProvider client={client}><NodesPage /></ApiClientProvider></TestRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Add source' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add source' }));
+    await user.click(dialog.getByRole('radio', { name: 'Paste' }));
+    await user.type(dialog.getByLabelText('Content'), 'draft');
+    await user.click(dialog.getByRole('radio', { name: 'URL' }));
+    await user.click(dialog.getByLabelText('Source'));
+    await user.paste(proxy);
+    const convert = await dialog.findByRole('button', { name: 'Parse as node content' }, { timeout: 2_000 });
+    await user.click(convert);
+    const confirm = await screen.findByRole('alertdialog');
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(dialog.getByLabelText('Source')).toHaveValue(proxy);
+    await user.click(convert);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Replace content' }));
+    expect(dialog.getByLabelText('Content')).toHaveValue(proxy);
+    expect(await dialog.findByText('All nodes excluded (1). Check the filters', {}, { timeout: 2_000 })).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'View' }));
+    expect(await screen.findByText('excluded')).toBeVisible();
+    await user.keyboard('{Escape}');
+    await user.click(dialog.getByRole('button', { name: 'Save source' }));
+    await waitFor(() => expect(client.createSubscriptionSource).toHaveBeenCalledWith(expect.objectContaining({ content: proxy, kind: 'file', name: 'Pasted source 2' })));
   });
 
   it('offers the format list when the content\'s format is not recognized', async () => {
@@ -151,7 +296,7 @@ describe('subscription sources', () => {
     // A pattern keeps its spaces; a space elsewhere ends a rule.
     await user.type(include, 'HK /HK 0[[/ ');
     await waitFor(() => expect(client.previewSubscriptionSource).toHaveBeenLastCalledWith(
-      { filter: { include: ['HK', '/HK 0[/'], exclude: [] }, format: 'auto', source_id: testSubscriptionSources[0].id }, expect.any(AbortSignal),
+      { filter: { include: ['HK', '/HK 0[/'], exclude: [] }, source_id: testSubscriptionSources[0].id }, expect.any(AbortSignal),
     ), { timeout: 2_000 });
     expect(await within(dialog).findByText('/HK 0[/ in Include is not a valid regular expression')).toBeVisible();
     expect(include).toHaveAttribute('aria-invalid', 'true');

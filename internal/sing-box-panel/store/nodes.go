@@ -51,8 +51,9 @@ type Node struct {
 type NodeSettings struct {
 	// PublicHost is the host subscriptions publish for the node's inbounds;
 	// empty uses the public IP the node reports.
-	PublicHost string
-	Traffic    NodeTrafficSettings
+	PublicHost  string
+	PublicPorts map[int]int
+	Traffic     NodeTrafficSettings
 	// Tags are sorted and distinct.
 	Tags []string
 	// Revision increases with every saved change.
@@ -114,7 +115,7 @@ type NodeSession struct {
 const nodeColumns = `id, name, created_at, public_key, enrolled_at,
 	hostname, os, arch, build_version, protocol_minor, last_seen_at, session_id,
 	instance_id, state_report, reported_at,
-	traffic_quota_gib, traffic_period_months, traffic_reset_day, public_host, tags, settings_revision,
+	traffic_quota_gib, traffic_period_months, traffic_reset_day, public_host, public_ports, tags, settings_revision,
 	applied_bundle_id, applied_revision_id, applied_config_sha256, applied_core_version, reported_public_ip`
 
 // PanelID returns the panel's stable identity, recording candidate the first
@@ -240,6 +241,19 @@ func (s *Store) SaveNodeSettings(ctx context.Context, id string, expectedRevisio
 	if err != nil {
 		return Node{}, fmt.Errorf("%w: %v", ErrNodeSettingsInvalid, err)
 	}
+	var publicPorts any
+	if value.PublicPorts != nil {
+		for local, public := range value.PublicPorts {
+			if local < 1 || local > 65535 || public < 1 || public > 65535 {
+				return Node{}, fmt.Errorf("%w: the local and published ports must be between 1 and 65535", ErrNodeSettingsInvalid)
+			}
+		}
+		encoded, err := json.Marshal(value.PublicPorts)
+		if err != nil {
+			return Node{}, err
+		}
+		publicPorts = string(encoded)
+	}
 	tags, err := NormalizeNodeTags(value.Tags)
 	if err != nil {
 		return Node{}, fmt.Errorf("%w: %v", ErrNodeSettingsInvalid, err)
@@ -253,9 +267,9 @@ func (s *Store) SaveNodeSettings(ctx context.Context, id string, expectedRevisio
 		quota = *traffic.QuotaGiB
 	}
 	node, err := scanNodeResult(s.db.QueryRowContext(ctx, `UPDATE nodes SET traffic_quota_gib = ?, traffic_period_months = ?,
-		traffic_reset_day = ?, public_host = ?, tags = ?, settings_revision = settings_revision + 1
+		traffic_reset_day = ?, public_host = ?, public_ports = coalesce(?, public_ports), tags = ?, settings_revision = settings_revision + 1
 		WHERE id = ? AND settings_revision = ? RETURNING `+nodeColumns,
-		quota, traffic.PeriodMonths, traffic.ResetDay, host, string(encodedTags), id, expectedRevision))
+		quota, traffic.PeriodMonths, traffic.ResetDay, host, publicPorts, string(encodedTags), id, expectedRevision))
 	if errors.Is(err, ErrNodeNotFound) {
 		if _, lookupErr := s.Node(ctx, id); lookupErr == nil {
 			return Node{}, ErrNodeSettingsConflict
@@ -471,17 +485,20 @@ func scanNode(row rowScanner) (Node, error) {
 	var lastSeenAt, sessionID, instanceID, reportedAt sql.NullString
 	var appliedID, appliedRevision, appliedSHA256, appliedVersion sql.NullString
 	var quota sql.NullInt64
-	var tags string
+	var tags, ports string
 	settings := &node.Settings
 	if err := row.Scan(&node.ID, &node.Name, &createdAt, &node.PublicKey, &enrolledAt,
 		&node.Hostname, &node.OS, &node.Arch, &node.BuildVersion, &node.ProtocolMinor, &lastSeenAt, &sessionID,
 		&instanceID, &node.StateReport, &reportedAt,
-		&quota, &settings.Traffic.PeriodMonths, &settings.Traffic.ResetDay, &settings.PublicHost, &tags, &settings.Revision,
+		&quota, &settings.Traffic.PeriodMonths, &settings.Traffic.ResetDay, &settings.PublicHost, &ports, &tags, &settings.Revision,
 		&appliedID, &appliedRevision, &appliedSHA256, &appliedVersion, &node.Report.PublicIP); err != nil {
 		return Node{}, err
 	}
 	if quota.Valid {
 		settings.Traffic.QuotaGiB = &quota.Int64
+	}
+	if err := json.Unmarshal([]byte(ports), &settings.PublicPorts); err != nil {
+		return Node{}, fmt.Errorf("decode public ports: %w", err)
 	}
 	if err := json.Unmarshal([]byte(tags), &settings.Tags); err != nil {
 		return Node{}, fmt.Errorf("decode node tags: %w", err)

@@ -25,6 +25,8 @@ func ClassifyOperationFailure(err error) (string, string, bool) {
 		cause   error
 		message string
 	}{
+		{"network_port_unavailable", coreruntime.ErrNetworkPortUnavailable, "The new network listener cannot bind its TCP or UDP port. Check port use and binding privileges."},
+		{"network_probe_failed", coreruntime.ErrNetworkProbe, "A managed peer did not answer a fresh authenticated request. The running configuration was kept."},
 		{"core_check_failed", coreruntime.ErrCheckFailed, "The core rejected the startup configuration."},
 		{"core_schema_unavailable", ErrCoreSchemaUnavailable, "The core's release line does not print its configuration schema."},
 		{"core_schema_failed", ErrCoreSchemaFailed, "The core did not print its configuration schema within the node's limits."},

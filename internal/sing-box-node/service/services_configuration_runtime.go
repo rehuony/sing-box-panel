@@ -11,7 +11,7 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/store"
 )
 
-func (services *runtimeServices) checkConfigurationForIntent(ctx context.Context, intent store.RuntimeIntent, control runtimeExecutionGuard) (store.RuntimeIntent, error) {
+func (services *runtimeServices) checkConfigurationForIntent(ctx context.Context, intent store.RuntimeIntent, control runtimeExecutionGuard, verifyNetwork bool) (store.RuntimeIntent, error) {
 	if err := control.SafePoint(ctx); err != nil {
 		return store.RuntimeIntent{}, err
 	}
@@ -33,6 +33,14 @@ func (services *runtimeServices) checkConfigurationForIntent(ctx context.Context
 	}
 	if checkErr != nil {
 		return store.RuntimeIntent{}, checkErr
+	}
+	if verifyNetwork && !intent.SelectOnly {
+		if err := services.verifyNetwork(ctx, material.Bundle); err != nil {
+			return store.RuntimeIntent{}, err
+		}
+		if err := control.SafePoint(ctx); err != nil {
+			return store.RuntimeIntent{}, err
+		}
 	}
 	// Monitoring capability follows the actual saved configuration. Nothing is
 	// injected into the user's file to make the monitoring endpoint exist.

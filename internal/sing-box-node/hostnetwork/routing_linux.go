@@ -117,7 +117,20 @@ func reserved(priority int) bool {
 	return priority == 1 || priority >= Rule && priority <= Rule+10 || priority == Fallback
 }
 
+// New TUN interfaces inherit the default IPv6 setting. Refuse a dual-stack
+// trial before stopping a working core instead of silently bypassing IPv6.
+func checkTunIPv6() error {
+	value, err := os.ReadFile("/proc/sys/net/ipv6/conf/default/disable_ipv6")
+	if err != nil || strings.TrimSpace(string(value)) != "0" {
+		return errors.New("host networking requires IPv6 on new interfaces (net.ipv6.conf.default.disable_ipv6=0)")
+	}
+	return nil
+}
+
 func preflight(ctx context.Context) error {
+	if err := checkTunIPv6(); err != nil {
+		return err
+	}
 	if _, err := net.InterfaceByName(Interface); err == nil {
 		return errors.New("sbp-tun0 already exists")
 	}

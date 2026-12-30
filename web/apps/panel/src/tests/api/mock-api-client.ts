@@ -182,6 +182,8 @@ export const testNetwork: Network = {
   links: [],
   inbounds: [],
   eligible_nodes: [testNode.id],
+  client_entries: [testNode.id],
+  paused_nodes: [],
   pending: {},
   syncing: false,
   sync_failed: false,
@@ -426,8 +428,10 @@ export function createMockApiClient(overrides: Partial<ApiClient> = {}): Mocked<
     traceNetworkLink: vi.fn<ApiClient['traceNetworkLink']>().mockResolvedValue({ address: '', host: '', hops: [], node_id: '', reached: false }),
     getNetworkProbeHistory: vi.fn<ApiClient['getNetworkProbeHistory']>().mockResolvedValue({ bucket_seconds: 300, items: [] }),
     traceNetwork: vi.fn<ApiClient['traceNetwork']>().mockRejectedValue(new Error('not traced')),
+    resumeNetwork: vi.fn<ApiClient['resumeNetwork']>().mockResolvedValue(undefined),
     updateNetworkInbound: vi.fn<ApiClient['updateNetworkInbound']>().mockImplementation(async (nodeID, input) => ({
-      node_id: nodeID, host: '', in_use: true, ...input,
+      node_id: nodeID, host: '', in_use: true, protocol: 'vless', server_name: 'handshake.example',
+      advertised_host: '', advertised_port: 0, ...input,
     })),
     getSubscriptionProfile: vi.fn<ApiClient['getSubscriptionProfile']>().mockResolvedValue(testSubscriptionProfile),
     saveSubscriptionProfile: vi.fn<ApiClient['saveSubscriptionProfile']>().mockImplementation(async input => ({

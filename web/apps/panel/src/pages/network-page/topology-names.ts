@@ -45,6 +45,7 @@ export function usePlaceMeta() {
     if (place.kind === 'group') return t(`network.topology.mode.${place.group!.mode}`);
     const node = model.nodes.get(place.id);
     if (place.kind === 'fleet' && !node?.online) return t('network.legend.offline');
+    if (place.relayOnly) return t('network.topology.relayOnly');
     if (place.kind === 'imported') return cityOf(node?.place, i18n.language) || (place.protocol ?? '');
     return cityOf(node?.place, i18n.language);
   };

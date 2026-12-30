@@ -25,3 +25,5 @@ func inspectNetwork(context.Context) (*reservation, error) { return nil, errors.
 func cleanNetwork(context.Context, *reservation) error     { return errors.ErrUnsupported }
 func verifyNetwork(context.Context, *reservation) error    { return errors.ErrUnsupported }
 func directSocket(string, string, syscall.RawConn) error   { return nil }
+
+func checkTunIPv6() error { return errors.ErrUnsupported }

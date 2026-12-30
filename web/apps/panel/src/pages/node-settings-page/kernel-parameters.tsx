@@ -56,7 +56,7 @@ export function KernelParameters({ parameters, edits, update, disabled, invalid 
   return (
     <>
       <FileToolbar
-        toolsClassName='sm:-me-2 max-sm:me-1 @max-[21rem]:basis-auto @max-[27rem]:pointer-coarse:basis-auto'
+        toolsClassName='sm:-me-2 max-sm:me-1'
         tools={(
           <>
             <IconAction

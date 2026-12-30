@@ -65,6 +65,7 @@ export function LinkEnd({ link }: { link: NetLink }) {
   if (!reading) return <span className={faint}>—</span>;
   const color = reading.stale ? faint : warning;
   if (reading.roundTripMs === undefined) return <span className={color}>{t('network.panel.unreachable')}</span>;
+  if (reading.proxyTCP === false || reading.proxyUDP === false) return <span className={color}>{t('network.panel.proxyFailed')}</span>;
   const loss = lossOf(link);
   return (
     <>
@@ -80,10 +81,30 @@ export function LinkEnd({ link }: { link: NetLink }) {
  * what it carries. One with no way there leaves it to its state.
  */
 export function LinkHeadline({ link }: { link: NetLink }) {
+  const { t } = useTranslation();
+  const { reading } = link;
+  if (link.offline || link.problem || link.preview) return null;
+  return (
+    <>
+      <LinkMetrics link={link} />
+      {link.protocol && (
+        <div className='flex flex-wrap gap-x-4 gap-y-1 px-4 pb-2 text-xs text-muted-foreground'>
+          {([['TCP', reading?.proxyTCP], ['UDP', reading?.proxyUDP]] as const).map(([label, passed]) => (
+            <span className={cn(reading?.stale ? faint : passed === false && warning)} key={label}>
+              {label}
+              {' '}
+              {reading?.stale || passed === undefined ? t('network.panel.untested') : t(passed ? 'network.panel.passed' : 'network.panel.failed')}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function LinkMetrics({ link }: { link: NetLink }) {
   const { i18n, t } = useTranslation();
-  const { offline, problem, reading } = link;
-  if (offline || problem || link.preview) return null;
-  const { rate } = link;
+  const { rate, reading } = link;
   if (reading?.roundTripMs === undefined) {
     if (!rate) return null;
     return (

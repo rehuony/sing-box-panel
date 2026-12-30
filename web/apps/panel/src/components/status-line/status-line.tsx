@@ -35,6 +35,7 @@ import { useFleetView } from '@/stores/fleet-view.store';
 import { compactVersion } from '@/utils/compact-version';
 import { usePanelUpdate } from '@/hooks/use-panel-update';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
+import { usePanelRestart } from '@/stores/panel-restart.store';
 import { useCommandSession } from '@/stores/command-session.store';
 import { useFleetStreamState } from '@/components/app-shell/use-fleet-stream';
 import {
@@ -52,7 +53,7 @@ import type { ShellScopeState } from './use-shell-scope';
 import { CommandBox } from './command-box';
 import { useSignOut } from './use-sign-out';
 import { BatchActions } from './batch-actions';
-import { ReadoutSlot, RestartPanelAction, RestartPanelDialog, RestartPanelMenuItem } from './restart-panel';
+import { RestartPanelAction, RestartPanelDialog, RestartPanelMenuItem } from './restart-panel';
 
 const windowIcons: Record<NodeWindow | PanelWindow, LucideIcon> = {
   configuration: FileJson,
@@ -191,36 +192,23 @@ function Windows({ shell }: { shell: ShellScopeState }) {
   );
 }
 
-/** How much of the fleet is online, and whether the stream that keeps it current is down. */
-function FleetReadout({ items }: { items: readonly NodeStatus[] }) {
+/** A panel restart interrupts the stream, so report the restart alone while it runs. */
+function PanelStatus() {
   const { t } = useTranslation();
+  const restarting = usePanelRestart(state => state.restarting);
   const down = useFleetStreamState(state => state.down);
-  const online = items.filter(item => item.node.state === 'online').length;
-  const total = items.length;
-  // While the stream is down the dot alone says so, as a warning ring; its reason is in the tooltip and the name.
-  let tone = 'bg-[var(--color-text-faint)]';
-  if (down) tone = 'border-2 border-[var(--color-warning)]';
-  else if (total > 0 && online === total) tone = 'bg-[var(--color-success)]';
-  else if (online > 0) tone = 'bg-[var(--color-warning)]';
-  const label = [t('shell.readout.label', { online, total }), down ? t('shell.readout.stale') : null].filter(Boolean).join('. ');
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<Link aria-label={label} className='inline-flex h-(--control-height-xs) flex-none items-center gap-2 rounded-[var(--radius-control)] px-2 whitespace-nowrap tabular-nums outline-none hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]' to='/nodes' />}
-      >
-        <span aria-hidden='true' className={cn('size-2 rounded-full', tone)} />
-        <span aria-hidden='true'>{t('shell.readout.online', { online, total })}</span>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
+  if (restarting) {
+    return (
+      <span className='inline-flex flex-none items-center gap-2 px-2 whitespace-nowrap text-muted-foreground' role='status'>
+        <Spinner aria-hidden='true' className='size-3.5' />
+        {t('shell.restart.running')}
+      </span>
+    );
+  }
+  return down ? <span className='flex-none px-2 whitespace-nowrap text-[var(--color-warning-text)]' role='status'>{t('shell.bar.fleetStale')}</span> : null;
 }
 
-/**
- * The panel's own update, where the line has room for it: a newer release to
- * install, an update under way, or a restart it waits for. It sits left of the
- * readout, in the line's free space, so nothing else moves when it appears.
- */
+/** The panel's available update, progress or pending restart. */
 function PanelUpdateHint() {
   const { t } = useTranslation();
   const update = usePanelUpdate().data;
@@ -324,7 +312,7 @@ function useSelection({ items, scope }: ShellScopeState): NodeStatus[] | null {
   return items.filter(item => selected.has(item.node.id));
 }
 
-/** The desktop line: command action, scope, windows, then the fleet readout and the session's and panel's actions. */
+/** The desktop line: command action, scope, windows, then the session's and panel's actions. */
 function DesktopLine({ commandId, shell }: { commandId: string; shell: ShellScopeState }) {
   const { cycleTheme, preference } = useTheme();
   const selection = useSelection(shell);
@@ -343,8 +331,7 @@ function DesktopLine({ commandId, shell }: { commandId: string; shell: ShellScop
           )}
       <span className='flex-1' />
       <PanelUpdateHint />
-      <ReadoutSlot><FleetReadout items={shell.items} /></ReadoutSlot>
-      <Divider />
+      <PanelStatus />
       <ThemeCycleButton onCycle={cycleTheme} preference={preference} size='icon-xs' />
       <LanguageMenu size='icon-xs' />
       <RestartPanelAction />

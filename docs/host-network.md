@@ -24,6 +24,13 @@ are independent changes. Apply and check one at a time.
 Start sing-box 1.13.19 or later with an applied configuration. The node needs
 `/dev/net/tun`, `CAP_NET_ADMIN`, `ip` from iproute2, and `nft` from nftables.
 The installer does not install packages or load kernel modules.
+The managed TUN uses both IPv4 and IPv6. New interfaces must allow IPv6
+(`net.ipv6.conf.default.disable_ipv6=0`). The preflight refuses a disabled
+or unavailable IPv6 stack before replacing the running process. A public
+IPv6 address is optional. Ordinary IPv4 node links can operate without TUN.
+The agent uses dedicated routing marks for control sockets, DNS and peer
+checks. Other processes sharing this network namespace, including a
+co-located panel, can follow the host routing policy.
 
 1. Enable **Route host traffic**. The node checks the interface, marks, routes
    and nftables, builds a temporary configuration and asks the installed core

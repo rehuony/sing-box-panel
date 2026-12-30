@@ -58,7 +58,19 @@ func (failure *NodeUpdateFailure) Error() string {
 // commandMinor is the lowest protocol minor version that supports the
 // command's current behavior. Other commands work from minor version 0.
 func commandMinor(body nodeapi.CommandBody) uint32 {
-	switch body.(type) {
+	switch command := body.(type) {
+	case *nodeapi.Command_RestartRuntime:
+		if command.RestartRuntime.GetConfiguration().GetVerifyNetwork() {
+			return 7
+		}
+	case *nodeapi.Command_StartRuntime:
+		if command.StartRuntime.GetConfiguration().GetVerifyNetwork() {
+			return 7
+		}
+	case *nodeapi.Command_EnableCore:
+		if command.EnableCore.GetConfiguration().GetVerifyNetwork() {
+			return 7
+		}
 	case *nodeapi.Command_UpdateNode:
 		return 1
 	case *nodeapi.Command_GetCoreSchema:

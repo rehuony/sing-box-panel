@@ -1,131 +1,235 @@
-import { useState } from 'react';
+import { arrayMove } from '@dnd-kit/sortable';
 import { useTranslation } from 'react-i18next';
+import { useMemo, useRef, useState } from 'react';
 import { toast } from '@shared/components/ui/toast-manager';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import type { RuleLine, Rules, RuleSet } from '@/api/api-client';
+import type { Rules, RuleSet, RulesSave } from '@/api/api-client';
 
+import { queries } from '@/api/queries';
 import { ApiRequestError } from '@/api/api-client';
 import { useApiClient } from '@/api/api-client-context';
 import { toastFailure } from '@/components/error-notice';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 
-import { lineKey } from './rule-lines';
+import { sameLines } from './rule-lines';
 
-/** A set of the draft; key stays the same while it is edited, and a new set has no id yet. */
+/** New sets have a local key until the server assigns their ID. */
 export interface DraftSet extends RuleSet {
   key: string;
+  editing?: boolean;
+  removed?: boolean;
 }
 
-interface Draft {
-  /** The version the draft saves over. */
-  base: string;
-  sets: DraftSet[];
-}
-
-function fromSaved(rules: Rules): Draft {
-  return { sets: rules.sets.map(set => ({ ...set, key: set.id })), base: rules.updated_at };
-}
-
-export function sameLines(a: readonly RuleLine[], b: readonly RuleLine[]): boolean {
-  return a.length === b.length && a.every((line, index) => lineKey(line) === lineKey(b[index]!));
+interface Edit {
+  value: DraftSet;
+  /** Detect a change to this set even if a background read already advanced the list version. */
+  original?: RuleSet;
+  textInvalid?: boolean;
 }
 
 function sameSet(a: RuleSet, b: RuleSet): boolean {
   return a.name === b.name && a.icon === b.icon && sameLines(a.lines, b.lines);
 }
 
-/** Sets added, changed or removed, and one for a new order. */
-function countChanges(draft: Draft, saved: Rules): number {
-  const byID = new Map(saved.sets.map(set => [set.id, set]));
-  let count = draft.sets.filter((set) => {
-    const before = byID.get(set.id);
-    return !before || !sameSet(set, before);
-  }).length;
-  const kept = new Set(draft.sets.map(set => set.id));
-  count += saved.sets.filter(set => !kept.has(set.id)).length;
-  const order = draft.sets.filter(set => byID.has(set.id)).map(set => set.id);
-  const savedOrder = saved.sets.filter(set => kept.has(set.id)).map(set => set.id);
-  if (order.some((id, index) => id !== savedOrder[index])) count += 1;
-  return count;
+/** Only reorder persisted rows. A local key has no place in a PUT until its own save. */
+function ordered(sets: RuleSet[], keys: readonly string[]) {
+  const positions = new Map(keys.map((key, index) => [key, index]));
+  return [...sets].sort((a, b) => (positions.get(a.id) ?? keys.length) - (positions.get(b.id) ?? keys.length));
 }
 
-/**
- * The rule sets as they are edited, in one draft saved as a whole at the
- * version it started from. Leaving with
- * changes asks first. A save over a list changed elsewhere keeps the draft,
- * so saving again replaces what changed.
- */
 export function useRulesDraft(saved: Rules | undefined) {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const current = draft ?? (saved ? fromSaved(saved) : null);
-  const changes = draft && saved ? countChanges(draft, saved) : 0;
+  const [edits, setEdits] = useState(() => new Map<string, Edit>());
+  // The visible slots of new sets survive a save, a reorder and its rollback.
+  const [layout, setLayout] = useState<string[]>([]);
+  const orderRef = useRef<{ confirmed: string[]; pending: string[] } | null>(null);
 
-  const save = useMutation({
-    mutationFn: (next: Draft) => client.saveRules({
-      sets: next.sets.map(({ icon, id, lines, name }) => ({ ...(id ? { id } : {}), icon, lines, name })),
-    }, next.base),
-    onSuccess: (rules) => {
-      cache.setQueryData(['rules'], rules);
-      // Saving drops removed sets from the routing.
-      void cache.invalidateQueries({ queryKey: ['routing'] });
-      setDraft(null);
-      toast.add({ title: t('rules.saved'), type: 'success' });
+  async function write(sets: RulesSave['sets'], version: string) {
+    const result = await client.saveRules({ sets }, version);
+    await cache.cancelQueries({ queryKey: ['rules'], exact: true });
+    cache.setQueryData(['rules'], result);
+    return result;
+  }
+
+  const order = useMutation({
+    mutationFn: async (base: Rules) => {
+      // While a request is in flight keep only the most recent drop. Its
+      // content and If-Match come from the preceding successful response.
+      const queue = orderRef.current!;
+      let current = base;
+      while (queue.pending !== queue.confirmed) {
+        const keys = queue.pending;
+        current = await write(ordered(current.sets, keys), current.updated_at);
+        queue.confirmed = keys;
+      }
+      orderRef.current = null;
     },
     onError: async (error) => {
+      const { confirmed, pending } = orderRef.current!;
+      orderRef.current = null;
+      // Restore local slots too, unless the user inserted or removed a draft while waiting.
+      setLayout(keys => keys === pending ? confirmed : keys);
+      if (error instanceof ApiRequestError && error.status === 412) {
+        toast.add({ title: t('rules.orderStale'), type: 'warning' });
+      } else {
+        toastFailure(t('rules.orderFailed'), error);
+      }
+      await cache.invalidateQueries({ queryKey: ['rules'], exact: true });
+    },
+  });
+
+  const sets = useMemo(() => {
+    if (!saved) return [];
+    const persisted = order.isPending ? ordered(saved.sets, layout) : saved.sets;
+    const rows = persisted.map(set => edits.get(set.id)?.value ?? { ...set, key: set.id });
+    const ids = new Set(persisted.map(set => set.id));
+    // A draft removed by another editor stays available for copying or reverting.
+    const local = [...edits.values()].filter(edit => !ids.has(edit.value.key));
+    const positions = new Map(layout.map((key, index) => [key, index]));
+    const at = (edit: Edit) => positions.get(edit.value.key) ?? layout.length;
+    for (const edit of local.sort((a, b) => at(a) - at(b))) {
+      rows.splice(at(edit), 0, edit.value);
+    }
+    return rows;
+  }, [saved, edits, layout, order.isPending]);
+
+  function forget(key: string, replacement: string | null) {
+    setEdits((before) => {
+      const next = new Map(before);
+      next.delete(key);
+      return next;
+    });
+    if (replacement === null) setLayout(keys => keys.filter(each => each !== key));
+    else if (replacement !== key) setLayout(keys => keys.map(each => each === key ? replacement : each));
+  }
+
+  function updateSet(set: DraftSet, patch: Partial<DraftSet>, invalid?: boolean) {
+    setEdits((before) => {
+      const edit = before.get(set.key);
+      const value = { ...(edit?.value ?? set), ...patch };
+      const original = edit?.original ?? saved?.sets.find(each => each.id === set.id);
+      const textInvalid = invalid ?? edit?.textInvalid;
+      const next = new Map(before);
+      if (original && !textInvalid && !value.editing && !value.removed && sameSet(value, original)) {
+        next.delete(set.key);
+      } else {
+        next.set(set.key, { value, original, textInvalid });
+      }
+      return next;
+    });
+  }
+
+  function addSets(added: DraftSet[], after?: string) {
+    const keys = sets.map(set => set.key);
+    keys.splice(after ? keys.indexOf(after) + 1 : keys.length, 0, ...added.map(set => set.key));
+    setLayout(keys);
+    setEdits((before) => {
+      const next = new Map(before);
+      for (const value of added) next.set(value.key, { value });
+      return next;
+    });
+  }
+
+  function acknowledge(key: string, original: RuleSet) {
+    setEdits((before) => {
+      const edit = before.get(key);
+      return edit ? new Map(before).set(key, { ...edit, original }) : before;
+    });
+  }
+
+  const save = useMutation({
+    mutationFn: ({ input, version }: { input: RulesSave['sets']; key: string; version: string }) => write(input, version),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ['routing'] });
+    },
+    onError: async (error, { key }) => {
       if (error instanceof ApiRequestError && error.status === 412) {
         toast.add({ title: t('rules.stale'), type: 'warning' });
-        const latest = await cache.fetchQuery({ queryKey: ['rules'], queryFn: () => client.getRules(), staleTime: 0 }).catch(() => null);
-        if (latest) setDraft(value => value && { ...value, base: latest.updated_at });
+        try {
+          const latest = await cache.fetchQuery({ ...queries.rules(client), staleTime: 0 });
+          const original = latest.sets.find(each => each.id === key);
+          if (original) acknowledge(key, original);
+        } catch (readError) {
+          toastFailure(t('rules.loadFailed'), readError);
+        }
         return;
       }
       toastFailure(t('rules.saveFailed'), error);
     },
   });
 
-  function discard() {
-    setDraft(null);
-  }
-  useUnsavedChanges(changes > 0, discard, save.isPending);
-
-  function edit(change: (value: Draft) => Draft) {
-    setDraft((value) => {
-      const base = value ?? (saved ? fromSaved(saved) : null);
-      if (!base) return null;
-      const next = change(base);
-      // A draft back where it started follows the saved list again.
-      return saved && next.base === saved.updated_at && countChanges(next, saved) === 0 ? null : next;
+  function saveSet(set: DraftSet, onSaved: (id: string | null) => void) {
+    const edit = edits.get(set.key);
+    if (!saved || !edit || save.isPending || order.isPending || edit.textInvalid || set.editing) return;
+    const input: RulesSave['sets'] = [...saved.sets];
+    const { icon, id, lines, name } = set;
+    let index = input.findIndex(each => each.id === id);
+    if (id) {
+      const current = saved.sets[index];
+      if (!current) {
+        toast.add({ title: t('rules.missing'), type: 'warning' });
+        return;
+      }
+      if (edit.original && !sameSet(current, edit.original)) {
+        acknowledge(set.key, current);
+        toast.add({ title: t('rules.stale'), type: 'warning' });
+        return;
+      }
+      if (set.removed) input.splice(index, 1);
+      else input[index] = { id, icon, lines, name };
+    } else {
+      const before = new Set(sets.slice(0, sets.findIndex(each => each.key === set.key)).map(each => each.id));
+      index = saved.sets.filter(each => before.has(each.id)).length;
+      input.splice(index, 0, { icon, lines, name });
+    }
+    save.mutate({ input, version: saved.updated_at, key: set.key }, {
+      onSuccess: (result) => {
+        const key = set.removed ? null : result.sets[index]!.id;
+        forget(set.key, key);
+        onSaved(key);
+      },
     });
   }
 
+  function moveSet(from: string, to: string) {
+    if (!saved || save.isPending || from === to) return;
+    if (order.isPending && !orderRef.current) return; // Reloading after a failed write.
+    const keys = sets.map(set => set.key);
+    const start = keys.indexOf(from);
+    const end = keys.indexOf(to);
+    if (start < 0 || end < 0) return;
+    const next = arrayMove(keys, start, end);
+    setLayout(next);
+    const ids = new Set(saved.sets.map(set => set.id));
+    const persisted = next.filter(key => ids.has(key));
+    if (keys.filter(key => ids.has(key)).every((key, i) => key === persisted[i])) return;
+    if (orderRef.current) {
+      orderRef.current.pending = next;
+    } else {
+      orderRef.current = { confirmed: keys, pending: next };
+      order.mutate(saved);
+    }
+  }
+
+  function discard(set: DraftSet) {
+    if (set.removed) updateSet(set, { removed: false });
+    else forget(set.key, saved?.sets.some(each => each.id === set.id) ? set.key : null);
+  }
+
+  useUnsavedChanges(edits.size > 0, () => setEdits(new Map()), save.isPending);
   return {
-    sets: current?.sets ?? [],
-    changes,
+    sets,
+    dirty: (key: string) => edits.has(key),
     saving: save.isPending,
+    sorting: order.isPending,
+    textInvalid: (key: string) => !!edits.get(key)?.textInvalid,
     discard,
-    save: () => current && changes > 0 && !save.isPending && save.mutate(current),
-    updateSet: (key: string, patch: Partial<RuleSet>) =>
-      edit(value => ({ ...value, sets: value.sets.map(set => set.key === key ? { ...set, ...patch } : set) })),
-    /** Adds sets at the end, or after the set at a key. */
-    addSets: (sets: DraftSet[], after?: string) => edit((value) => {
-      const at = after ? value.sets.findIndex(set => set.key === after) + 1 : 0;
-      const next = [...value.sets];
-      next.splice(at > 0 ? at : next.length, 0, ...sets);
-      return { ...value, sets: next };
-    }),
-    removeSet: (key: string) => edit(value => ({ ...value, sets: value.sets.filter(set => set.key !== key) })),
-    moveSet: (from: string, to: string) => edit((value) => {
-      const sets = [...value.sets];
-      const start = sets.findIndex(set => set.key === from);
-      const end = sets.findIndex(set => set.key === to);
-      if (start < 0 || end < 0) return value;
-      sets.splice(end, 0, sets.splice(start, 1)[0]!);
-      return { ...value, sets };
-    }),
+    save: saveSet,
+    updateSet,
+    addSets,
+    moveSet,
   };
 }
-
-export type RulesDraft = ReturnType<typeof useRulesDraft>;

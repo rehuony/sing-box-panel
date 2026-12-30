@@ -28,11 +28,17 @@ func stateWorld(state store.PublicSubscriptionState, sets []RuleSet) routingWorl
 	}
 	fleet := make([]string, 0, len(state.Nodes))
 	for _, node := range state.Nodes {
-		if published[node.ID] && node.AppliedRevisionID != "" && networkHost(node) != "" {
+		if node.AppliedRevisionID != "" && networkHost(node) != "" {
 			fleet = append(fleet, node.ID)
 		}
 	}
-	return newRoutingWorld(sets, fleet, imported)
+	world := newRoutingWorld(sets, fleet, imported)
+	for _, node := range state.Nodes {
+		if world.fleet[node.ID] && (!published[node.ID] || publicHost(node) == "") {
+			world.relayOnly[node.ID] = true
+		}
+	}
+	return world
 }
 
 // references describes only missing references in a saved document. In
@@ -74,7 +80,13 @@ func (document routingDocument) references(world routingWorld, nodes []store.Net
 			check(member)
 		}
 	}
-	if len(missing)+len(unavailable)+len(sets) == 0 {
+	// Losing only a published entry must not erase the original client
+	// edge on an unrelated save. The node can still relay for its peers.
+	router := newRouter(document, world)
+	entryUnavailable := slices.ContainsFunc(router.table(UnitClient).targets(), func(target string) bool {
+		return !router.clientTarget(target)
+	})
+	if !entryUnavailable && len(missing)+len(unavailable)+len(sets) == 0 {
 		return nil
 	}
 	ids := func(values map[string]bool) []string {
@@ -111,10 +123,24 @@ func (application *Service) Routing(ctx context.Context) (Routing, error) {
 // admitting new connections to them. The runtime still uses the strict world.
 func (saved routingDocument) editWorld(world routingWorld, nodes []store.NetworkNode, next routingDocument) (routingWorld, error) {
 	refs := saved.references(world, nodes)
-	if refs == nil || len(refs.Unavailable) == 0 {
+	if refs == nil {
 		return world, nil
 	}
 	previous := newRouter(saved, world)
+	// Permit a saved entry to recover, without making a relay a new
+	// client entry directly or by moving it to another group.
+	candidate := newRouter(next, world)
+	world.relayOnly = maps.Clone(world.relayOnly)
+	for _, target := range previous.table(UnitClient).targets() {
+		for _, id := range previous.members(target) {
+			if candidate.unitOf(id) == target {
+				delete(world.relayOnly, id)
+			}
+		}
+	}
+	if len(refs.Unavailable) == 0 {
+		return world, nil
+	}
 	unavailable := make(map[string]bool, len(refs.Unavailable))
 	world.fleet = maps.Clone(world.fleet)
 	for _, id := range refs.Unavailable {
@@ -150,7 +176,9 @@ func (application *Service) SaveRouting(ctx context.Context, request SaveRouting
 	if err := application.SyncPool(ctx); err != nil {
 		return Routing{}, err
 	}
-	state, err := application.database.LoadNetworkState(ctx, false)
+	application.policyMu.Lock()
+	defer application.policyMu.Unlock()
+	state, err := application.database.LoadNetworkState(ctx, true)
 	if err != nil {
 		return Routing{}, err
 	}
@@ -183,9 +211,12 @@ func (application *Service) SaveRouting(ctx context.Context, request SaveRouting
 			return Routing{}, policyError("tables", link.Problem)
 		}
 	}
-	reserved, err := application.reserveInbounds(ctx, input.targets, state.Inbounds)
+	reserved, err := application.reserveInbounds(ctx, input, state.Inbounds)
 	if err != nil {
 		return Routing{}, err
+	}
+	if err := application.preflightNetwork(ctx, newNetworkPlan(input, append(state.Inbounds, reserved...)), nil, false); err != nil {
+		return Routing{}, networkPolicyError("tables", err)
 	}
 	// Node eligibility and the pool can change without changing the
 	// routing ETag. Check cleanup against the actual write transaction.

@@ -157,21 +157,21 @@ func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nod
 				return failure(err)
 			}
 		}
-		return runtimeResult(node.StartRuntime(ctx))
+		return runtimeResult(node.StartRuntime(ctx, body.StartRuntime.GetConfiguration().GetVerifyNetwork()))
 	case *nodeapi.Command_StopRuntime:
 		return runtimeResult(node.StopRuntime(ctx))
 	case *nodeapi.Command_RestartRuntime:
 		if err := executor.receive(ctx, body.RestartRuntime.GetConfiguration()); err != nil {
 			return failure(err)
 		}
-		return runtimeResult(node.RestartRuntime(ctx))
+		return runtimeResult(node.RestartRuntime(ctx, body.RestartRuntime.GetConfiguration().GetVerifyNetwork()))
 	case *nodeapi.Command_RollbackRuntime:
 		return runtimeResult(node.RollbackRuntime(ctx, body.RollbackRuntime.GetBundleId()))
 	case *nodeapi.Command_EnableCore:
 		if err := executor.receive(ctx, body.EnableCore.GetConfiguration()); err != nil {
 			return failure(err)
 		}
-		return runtimeResult(node.EnableCore(ctx, body.EnableCore.GetArtifactId()))
+		return runtimeResult(node.EnableCore(ctx, body.EnableCore.GetArtifactId(), body.EnableCore.GetConfiguration().GetVerifyNetwork()))
 	case *nodeapi.Command_DisableCore:
 		return runtimeResult(node.DisableCore(ctx, body.DisableCore.GetArtifactId()))
 	case *nodeapi.Command_GetRuntimeStatus:

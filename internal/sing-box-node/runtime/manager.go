@@ -36,6 +36,7 @@ type Manager struct {
 }
 
 type managedProcess struct {
+	listeners      []networkListener
 	child          ChildProcess
 	output         io.Closer
 	config         *startupConfigFile

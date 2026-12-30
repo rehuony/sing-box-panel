@@ -9,16 +9,12 @@ export const shell = {
     page: '正在载入工作台…',
   },
   bar: {
+    fleetStale: '节点状态更新中断',
     label: '状态栏',
     more: '更多',
     next: '下一个节点：{{name}}',
     previous: '上一个节点：{{name}}',
     windows: '窗口',
-  },
-  readout: {
-    label: '{{total}} 个节点中 {{online}} 个在线',
-    online: '{{online}}/{{total}} 在线',
-    stale: '节点状态流已中断，这些数值可能已过时',
   },
   restart: {
     action: '重启面板',

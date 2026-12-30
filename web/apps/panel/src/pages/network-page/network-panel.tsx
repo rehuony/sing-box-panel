@@ -129,7 +129,8 @@ function LinkPanel({ link, model, network, onClose }: {
   });
   const [from, to] = [model.nodes.get(link.from)!, model.nodes.get(link.to)!];
   const inbound = network?.inbounds.find(each => each.node_id === link.to);
-  const reaches = inbound?.host ? `${inbound.host}:${inbound.port}` : undefined;
+  const host = inbound?.host.includes(':') ? `[${inbound.host}]` : inbound?.host;
+  const reaches = inbound && host ? `${host}:${inbound.advertised_port || inbound.port}` : undefined;
   return (
     <>
       <LinkHead from={from.name} link={link} model={model} onClose={onClose} to={to.name} />
@@ -142,9 +143,9 @@ function LinkPanel({ link, model, network, onClose }: {
         {/* It has its room while it is read, so nothing moves as it arrives. */}
         {history.isPending && link.reading?.roundTripMs !== undefined ? <div className='h-21' /> : null}
         <Details className='pt-2'>
-          <Detail icon={Shapes} label={t('network.panel.kind')}>{to.imported ? t('network.panel.imported') : 'VLESS Reality'}</Detail>
+          <Detail icon={Shapes} label={t('network.panel.kind')}>{to.imported ? t('network.panel.imported') : inbound?.protocol === 'shadowsocks' ? 'Shadowsocks 2022' : 'VLESS REALITY'}</Detail>
           {inbound ? <Detail copy={reaches} data={reaches !== undefined} icon={LogIn} label={t('network.panel.reaches')}>{reaches ?? '—'}</Detail> : null}
-          {inbound ? <Detail data icon={ShieldCheck} label={t('network.panel.handshake')}>{inbound.server_name}</Detail> : null}
+          {inbound?.protocol === 'vless' ? <Detail data icon={ShieldCheck} label={t('network.panel.handshake')}>{inbound.server_name}</Detail> : null}
         </Details>
         {from.online && !link.preview && (
           <LinkRoute back={to.online && !to.imported} entry={link.from} exit={link.to} />

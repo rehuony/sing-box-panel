@@ -15,6 +15,9 @@ export function describeRequestError(error: unknown): string {
   if (typeof error === 'string') return error;
   if (error instanceof DOMException && error.name === 'TimeoutError') return i18n.t('common.requestTimedOut');
   if (error instanceof ApiRequestError) {
+    for (const reason of Object.values(error.fields ?? {})) {
+      if (i18n.exists(`network.validation.${reason}`)) return i18n.t(`network.validation.${reason}`);
+    }
     if (error.code === 'configuration_not_saved') return i18n.t('cores.error.configurationNotSaved');
     if (error.code === 'subscription_token_secret_unavailable') return i18n.t('subscriptions.keys.secretUnavailable');
     return describeProblem(error.code, error.message);

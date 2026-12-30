@@ -35,6 +35,21 @@ func (handler *Handler) getNetwork(w http.ResponseWriter, request *http.Request)
 	writeJSON(w, http.StatusOK, networkView{Network: network, Syncing: syncing, SyncFailed: failed, Pending: pending})
 }
 
+func (handler *Handler) resumeNetwork(w http.ResponseWriter, request *http.Request, nodeID string) {
+	if !handler.subscriptionMutationRequest(w, request) {
+		return
+	}
+	if err := handler.services.Subscriptions.ResumeNetwork(request.Context(), nodeID); err != nil {
+		if errors.Is(err, store.ErrNodeNotFound) {
+			writeProblem(w, request, http.StatusNotFound, "node_not_found", "Node not found", "The requested node is no longer available.")
+			return
+		}
+		writeSubscriptionProblem(w, request, "network_resume_failed", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (handler *Handler) updateNetworkInbound(w http.ResponseWriter, request *http.Request, nodeID string) {
 	if !handler.subscriptionMutationRequest(w, request) {
 		return

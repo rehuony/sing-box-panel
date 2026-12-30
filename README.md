@@ -1,7 +1,7 @@
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/web/packages/shared/public/favicon.svg" width="128" height="128" alt="sing-box-panel icon">
   <h1>sing-box-panel</h1>
-  <p>A Linux control plane for a fleet of exact, verifiable sing-box runtimes.</p>
+  <p>Manage sing-box on Linux hosts, route traffic between nodes and publish client subscriptions.</p>
   <div>
     <img src="https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-FCC624?logo=linux&logoColor=black" alt="Linux amd64 and arm64">
     <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26">
@@ -20,65 +20,89 @@
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-node-overview-dark.webp">
-  <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-node-overview-light.webp" alt="A node's overview in the panel: the core's state, host load, live traffic and connections, and the runtime timeline">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-node-overview-dark.webp">
+  <img src="docs/images/panel-node-overview-light.webp" alt="Node overview showing host load, live traffic, active connections and 24 hours of runtime history">
 </picture>
 
-sing-box-panel manages sing-box on any number of Linux hosts from one panel.
-The panel, `sing-box-panel`, holds every node's configuration, the core
-versions, subscriptions and the fleet's telemetry, and runs no sing-box itself.
-A node, `sing-box-node`, runs one exact sing-box version on its host, reports
-its state and carries out the panel's commands. Both are static Go executables
-with their Web interfaces built in, so a host needs no Go, Node.js or database
-server.
+Run `sing-box-panel` on one host and `sing-box-node` on each proxy host.
+The panel stores configurations, distributes sing-box releases and shows
+live readings from the fleet. Each node runs the sing-box version you select
+and keeps serving traffic if it loses contact with the panel.
+
+Both services are standalone Go binaries with built-in Web interfaces.
+You don't need to install Go, Node.js or a separate database server.
 
 <table>
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-nodes-dark.webp">
-        <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/panel-nodes-light.webp" alt="The panel's nodes home: running cores, live traffic, connections and each node's load">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-nodes-dark.webp">
+        <img src="docs/images/panel-nodes-light.webp" alt="Fleet totals and per-node traffic, connections, resource use and quotas for 12 example nodes">
       </picture>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/node-console-dark.webp">
-        <img src="https://cdn.jsdelivr.net/gh/rehuony/sing-box-panel@main/docs/images/node-console-light.webp" alt="A node's own console reporting its link to the panel, its core, traffic and host">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/node-console-dark.webp">
+        <img src="docs/images/node-console-light.webp" alt="Local node console showing the panel connection, running core, host metrics and available commands">
       </picture>
     </td>
   </tr>
   <tr>
-    <td align="center">The fleet in the panel</td>
-    <td align="center">A node's own console</td>
+    <td align="center">Fleet overview in the panel</td>
+    <td align="center">Local console on a node</td>
   </tr>
 </table>
 
 ## Features
 
-- **One panel, many nodes.** Nodes enroll with a one-time code and their own
-  Ed25519 key, dial out to the panel over WebSocket through its HTTPS address,
-  and keep running their configuration while the panel is away.
-- **Exact sing-box versions.** Install official or imported sing-box builds by
-  exact version for amd64 or arm64. The panel downloads and verifies each archive
-  once, and nodes install it from the panel.
-- **Checked configuration.** Each node has one sing-box JSON document, checked
-  with the node's own binary before it runs and edited in a form built from the
-  schema of its sing-box release line.
-- **Subscriptions.** Rule sets and one configuration, rendered for sing-box,
-  Mihomo and Loon from a pool of fleet nodes and third-party sources; the panel
-  downloads the remote rule lists, and each key's link serves every client.
-- **Node network.** One routing, drawn and edited as a topology, sends each
-  rule set from the client through fleet nodes, imported nodes and policy
-  groups, over direct links between nodes, on a map of where they are.
-- **Host networking.** Route local programs through a node's applied rules
-  with a reversible TUN trial, or edit [Linux network settings](docs/host-network.md#kernel-settings)
-  per host and review the changes before applying them.
-- **Live operations.** Live traffic and connections, per-node quotas and
-  periods, a runtime timeline and each node's core log, and batch start, stop,
-  restart and update from the panel or its command line.
-- **Signed one-way updates.** The panel and its nodes update themselves to a
-  newer signed release from the interface or the command line, and their
-  systemd units install it before the service starts again.
+- **Fleet management.** Enroll nodes with one-time codes. Each node opens
+  an outbound WebSocket connection to the panel. Start, stop or restart
+  sing-box on multiple nodes and follow each result.
+- **Core versions and configuration.** Install an exact release or import a
+  trusted build. Edit each node's configuration as JSON or in a form for its
+  release line, then validate it with that node's sing-box binary.
+- **[Node imports](docs/subscriptions-and-observability.md#subscription-sources).**
+  Add a subscription URL, paste share links or drop a local file. Preview
+  which nodes your filters include or exclude before saving. The panel can
+  refresh URL sources on a schedule.
+- **[Rule sets](docs/subscriptions-and-observability.md#rules).**
+  Combine custom domains and IP ranges with remote lists.
+  Find an entry across sets, check its source and see where rules overlap.
+  Edit custom rules in place and save each set independently.
+- **[Network topology](docs/subscriptions-and-observability.md#node-network).**
+  Route traffic through managed nodes, imported exits or policy groups.
+  Trace a domain or IP address to see which rule matches at each hop.
+- **Client subscriptions.** Preview the saved configuration for sing-box,
+  Mihomo or Loon and see which nodes each client omits. Issue a link per key
+  with optional expiry and download limits.
+- **Monitoring.** Compare traffic and connections across the fleet, set
+  per-node quotas and inspect a node's runtime history and core logs.
+- **Host networking.** Test host routing through a TUN interface with
+  automatic rollback. Review [kernel settings](docs/host-network.md#kernel-settings)
+  before applying them to each host.
+- **Signed updates.** Upgrade the panel and its nodes from the Web interface
+  or the command line. Nodes update to the release running on the panel.
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-rules-dark.webp">
+        <img src="docs/images/panel-rules-light.webp" alt="Rules for AI services with custom entries, remote lists and filters for source and overlap">
+      </picture>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-network-dark.webp">
+        <img src="docs/images/panel-network-light.webp" alt="Routing topology that blocks ads, keeps local traffic direct and sends developer traffic through Hong Kong and Singapore">
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Which traffic matches a rule set</td>
+    <td align="center">Where matching traffic goes</td>
+  </tr>
+</table>
 
 Supported hosts are Linux on amd64 and arm64.
 
@@ -119,13 +143,16 @@ Only enroll with a trusted panel. Administrators can install executable cores
 and manage host networking. Both system services run as root under separate
 [systemd restrictions](docs/systemd.md#system-service).
 
-**4. Run sing-box.** In the node's *cores* window install a sing-box version,
-write its configuration in *configuration*, and start it from the node's title
-strip. To route the host's own traffic or change kernel settings, open
+**4. Run sing-box.** In the node's *Cores* tab, install a sing-box version
+and select *Enable*. Save and validate your settings in *Configuration*,
+then start the core from the node's top bar. To route the host's own traffic
+or change kernel settings, open
 [Settings → Host network](docs/host-network.md). Both features are opt-in.
 
-**5. Publish subscriptions** from *subscriptions*; see
-[Subscriptions and observability](docs/subscriptions-and-observability.md).
+**5. Publish subscriptions.** In *Network*, route client traffic to the nodes
+you want to publish. Open *Subscriptions* to preview the
+[client configuration](docs/subscriptions-and-observability.md#subscription-configuration)
+and create a key for each link you want to share.
 
 **6. Update** the panel from its settings and each node from its own, or from
 a shell, first on the panel's host and then on each node's:

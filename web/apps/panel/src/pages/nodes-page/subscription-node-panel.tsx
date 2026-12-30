@@ -310,7 +310,7 @@ export function SubscriptionNodePanel({ active = true, toolbarTarget }: {
         </div>
         <div className={poolCard}>{content}</div>
       </div>
-      <SourceDialogs mode={sourceDialog} onModeChange={setSourceDialog} />
+      <SourceDialogs mode={sourceDialog} onModeChange={setSourceDialog} onRefresh={refresh} sources={sources} />
       {opened ? <SubscriptionNodeDialog key={opened.id} node={opened} onClose={() => setOpened(null)} /> : null}
     </div>
   );

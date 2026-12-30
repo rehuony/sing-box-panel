@@ -5,6 +5,7 @@ package subscription
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -139,7 +140,8 @@ type conversionKey [sha256.Size]byte
 
 func newConversionKey(publication store.NodePublication, host string) conversionKey {
 	digest := sha256.New()
-	for _, field := range []string{publication.ExactCoreVersion, host, publication.ConfigSHA256} {
+	ports, _ := json.Marshal(publication.PublicPorts)
+	for _, field := range []string{publication.ExactCoreVersion, host, string(ports), publication.ConfigSHA256} {
 		digest.Write([]byte(field))
 		digest.Write([]byte{0})
 	}
@@ -180,7 +182,7 @@ func (application *Service) convertPublication(publication store.NodePublication
 	}
 	converted := nodeConversion{document: document, applied: applied}
 	if applied && host != "" {
-		converted.inbounds, converted.err = application.convertInboundNodes(publication.ExactCoreVersion, document, host)
+		converted.inbounds, converted.err = convertInbounds(publication.ExactCoreVersion, InboundRequest{FinalStartupJSON: document, PublicHost: host, PublicPorts: publication.PublicPorts})
 	}
 	return converted
 }

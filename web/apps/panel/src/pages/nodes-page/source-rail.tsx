@@ -111,9 +111,11 @@ export function SourceRailItem({ count, current, onEdit, onRefresh, onSelect, re
  * The dialogs the rail opens: adding or editing a source, and deleting one
  * after a confirmation that says its nodes leave the pool and the rules.
  */
-export function SourceDialogs({ mode, onModeChange }: {
+export function SourceDialogs({ mode, onModeChange, onRefresh, sources }: {
   mode: SourceDialogMode | null;
   onModeChange: (mode: SourceDialogMode | null) => void;
+  onRefresh: (source: SubscriptionSource) => void;
+  sources: readonly SubscriptionSource[];
 }) {
   const { t } = useTranslation();
   const client = useApiClient();
@@ -141,7 +143,9 @@ export function SourceDialogs({ mode, onModeChange }: {
         ? (
             <SubscriptionSourceDialog
               mode={mode}
+              sources={sources}
               onClose={() => onModeChange(null)}
+              onRefresh={onRefresh}
               onDelete={(source) => {
                 onModeChange(null);
                 setDeleting(source);

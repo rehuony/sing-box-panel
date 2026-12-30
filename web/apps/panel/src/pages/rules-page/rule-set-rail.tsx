@@ -1,7 +1,7 @@
-import { useRef } from 'react';
 import { cn } from '@shared/lib/utils';
 import { CSS } from '@dnd-kit/utilities';
 import { useTranslation } from 'react-i18next';
+import { useLayoutEffect, useRef } from 'react';
 import { BookOpen, Cloud, FileDown, Plus, RefreshCw } from 'lucide-react';
 import { useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { formatDateTime, formatShortDateTime } from '@shared/lib/format-time';
@@ -24,8 +24,11 @@ function SetItem({ count, current, onPick, set }: {
 }) {
   const { t } = useTranslation();
   const reducedMotion = usePrefersReducedMotion();
-  const { attributes, isDragging, listeners, setNodeRef, transform, transition } = useSortable({ id: set.key });
+  const { attributes, isDragging, listeners, node, setNodeRef, transform, transition } = useSortable({ id: set.key });
   const icon = ruleSetIcon(set.icon);
+  useLayoutEffect(() => {
+    if (current) node.current?.scrollIntoView({ block: 'nearest' });
+  }, [current, node]);
   return (
     <RailItem
       {...attributes}
@@ -57,7 +60,7 @@ function SetItem({ count, current, onPick, set }: {
  */
 export function RuleSetRail({
   count, current, failed, lastFetched, listCount, onBlank, onImport, onLibrary, onMove, onPick, onRefresh, refreshing,
-  sets,
+  saving, sets,
 }: {
   sets: readonly DraftSet[];
   current: string | null;
@@ -69,6 +72,7 @@ export function RuleSetRail({
   /** The lists whose last download failed. */
   failed: number;
   refreshing: boolean;
+  saving: boolean;
   onPick: (key: string) => void;
   onMove: (from: string, to: string) => void;
   onLibrary: () => void;
@@ -107,15 +111,16 @@ export function RuleSetRail({
       </span>
       <IconAction
         aria-busy={refreshing || undefined}
+        aria-disabled={refreshing || !listCount || undefined}
+        className='focus-visible:text-foreground aria-disabled:opacity-50'
         label={failure ? `${failure} · ${refreshLabel}` : refreshLabel}
         onClick={() => !refreshing && listCount > 0 && onRefresh()}
-        variant='flat'
       >
         <RefreshCw aria-hidden='true' className={cn(refreshing && 'motion-safe:animate-spin')} />
       </IconAction>
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<IconAction className='data-popup-open:bg-[var(--color-hover)] data-popup-open:text-foreground' label={t('rules.new')} variant='flat' />}
+          render={<IconAction className='focus-visible:text-foreground' label={t('rules.new')} />}
         >
           <Plus aria-hidden='true' />
         </DropdownMenuTrigger>
@@ -139,6 +144,7 @@ export function RuleSetRail({
   return (
     <div
       className='contents'
+      inert={saving}
       onClickCapture={(event) => {
         if (!draggedRef.current) return;
         draggedRef.current = false;

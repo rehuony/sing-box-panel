@@ -86,9 +86,9 @@ func (s *runtimeServices) ExecuteRuntime(ctx context.Context, input RuntimeReque
 		return result, err
 	}
 	wasLive := s.manager.ObserveLiveIdentity().Running
-	if err = s.executeIntent(ctx, &intent); err != nil {
+	if err = s.executeIntent(ctx, &intent, input.VerifyNetwork); err != nil {
 		// A failed routing or version change must not strand the host.
-		if wasLive && s.tunEnabled() && input.Action != "stop" && input.Action != "disable" && !s.manager.ObserveLiveIdentity().Running {
+		if wasLive && (s.tunEnabled() || input.Action == "restart") && input.Action != "stop" && input.Action != "disable" && !s.manager.ObserveLiveIdentity().Running {
 			previous, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 			defer cancel()
 			err = errors.Join(err, s.restartApplied(previous))
@@ -107,7 +107,7 @@ func (s *runtimeServices) ExecuteRuntime(ctx context.Context, input RuntimeReque
 // executeIntent runs under the runtime mutex. Completion has its own short
 // deadline so cancellation cannot discard evidence of a process already changed.
 // The caller retains the checked target for operation logging, even on failure.
-func (s *runtimeServices) executeIntent(ctx context.Context, intent *store.RuntimeIntent) error {
+func (s *runtimeServices) executeIntent(ctx context.Context, intent *store.RuntimeIntent, verifyNetwork bool) error {
 	guard := runtimeGuard{database: s.database, generation: intent.Generation}
 	if err := guard.SafePoint(ctx); err != nil {
 		return err
@@ -116,7 +116,7 @@ func (s *runtimeServices) executeIntent(ctx context.Context, intent *store.Runti
 		if intent.Kind == store.RuntimeIntentStart && s.manager.ObserveLiveIdentity().Running {
 			return errors.New("core is already running; restart to load saved configuration")
 		}
-		checked, err := s.checkConfigurationForIntent(ctx, *intent, guard)
+		checked, err := s.checkConfigurationForIntent(ctx, *intent, guard, verifyNetwork)
 		if err != nil {
 			return err
 		}

@@ -67,7 +67,7 @@ func (s *Store) ReplaceRouting(ctx context.Context, document json.RawMessage, in
 			}
 		}
 		for _, inbound := range inbounds {
-			if err := addNetworkInbound(ctx, tx, inbound); err != nil {
+			if err := putNetworkInbound(ctx, tx, inbound); err != nil {
 				return err
 			}
 		}

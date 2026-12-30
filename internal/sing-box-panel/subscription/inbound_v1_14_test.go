@@ -63,7 +63,7 @@ func TestInbound114NativeClientConversion(t *testing.T) {
 					}
 					inbound["tag"], inbound["listen"], inbound["listen_port"] = "real-name", "127.0.0.1", 443
 					input, _ := json.Marshal(map[string]any{"inbounds": []any{inbound}})
-					result, err := convertInbounds(exactVersion, InboundRequest{FinalStartupJSON: input, PublicHost: "203.0.113.7"})
+					result, err := convertInbounds(exactVersion, InboundRequest{FinalStartupJSON: input, PublicHost: "203.0.113.7", PublicPorts: map[int]int{443: 443}})
 					if err != nil || len(result.Nodes) != 1 || len(result.Diagnostics) != 0 {
 						t.Fatalf("conversion: %+v %v", result, err)
 					}
