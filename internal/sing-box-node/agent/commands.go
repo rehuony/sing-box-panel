@@ -139,6 +139,12 @@ func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nod
 			return problem("host_network_failed", err.Error())
 		}
 		return &nodeapi.Result_HostNetwork{HostNetwork: status}
+	case *nodeapi.Command_CheckDraft:
+		draft := body.CheckDraft
+		if err := node.CheckDraft(ctx, draft.GetArtifactId(), draft.GetContent()); err != nil {
+			return failure(err)
+		}
+		return &nodeapi.Result_Check{Check: &nodeapi.CheckOutcome{}}
 	case *nodeapi.Command_CheckConfiguration:
 		if err := executor.receive(ctx, body.CheckConfiguration.GetConfiguration()); err != nil {
 			return failure(err)
@@ -219,7 +225,8 @@ func (executor *executor) run(ctx context.Context, command *nodeapi.Command) nod
 		}
 		return &nodeapi.Result_Browse{Browse: browseOutcome(page)}
 	case *nodeapi.Command_ResolveFilesystemPath:
-		selection, err := node.ResolveFilesystemPath(ctx, body.ResolveFilesystemPath.GetPath(), pathMode(body.ResolveFilesystemPath.GetMode()))
+		request := body.ResolveFilesystemPath
+		selection, err := node.ResolveFilesystemPath(ctx, request.GetPath(), pathMode(request))
 		if err != nil {
 			return failure(err)
 		}
@@ -429,11 +436,14 @@ func installedCore(core store.CoreArtifact) *nodeapi.InstalledCore {
 	}
 }
 
-func pathMode(mode nodeapi.FilesystemMode) host.PathMode {
-	switch mode {
+func pathMode(request *nodeapi.ResolveFilesystemPath) host.PathMode {
+	switch request.GetMode() {
 	case nodeapi.FilesystemMode_FILESYSTEM_MODE_FILE:
 		return host.PathFile
 	case nodeapi.FilesystemMode_FILESYSTEM_MODE_DIRECTORY:
+		if request.GetResourceOnly() {
+			return host.PathOutputDirectory
+		}
 		return host.PathDirectory
 	case nodeapi.FilesystemMode_FILESYSTEM_MODE_OUTPUT_FILE:
 		return host.PathOutputFile

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Filesystem selection is read-only and rooted in the core's resource directory.
+// The picker reports metadata only. Output paths stay in the core resource directory.
 
 package host
 
@@ -30,12 +30,13 @@ const (
 	PathFile                PathMode = "file"
 	PathDirectory           PathMode = "directory"
 	PathOutputFile          PathMode = "output-file"
+	PathOutputDirectory     PathMode = "output-directory"
 	PathSocket              PathMode = "socket"
 	maximumDirectoryEntries          = 20000
 )
 
 func (mode PathMode) Valid() bool {
-	return mode == PathFile || mode == PathDirectory || mode == PathOutputFile || mode == PathSocket
+	return mode == PathFile || mode == PathDirectory || mode == PathOutputFile || mode == PathOutputDirectory || mode == PathSocket
 }
 
 type PathEntry struct {
@@ -74,25 +75,57 @@ type PathSelection struct {
 	Symlink bool   `json:"symlink"`
 }
 
-// Resource paths use the core working directory. Never clean ".." across
-// links, ascend above the root on a missing path, or follow an alias.
-func relative(base, path string) (string, error) {
+// Resolve relative inputs against the core's working directory. Do not
+// clean a symlink or a following ".." out of the path the core will use.
+func absolute(base, path string) (string, error) {
 	if !filepath.IsAbs(base) || len(path) > 4096 || !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
 		return "", ErrInvalidPath
 	}
-	for _, part := range strings.Split(path, string(filepath.Separator)) {
-		if part == ".." {
-			return "", ErrInvalidPath
-		}
+	if path == "" {
+		return base, nil
 	}
 	if filepath.IsAbs(path) {
-		var err error
-		path, err = filepath.Rel(base, path)
-		if err != nil || !filepath.IsLocal(path) {
-			return "", ErrInvalidPath
-		}
+		return path, nil
 	}
-	return filepath.Clean(path), nil
+	return appendPath(base, path), nil
+}
+
+func appendPath(directory, name string) string {
+	return strings.TrimRight(directory, "/") + "/" + name
+}
+
+func parentPath(path string) string {
+	directory, _ := filepath.Split(strings.TrimRight(path, "/"))
+	if parent := strings.TrimRight(directory, "/"); parent != "" {
+		return parent
+	}
+	return "/"
+}
+
+// Follow input links only to check the type. Keep the selected name so a
+// certificate renewed by replacing a symlink stays current.
+func inspectInput(path string) (fs.FileInfo, bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return info, false, err
+	}
+	info, err = os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = ErrBrokenLink
+	}
+	return info, true, err
+}
+
+func resourceName(base, path string) (string, error) {
+	full, err := absolute(base, path)
+	if err != nil || slices.Contains(strings.Split(path, "/"), "..") {
+		return "", ErrInvalidPath
+	}
+	name, err := filepath.Rel(base, full)
+	if err != nil || !filepath.IsLocal(name) {
+		return "", ErrInvalidPath
+	}
+	return name, nil
 }
 
 func openResources(base string) (*os.Root, error) {
@@ -119,26 +152,23 @@ func kind(info fs.FileInfo) string {
 	}
 }
 
-// inspect rejects aliases for both reads and writes. os.Root also fences
-// every lookup and directory open if a name changes during a request.
-func inspect(root *os.Root, name string) (fs.FileInfo, bool, error) {
+// Reject aliases in every component of an output path, including a link
+// to a missing file. os.Root confines the lookup even during a rename.
+func inspectResource(root *os.Root, name string) (fs.FileInfo, error) {
 	var info fs.FileInfo
 	path := "."
-	for _, part := range strings.Split(name, string(filepath.Separator)) {
+	for _, part := range strings.Split(name, "/") {
 		path = filepath.Join(path, part)
 		var err error
 		info, err = root.Lstat(path)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return nil, true, ErrInvalidPath
-		}
-		if info.Mode().IsRegular() && info.Sys().(*syscall.Stat_t).Nlink != 1 {
-			return nil, false, ErrInvalidPath
+		if info.Mode()&fs.ModeSymlink != 0 || info.Mode().IsRegular() && info.Sys().(*syscall.Stat_t).Nlink != 1 {
+			return nil, ErrInvalidPath
 		}
 	}
-	return info, false, nil
+	return info, nil
 }
 
 // ListPaths locates an existing directory from a current field value. Missing paths
@@ -150,22 +180,17 @@ func ListPaths(ctx context.Context, base string, query PathQuery) (PathPage, err
 	if query.Limit == 0 {
 		query.Limit = 50
 	}
-	requested, err := relative(base, query.Path)
+	requested, err := absolute(base, query.Path)
 	if err != nil {
 		return PathPage{}, err
 	}
-	root, err := openResources(base)
-	if err != nil {
-		return PathPage{}, err
-	}
-	defer root.Close()
 	directory := requested
 	fallback := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return PathPage{}, err
 		}
-		info, _, err := inspect(root, directory)
+		info, _, err := inspectInput(directory)
 		if err == nil && info.IsDir() {
 			break
 		}
@@ -173,13 +198,13 @@ func ListPaths(ctx context.Context, base string, query PathQuery) (PathPage, err
 			return PathPage{}, err
 		}
 		fallback = fallback || err != nil
-		parent := filepath.Dir(directory)
+		parent := parentPath(directory)
 		if parent == directory {
 			return PathPage{}, err
 		}
 		directory = parent
 	}
-	handle, err := root.Open(directory)
+	handle, err := os.OpenFile(directory, os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return PathPage{}, err
 	}
@@ -208,9 +233,9 @@ func ListPaths(ctx context.Context, base string, query PathQuery) (PathPage, err
 			if !utf8.ValidString(name) || (!query.ShowHidden && strings.HasPrefix(name, ".")) || !strings.Contains(strings.ToLower(name), search) {
 				continue
 			}
-			path := filepath.Join(directory, name)
-			info, link, inspectErr := inspect(root, path)
-			item := PathEntry{Name: name, Path: filepath.Join(base, path), Kind: "other", Symlink: link, Available: inspectErr == nil}
+			path := appendPath(directory, name)
+			info, link, inspectErr := inspectInput(path)
+			item := PathEntry{Name: name, Path: path, Kind: "other", Symlink: link, Available: inspectErr == nil}
 			if inspectErr == nil {
 				item.Kind = kind(info)
 			}
@@ -233,8 +258,23 @@ func ListPaths(ctx context.Context, base string, query PathQuery) (PathPage, err
 	if query.Offset >= total {
 		query.Offset = max(0, (total-1)/query.Limit*query.Limit)
 	}
-	return PathPage{Root: base, Path: filepath.Join(base, directory), Parent: filepath.Join(base, filepath.Dir(directory)), RequestedPath: filepath.Join(base, requested), Fallback: fallback,
+	return PathPage{Root: "/", Path: directory, Parent: parentPath(directory), RequestedPath: requested, Fallback: fallback,
 		Items: items[query.Offset:min(total, query.Offset+query.Limit)], Total: total, Offset: query.Offset, Limit: query.Limit}, nil
+}
+
+func resolveInput(base, path string, mode PathMode) (PathSelection, error) {
+	full, err := absolute(base, path)
+	if err != nil {
+		return PathSelection{}, err
+	}
+	info, link, err := inspectInput(full)
+	if err != nil {
+		return PathSelection{}, err
+	}
+	if kind(info) != string(mode) {
+		return PathSelection{}, ErrPathType
+	}
+	return PathSelection{Path: full, Parent: parentPath(full), Symlink: link, Exists: true, Kind: string(mode)}, nil
 }
 
 // ResolvePath checks only existence and target type. It does not read contents,
@@ -246,10 +286,13 @@ func ResolvePath(ctx context.Context, base, path string, mode PathMode) (PathSel
 	if !mode.Valid() || path == "" {
 		return PathSelection{}, ErrInvalidPath
 	}
+	if mode == PathFile || mode == PathDirectory {
+		return resolveInput(base, path, mode)
+	}
 	if mode == PathOutputFile && (strings.HasSuffix(path, string(filepath.Separator)) || filepath.Base(path) == "." || filepath.Base(path) == "..") {
 		return PathSelection{}, ErrInvalidPath
 	}
-	name, err := relative(base, path)
+	name, err := resourceName(base, path)
 	if err != nil {
 		return PathSelection{}, err
 	}
@@ -258,10 +301,10 @@ func ResolvePath(ctx context.Context, base, path string, mode PathMode) (PathSel
 		return PathSelection{}, err
 	}
 	defer root.Close()
-	info, link, err := inspect(root, name)
-	result := PathSelection{Path: filepath.Join(base, name), Parent: filepath.Join(base, filepath.Dir(name)), Symlink: link, Exists: err == nil, Kind: "file"}
+	info, err := inspectResource(root, name)
+	result := PathSelection{Path: filepath.Join(base, name), Parent: filepath.Join(base, filepath.Dir(name)), Exists: err == nil, Kind: "file"}
 	if mode == PathOutputFile && errors.Is(err, fs.ErrNotExist) {
-		parent, _, parentErr := inspect(root, filepath.Dir(name))
+		parent, parentErr := inspectResource(root, filepath.Dir(name))
 		if parentErr != nil {
 			return PathSelection{}, parentErr
 		}
@@ -277,6 +320,8 @@ func ResolvePath(ctx context.Context, base, path string, mode PathMode) (PathSel
 	expected := string(mode)
 	if mode == PathOutputFile {
 		expected = "file"
+	} else if mode == PathOutputDirectory {
+		expected = "directory"
 	}
 	if result.Kind != expected {
 		return PathSelection{}, ErrPathType

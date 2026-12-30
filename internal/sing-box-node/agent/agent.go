@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/buildinfo"
+	"github.com/rehuony/sing-box-panel/internal/geo"
 	"github.com/rehuony/sing-box-panel/internal/nodeapi"
 	"github.com/rehuony/sing-box-panel/internal/procctl"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/host"
@@ -52,6 +53,8 @@ type Options struct {
 	Log func(level, message string)
 	// Connected, if set, is called after each authenticated Welcome.
 	Connected func()
+	// Geo locates the node's public address from local databases. The caller closes it after Run.
+	Geo *geo.Service
 	// Console, if set, serves the local console beside the node's sessions
 	// until its context ends; its error stops the node. Through the console
 	// an unenrolled node can be enrolled, and readings shows the node's own
@@ -206,6 +209,11 @@ func Run(ctx context.Context, link *Link, options Options) (runErr error) {
 	var background sync.WaitGroup
 	defer func() { stop(nil); background.Wait() }()
 	background.Go(func() { node.RunPublicIPDetection(ctx) })
+	if options.Geo != nil {
+		background.Go(func() {
+			options.Geo.Run(ctx, func(err error) { options.logf("warn", "Geolocation database download failed: %v", err) })
+		})
+	}
 	background.Go(func() { node.RunTrafficCollection(ctx) })
 	// An enrollment saved by sing-box-node enroll while the node runs
 	// replaces the current one, as the console's does.
@@ -248,7 +256,7 @@ func Run(ctx context.Context, link *Link, options Options) (runErr error) {
 			},
 		}
 		identity := sessionIdentity{enrollment: enrollment, instanceID: instanceID, build: link.build}
-		return holdSession(attempt, ctx, client, identity, commands, sampler, dataDir, &inFlight, func() {
+		return holdSession(attempt, ctx, client, identity, commands, sampler, options.Geo, dataDir, &inFlight, func() {
 			options.logf("info", "Connected to panel %s as node %s", enrollment.URL, enrollment.NodeID)
 			connected()
 			if options.Connected != nil {
@@ -276,7 +284,7 @@ type sessionIdentity struct {
 // finishes even when the session drops, and the panel learns its outcome from
 // the node's state.
 func holdSession(attempt, lifetime context.Context, client *nodeapi.Client, identity sessionIdentity, commands *executor,
-	sampler *host.Sampler, dataDir string, inFlight *sync.WaitGroup, connected func(),
+	sampler *host.Sampler, locator *geo.Service, dataDir string, inFlight *sync.WaitGroup, connected func(),
 ) error {
 	ctx, cancel := context.WithCancel(attempt)
 	defer cancel()
@@ -300,6 +308,9 @@ func holdSession(attempt, lifetime context.Context, client *nodeapi.Client, iden
 	}
 	// The panel accepts commands once it has the node's state.
 	reports := newReporter(commands.node, commands.database, sampler, dataDir, send, welcome.GetRuntimeHistoryAfter())
+	if locator != nil {
+		reports.locate = locator.Locate
+	}
 	reports.updates = commands.updates
 	if err := reports.start(ctx); err != nil {
 		return fmt.Errorf("report state: %w", err)

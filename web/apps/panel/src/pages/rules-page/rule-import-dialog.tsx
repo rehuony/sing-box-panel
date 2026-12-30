@@ -1,16 +1,13 @@
 import { useState } from 'react';
-import { FileDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@shared/components/ui/input';
 import { Label } from '@shared/components/ui/label';
-import { Button } from '@shared/components/ui/button';
-import { Textarea } from '@shared/components/ui/textarea';
 import { toast } from '@shared/components/ui/toast-manager';
-import { Dialog, DialogContent, DialogFields, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
+import { Dialog, DialogFields } from '@shared/components/ui/dialog';
 
 import type { RuleLine } from '@/api/api-client';
 
-import { readLines } from './rule-lines';
+import { RuleLinesForm } from './rule-lines-form';
 
 /**
  * Makes one new set from a block of rules, such as one copied from another
@@ -22,55 +19,36 @@ export function RuleImportDialog({ onClose, onImport }: {
   onImport: (name: string, lines: RuleLine[]) => void;
 }) {
   const { t } = useTranslation();
-  const [name, setName] = useState(() => t('rules.import.defaultName'));
-  const [text, setText] = useState('');
+  const [name, setName] = useState('');
+  const defaultName = t('rules.import.defaultName');
 
-  function submit() {
-    const parts = text.split(/\r?\n/).flatMap(line => line.includes(',') ? [line] : line.trim().split(/\s+/));
-    const read = readLines(parts.join('\n'));
-    if (read.refused.length > 0) {
-      toast.add({ title: t('rules.entries.unread', { count: read.refused.length, line: parts[read.refused[0]! - 1]?.trim() ?? '' }), type: 'error' });
-      return;
-    }
-    if (read.lines.length === 0) {
-      toast.add({ title: t('rules.import.nothing'), type: 'warning' });
-      return;
-    }
-    onImport(name.trim() || t('rules.import.defaultName'), [
-      ...read.lines.filter(line => line.kind === 'list'),
-      ...read.lines.filter(line => line.kind !== 'list'),
+  function submit(lines: RuleLine[]) {
+    onImport(name.trim() || defaultName, [
+      ...lines.filter(line => line.kind === 'list'),
+      ...lines.filter(line => line.kind !== 'list'),
     ]);
-    toast.add({ title: t('rules.import.imported', { count: read.lines.length }), type: 'success' });
+    toast.add({ title: t('rules.import.imported', { count: lines.length }), type: 'success' });
   }
 
   return (
     <Dialog onOpenChange={open => !open && onClose()} open>
-      <DialogContent size='wide'>
-        <DialogHeader>
-          <DialogTitle>{t('rules.import.title')}</DialogTitle>
-        </DialogHeader>
-        <DialogFields>
-          <Label htmlFor='rule-import-name'>{t('rules.import.name')}</Label>
-          <Input autoComplete='off' id='rule-import-name' maxLength={128} onChange={event => setName(event.target.value)} spellCheck={false} value={name} />
+      <RuleLinesForm onClose={onClose} onSubmit={submit}>
+        <DialogFields className='flex-none rounded-md border-input transition-colors min-[520px]:h-(--control-height) min-[520px]:border min-[520px]:bg-[var(--color-field)] min-[520px]:focus-within:border-[var(--input-focus)]'>
+          <Label className='min-[520px]:h-5 min-[520px]:border-e min-[520px]:ps-3 min-[520px]:text-compact' htmlFor='rule-import-name'>
+            {t('rules.name')}
+          </Label>
+          <Input
+            autoComplete='off'
+            className='rounded-md placeholder:text-[var(--color-text-faint)] min-[520px]:h-full min-[520px]:border-0 min-[520px]:bg-transparent min-[520px]:ps-0 md:placeholder:text-compact'
+            id='rule-import-name'
+            maxLength={128}
+            onChange={event => setName(event.target.value)}
+            placeholder={defaultName}
+            spellCheck={false}
+            value={name}
+          />
         </DialogFields>
-        <Textarea
-          aria-label={t('rules.import.text')}
-          autoFocus
-          className='h-64 resize-none font-[family-name:var(--font-data)] text-compact leading-5'
-          onChange={event => setText(event.target.value)}
-          placeholder={t('rules.import.placeholder')}
-          spellCheck={false}
-          value={text}
-          wrap='off'
-        />
-        <DialogFooter>
-          <Button onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
-          <Button onClick={submit} type='button'>
-            <FileDown aria-hidden='true' data-icon='inline-start' />
-            {t('rules.import.action')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+      </RuleLinesForm>
     </Dialog>
   );
 }

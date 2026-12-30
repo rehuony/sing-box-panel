@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package geo keeps DB-IP's free city and ASN databases in the panel's data
+// Package geo keeps DB-IP's free city and ASN databases in the service's data
 // directory and answers where a public address is and which network holds
 // it. The databases are downloaded once a month; until the first download
 // succeeds, nothing is located.
@@ -234,7 +234,8 @@ func (service *Service) Locate(address netip.Addr) (Place, bool) {
 		}
 		if result := reader.Lookup(address); result.Found() && result.Decode(&record) == nil && record.Location.Latitude != nil && record.Location.Longitude != nil {
 			place.CountryCode = record.Country.ISOCode
-			place.Country, place.City = names(record.Country.Names), names(record.City.Names)
+			place.Country = LocalizedNames(record.Country.Names["en"], record.Country.Names["zh-CN"])
+			place.City = LocalizedNames(record.City.Names["en"], record.City.Names["zh-CN"])
 			place.Latitude, place.Longitude = *record.Location.Latitude, *record.Location.Longitude
 			located = true
 		}
@@ -251,13 +252,14 @@ func (service *Service) Locate(address netip.Addr) (Place, bool) {
 	return place, located
 }
 
-// names keeps the languages the panel shows.
-func names(all map[string]string) Names {
+// LocalizedNames keeps only the translations available for a place.
+func LocalizedNames(english, chinese string) Names {
 	kept := Names{}
-	for _, language := range []string{"en", "zh-CN"} {
-		if name := all[language]; name != "" {
-			kept[language] = name
-		}
+	if english != "" {
+		kept["en"] = english
+	}
+	if chinese != "" {
+		kept["zh-CN"] = chinese
 	}
 	if len(kept) == 0 {
 		return nil
@@ -294,6 +296,22 @@ func (service *Service) Address(ctx context.Context, host string) (netip.Addr, b
 	service.hosts[key] = resolvedHost{address: address, at: service.now()}
 	service.hostsMu.Unlock()
 	return address, address.IsValid()
+}
+
+// Run checks for new databases at startup and hourly until ctx is cancelled.
+func (service *Service) Run(ctx context.Context, failed func(error)) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if err := service.Refresh(ctx); err != nil && ctx.Err() == nil {
+			failed(err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // Refresh downloads the month's databases where the one held is older or

@@ -387,10 +387,11 @@ owner (or sticky). Otherwise the node does not start, and its error names the
 directory and what is wrong with it.
 
 `system df` lists, in the panel's [file tree layout](#instance-files-and-cleanup),
-the executable, the settings file, every entry in the data directory with its
-size and the files of a service whose unit names these settings; its `Service`
-row says whether that service is installed, uses other settings or cannot be
-inspected. `--format json` returns the same report. `system prune` shows that
+the executable, the settings file, every level of the data directory (including
+installed cores under `artifacts/`) and the files of a service whose unit names
+these settings. The `Service` row shows whether the service uses these settings.
+Use `service status` for the live state, also available as `service.active_state`
+in the node's JSON report for a matching service. `system prune` shows that
 tree as a preview; `--yes` stops the node, uninstalls that service, then
 deletes the settings file and the whole data directory. Roots, homes, shared
 system directories, linked data directories and one holding the running
@@ -588,13 +589,21 @@ The tree retains the actual filenames and groups real paths in sorted order
 under a visible filesystem root (`/` on Unix). Settings, service, executable and
 data paths share this root instead of appearing as separate trees. The root
 remains visible even for a single branch; unlabeled parent chains below it are
-compressed. Cleanup results use the same rooted layout.
-It shows no expected-but-missing data files
-and marks retained resources explicitly. Directories end in `/`; `empty` comes
-from actually reading the directory, never inferred from missing report children.
-Symlinks (including dangling links) show `link`. Link targets are never traversed.
-A file's labels end with its size; a reported directory's labels end with the
-total size of the files reported beneath it.
+compressed. Both commands expand each directory inside the data root down to
+individual files. Cleanup results use the same rooted layout. The tree omits
+missing data files and marks retained resources explicitly. Directories end in
+`/`. Only a directory read as empty gets the `empty` label. Symlinks (including
+dangling links) show `link`. The inventory never descends through a link.
+
+Both binaries use the same sizes for `df` and the `prune` preview. The right-aligned
+`Size` column shows binary units and highlights directory subtotals on terminals.
+JSON and JSONL give the exact count in `entries[].bytes`. Each regular file path
+contributes its logical length once to each listed ancestor, even when the settings
+file or its lock is inside the data directory. Directory metadata, sockets, special
+files and links contribute no bytes. Empty directories and zero-length files show
+`0 B`. Unmeasured paths such as systemd resources and structural parents leave the
+column blank. The installer's settings directory lists its direct children only.
+A retained subdirectory there is not scanned unless it is the selected data root.
 A missing data directory has no tree entry or separate status message. Parent
 grouping nodes are structural, not separately inspected entries. Summary paths
 inside the current user's home use `~` on a terminal; similar prefixes remain unchanged.

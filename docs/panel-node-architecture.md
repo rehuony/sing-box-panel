@@ -18,7 +18,7 @@ lists each package's responsibility and the dependency direction.
 | Service | Runs on | Responsibilities | Never does |
 | --- | --- | --- | --- |
 | Panel (`sing-box-panel`) | One host | Web UI and management API; node registry, enrollment and sessions; each node's editable configuration and revisions; the core version catalog and artifact cache; the node release of its own version that nodes update from; the subscription node pool, sources, the rules and their remote lists, the subscription configuration, keys, rendering and `/sub` delivery; aggregated metrics, traffic and runtime history; backups and restores of its settings and databases | Run sing-box, read node hosts' files, fetch anything on a node's behalf except core artifacts and its node release |
-| Node (`sing-box-node`) | Every proxy host | One sing-box runtime: verified core installs, configuration check and activation, process supervision and recovery, rollback bundles; host metrics, public IP, resource browsing, optional TUN and kernel policy, core logs and traffic counters; reports its host, configuration and runtime state; carries out panel commands; a password-protected console for its enrollment and read-only readings | Accept connections from its panel, serve the panel's Web UI, hold subscription data or the panel's administrator credentials |
+| Node (`sing-box-node`) | Every proxy host | One sing-box runtime: verified core installs, configuration check and activation, process supervision and recovery, rollback bundles; host metrics, public IP and its location, resource browsing, optional TUN and kernel policy, core logs and traffic counters; reports its host, configuration and runtime state; carries out panel commands; a password-protected console for its enrollment and read-only readings | Accept connections from its panel, serve the panel's Web UI, hold subscription data or the panel's administrator credentials |
 
 The panel host runs no sing-box. A panel host that should also carry proxy
 traffic runs a node that connects to the panel over loopback, so every host is
@@ -104,8 +104,9 @@ The command bodies are typed: check configuration; enable and disable a core;
 check a startup artifact; start, stop, restart and roll back;
 install, remove and list cores; print an installed core's configuration schema;
 read runtime and host network status, preview and apply host changes, confirm or revert a TUN trial, browse and resolve resource paths, list, read, delete
-and clear core log files; and update the node to the panel's release. A command that uses the configuration carries the node's saved
-revision: its ID, file revision, SHA-256 and bytes. The panel follows a core log
+and clear core log files; and update the node to the panel's release. A command
+that uses a saved configuration carries its revision ID, file revision, SHA-256
+and bytes. The panel follows a core log
 by reading it again each second, once for all the streams that follow the file,
 so the protocol has no follow command.
 
@@ -117,7 +118,7 @@ span major versions during an update. The panel records the node's build
 version and protocol minor version. Each command belongs to the minor version that added it, and the
 panel refuses to send a command to a node whose session names an older minor
 version, answering `node_upgrade_required` without contacting the node. The
-contract is at minor version 7. Minor version 1 adds the release endpoint,
+contract is at minor version 8. Minor version 1 adds the release endpoint,
 `UpdateNode` and the state report's last update attempt; minor version 2 adds
 `GetCoreSchema`, which runs the installed core's `sing-box schema` for a core of a
 line that has it and returns its output, at most 3 MiB; and minor version 3 adds
@@ -131,15 +132,29 @@ Minor version 6 adds `GetHostNetwork`, `PreviewHostNetwork`, `ApplyHostNetwork`
 and `ResolveHostNetwork`, the host report, the filesystem root and a
 `check_only` connection proof that leaves the active session in place.
 The panel requires minor version 6 for `BrowseFilesystem` and
-`ResolveFilesystemPath` because earlier nodes lack the resource directory boundary. A node
-stores the confirmed policy and rollback state. The panel caches reported
-state and never queues a host change for an offline node.
+`ResolveFilesystemPath`. Versions 6 and 7 confine both commands to the core's
+resource directory. A node stores the confirmed policy and rollback state.
+The panel caches reported state and never queues a host change for an
+offline node.
 Minor version 7 adds `ConfigurationRevision.verify_network` for activation
 and optional `ProbeResult.proxy_tcp` and `proxy_udp`. The panel requires
 version 7 for activation of managed inter-node listeners and senders. Other
 commands retain their existing version gates. Upgrade the panel first, then
 receivers and their senders. A node awaiting upgrade retains its running
 configuration.
+Minor version 8 adds the optional `Host.public_location`. The node looks up
+the `Host.public_ip` in that state report using its local DB-IP databases.
+The panel accepts a location only with a public IP and valid coordinates.
+It looks up fleet nodes itself only on older versions.
+Minor version 8 also lets the picker browse up to `/` and resolve read-only
+inputs outside the resource directory. The panel maps the HTTP
+`output-directory` mode to `ResolveFilesystemPath` with directory mode and
+`resource_only` set. Older nodes that support this command already restrict
+all selections to the resource directory.
+Minor version 8 adds [`CheckDraft`](configuration-and-runtime.md#validate-and-load-configuration).
+It carries the selected artifact ID and the draft bytes with the network's
+changes. The node checks them without storing a revision or a startup artifact
+and returns a `CheckOutcome` with no `startup` on success.
 A breaking change moves to a new package.
 
 The release endpoint authenticates on its own, apart from the session, so the
@@ -180,7 +195,7 @@ too, while the node runs.
 **Boundaries.**
 
 - A node accepts no connection from its panel. Its control surfaces are the sing-box Clash API, on loopback only, and its password-protected console on the address its settings name.
-- A node validates every command itself. Filesystem browsing is read-only and confined to `runtime/resources/`. Host network writes use fixed fields and a node-issued plan. Artifacts must match the digest the panel supplies; configurations pass `sing-box check` with the exact selected core before activation.
+- A node validates every command itself. Filesystem browsing returns only metadata. The node confines [writable paths and static file directories](configuration-and-runtime.md#selecting-server-paths) to `runtime/resources/`. Host network writes use fixed fields and a node-issued plan. Artifacts must match the digest the panel supplies. Configurations pass `sing-box check` with the exact selected core before activation.
 - The panel sends a node only that node's configuration, artifacts and grants. Subscription tokens, source contents, administrator credentials and other nodes' data never leave the panel.
 - The panel stores node public keys, never node private keys. A compromised node cannot impersonate another node or read panel data.
 
@@ -196,7 +211,7 @@ too, while the node runs.
 | Node release of the panel's version | Panel, which downloads both platforms' node binaries with the release's signed checksums into `release-cache/VERSION/`, verifies them with its embedded key and removes other versions | Nodes fetch it from the release endpoint and verify it again with their own embedded key |
 | Executables and their last update attempt | Each service, which replaces its own binary when it may or stages a release for its system unit's install step | The node reports its last attempt in its state report |
 | Runtime process, intents and recovery | Node | The panel shows the reported state |
-| Host facts, metrics, public IP, filesystem | Node, live | The panel keeps bounded metrics history |
+| Host facts, metrics, public IP and its location, filesystem | Node, live | The panel keeps bounded metrics history |
 | Traffic counters | Node, cumulative across core restarts in a durable checkpoint | The panel computes each node's deltas, its periods from its own reset day, and its usage against its own quota |
 | Core log files | Node, bounded and sanitized by the retention the panel's settings set | The panel relays reads on demand and keeps no copy |
 | Panel events and operation outcomes | The panel's service output, not stored | Events about a node carry its node ID |
@@ -223,7 +238,7 @@ written before that baseline.
 
 ## Commands and consistency
 
-- Every command carries a request ID. The node records each result under its request ID for a day, so a repeated request returns the recorded result, and it runs runtime-changing commands through its prepare, perform and complete intent with a generation, so an interrupted command recovers after a node restart.
+- Every command carries a request ID. For commands that can change state, the node records the result under its request ID for a day, so a repeated request returns the recorded result. It runs runtime-changing commands through its prepare, perform and complete intent with a generation, so an interrupted command recovers after a node restart.
 - The panel checks a revision against the configuration schema of the core it is for before sending it: the selected core for enable and check, and the core the node reports enabled for start and restart. A revision is sent unchecked when no schema can be had for the core, including an enabled core the panel holds no record of; the node's `sing-box check` still gates it. The node accepts a revision ID only with the same bytes and rejects bytes that do not match the digest.
 - A command that can change the node's state keeps only its deadline once sent: a browser that disconnects does not cancel a change the node already started.
 - A management mutation for a node waits for that node's result within the command deadline and returns the completed result.
@@ -249,9 +264,9 @@ written before that baseline.
 
 A node sends a state report when its state changes: after a state-changing
 command, after a new runtime transition, and when a periodic check finds a
-change such as a new public IP. It sends a metrics sample every ten seconds;
-the panel keeps the sample's time unless it lies ahead of the panel's clock or
-more than 20 seconds behind it, and then uses its own.
+change such as a new public IP or location. It sends a metrics sample every
+ten seconds. The panel keeps the sample's time unless it lies ahead of the
+panel's clock or more than 20 seconds behind it, and then uses its own.
 While a browser views a node's live metrics, the panel sends `TelemetryControl`
 to raise that node to one sample per second and lowers it again when the last
 viewer leaves. When the panel settings change the core log retention, the panel
@@ -402,6 +417,7 @@ internal/
   procctl/               local service control and lease
   settingsfile/          settings-file reads, writer lock, data directory, dotted fields and field order of both services
   netguard/              which addresses count as public for outbound fetches and reported host addresses
+  geo/                   monthly DB-IP database downloads and local lookups of public addresses
   database/              SQLite opening, pragmas, migrations and data-directory locks shared by both stores; snapshots for backups
   logredact/             log redaction applied by both services
   webauth/               password hashing, login limits, origin and CSRF checks of both management APIs

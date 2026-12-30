@@ -100,6 +100,13 @@ export function createCoreHttpApi(context: HttpApiContext) {
         method: 'GET', signal,
       });
     },
+    checkConfigurationDraft(input, signal) {
+      return request<void>(fetcher, `${nodeUrl()}/config/check`, {
+        method: 'POST',
+        body: JSON.stringify({ core_artifact_id: input.coreArtifactID, content: input.content }),
+        headers: writeJSONHeaders(), signal,
+      });
+    },
     compileConfiguration(input, signal) {
       return request<ConfigurationCompile>(fetcher, `${nodeUrl()}/config/compile`, {
         method: 'POST',

@@ -1,6 +1,7 @@
 import { CircleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
+import { Spinner } from '@shared/components/ui/spinner';
 import { toast } from '@shared/components/ui/toast-manager';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
@@ -15,9 +16,9 @@ import { useApiClient } from '@/api/api-client-context';
 import { FormActions } from '@/components/form-actions';
 import { RegionError } from '@/components/region-state';
 import { LoadingState } from '@/components/loading-state';
-import { describeRequestError } from '@/components/error-notice';
 import { FileToolbar, StripDivider } from '@/components/title-strip';
 import { useOptionalSharedTelemetry } from '@/components/node-workspace';
+import { describeRequestError, toastFailure } from '@/components/error-notice';
 import { useConfigurationSessionStore } from '@/stores/configuration-session.store';
 
 import type { ConfigurationReview } from './configuration-review';
@@ -71,38 +72,6 @@ export function ConfigurationPage() {
     if (installed.status === 'ready') reconcileVersion(installed.versions, enabledVersion);
   }, [enabledVersion, installed.status, installed.versions, reconcileVersion]);
 
-  /** Checks the saved file with the selected core; `saved` says a save just made the draft the file. */
-  async function check(saved = false) {
-    if (
-      (canonical.dirty && !saved)
-      || canonical.editorError !== null
-      || checking
-      || installed.status !== 'ready'
-      || schemaVersion === ''
-    ) {
-      return;
-    }
-    const controller = new AbortController();
-    checkControllerRef.current = controller;
-    setChecking(true);
-    try {
-      const runtime = await client.getRuntimeStatus(controller.signal);
-      const candidates = installed.artifacts.filter(artifact => artifact.exact_version === schemaVersion);
-      const enabledID = runtime.enabled_core?.exact_core_version === schemaVersion
-        ? runtime.enabled_core.core_artifact_id
-        : undefined;
-      const core = candidates.find(item => item.id === enabledID) ?? candidates[0];
-      if (core === undefined) throw new Error(t('configuration.file.noCore'));
-      const result = await client.compileConfiguration({ coreArtifactID: core.id }, controller.signal);
-      if (result.artifact.state !== 'ready') throw new Error(t('configuration.file.checkFailed'));
-      if (!controller.signal.aborted) toast.add({ title: t('configuration.file.checked'), type: 'success' });
-    } catch (error) {
-      if (!controller.signal.aborted) toast.add({ title: error instanceof Error ? error.message : t('configuration.file.checkFailed'), type: 'error' });
-    } finally {
-      if (!controller.signal.aborted) setChecking(false);
-    }
-  }
-
   // The visual editor reviews its draft against the saved file and the schema's limits.
   const file = canonical.state.file;
   const savedDraft = useMemo(() => {
@@ -124,7 +93,7 @@ export function ConfigurationPage() {
     () => canonical.draft === null ? [] : savedChanges(savedDraft ?? {}, canonical.draft),
     [canonical.draft, savedDraft],
   );
-  // Since the file was loaded or saved: the fields left, and whether a save was refused, which shows every problem.
+  // Track fields left since loading or saving. A refused save or validation reveals every problem.
   const [attention, setAttention] = useState<Attention>(() => ({ file, left: new Set(), all: false }));
   const [reveal, setReveal] = useState<ConfigurationReview['reveal']>(null);
   // A revert starts the visual editor afresh, as the saved file opens it.
@@ -170,6 +139,7 @@ export function ConfigurationPage() {
     && (installed.status === 'loading' || schema.status === 'loading')
   );
   const locked = !fileReady || canonical.saving || checking;
+  const canCheck = !locked && !invalid && schemaVersion !== '';
   const reviewed = editor === 'visual' && resolution !== null && canonical.draft !== null;
   const shown = reviewed ? problems.filter((problem) => review.shows(problem.pointer)) : [];
 
@@ -178,22 +148,45 @@ export function ConfigurationPage() {
     setReveal({ pointer, nonce: revealCountRef.current });
   }
 
-  /** Saves the draft, then checks the file with its core when asked; a draft with problems stays on its first one. */
-  async function save(andCheck: boolean) {
-    if (reviewed && problems.length > 0) {
-      setAttention((previous) => ({ file, left: previous.file === file ? previous.left : new Set(), all: true }));
-      showProblem(problems[0].pointer);
-      toast.add({
-        title: t('configuration.error.notSaved'),
-        description: summarizeProblems(problems, t, i18n.language),
-        type: 'error',
-      });
-      return;
+  function reportProblems(title: string) {
+    if (!reviewed || problems.length === 0) return false;
+    setAttention((previous) => ({ file, left: previous.file === file ? previous.left : new Set(), all: true }));
+    showProblem(problems[0].pointer);
+    toast.add({ title, description: summarizeProblems(problems, t, i18n.language), type: 'error' });
+    return true;
+  }
+
+  function save() {
+    if (!reportProblems(t('configuration.error.notSaved'))) void canonical.save();
+  }
+
+  async function check() {
+    if (!canCheck || reportProblems(t('configuration.file.checkFailed'))) return;
+    const controller = new AbortController();
+    checkControllerRef.current = controller;
+    setChecking(true);
+    try {
+      const runtime = await client.getRuntimeStatus(controller.signal);
+      const candidates = installed.artifacts.filter(artifact => artifact.exact_version === schemaVersion);
+      const enabledID = runtime.enabled_core?.exact_core_version === schemaVersion
+        ? runtime.enabled_core.core_artifact_id
+        : undefined;
+      const core = candidates.find(item => item.id === enabledID) ?? candidates[0];
+      if (core === undefined) throw new Error(t('configuration.file.noCore'));
+      if (canonical.dirty || file?.revision === 0) {
+        await client.checkConfigurationDraft({
+          coreArtifactID: core.id, content: canonical.state.content,
+        }, controller.signal);
+      } else {
+        const result = await client.compileConfiguration({ coreArtifactID: core.id }, controller.signal);
+        if (result.artifact.state !== 'ready') throw new Error(t('productLogs.errors.core_check_failed'));
+      }
+      if (!controller.signal.aborted) toast.add({ title: t('configuration.file.checked'), type: 'success' });
+    } catch (error) {
+      if (!controller.signal.aborted) toastFailure(t('configuration.file.checkFailed'), error);
+    } finally {
+      if (!controller.signal.aborted) setChecking(false);
     }
-    if (canonical.dirty || file?.revision === 0) {
-      if (await canonical.save() === null) return;
-    }
-    if (andCheck) await check(true);
   }
 
   function revert() {
@@ -266,7 +259,7 @@ export function ConfigurationPage() {
               </TabsList>
               <StripDivider className='max-sm:hidden' />
               <Select
-                disabled={installed.status !== 'ready' || noInstalledVersions}
+                disabled={checking || installed.status !== 'ready' || noInstalledVersions}
                 value={schemaVersion || null}
                 onValueChange={value => setSelectedSchemaVersion(value)}
               >
@@ -329,7 +322,7 @@ export function ConfigurationPage() {
             canSave={!locked && (canonical.dirty || file?.revision === 0)}
             saving={canonical.saving}
             onRevert={revert}
-            onSave={() => void save(false)}
+            onSave={save}
             saveLabel={t('configuration.file.save')}
             status={shown.length > 0
               ? (
@@ -342,14 +335,15 @@ export function ConfigurationPage() {
             validation={(
               <Button
                 aria-busy={checking || undefined}
-                aria-label={!checking && !canonical.dirty ? t('configuration.file.check') : undefined}
-                className='px-2'
-                disabled={locked || invalid || schemaVersion === '' || (!canonical.dirty && file?.revision === 0)}
-                onClick={() => void save(true)}
+                aria-label={checking ? t('configuration.file.checking') : t('configuration.file.check')}
+                className='gap-1 px-1'
+                disabled={!canCheck}
+                onClick={() => void check()}
                 type='button'
                 variant='outline'
               >
-                {checking ? t('configuration.file.checking') : canonical.dirty ? t('configuration.file.saveAndCheck') : t('configuration.file.checkShort')}
+                {checking && <Spinner aria-hidden='true' />}
+                {t('configuration.file.checkShort')}
               </Button>
             )}
           />

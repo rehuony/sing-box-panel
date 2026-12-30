@@ -19,7 +19,7 @@ const ORDER: readonly Tone[] = ['user', 'ok', 'warn', 'down', 'off', 'imported']
 /** What the legend holds to press: as tall as a finger needs on a touch screen, past its bar. */
 const pressable = 'inline-flex h-7 flex-none cursor-pointer items-center rounded-[var(--radius-control)] outline-none hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)] pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2';
 
-/** What the map shows now, which is all its legend explains. */
+/** Line symbols depend on the current map. The node and user key stays fixed. */
 export interface Legend {
   /** Some line has no link left that works. */
   cut: boolean;
@@ -27,7 +27,6 @@ export interface Legend {
   preview: boolean;
   tracing: boolean;
   traffic: boolean;
-  tones: ReadonlySet<Tone>;
 }
 
 function Item({ children, mark }: { children: string; mark: ReactNode }) {
@@ -69,9 +68,8 @@ export function MapFoot({
   const footRef = useRef<HTMLDivElement>(null);
   const legendRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const tones = ORDER.filter(tone => legend.tones.has(tone));
   // How much the legend gives up starts over whenever what it holds or the room it has changes.
-  const holds = [phone, t('network.legend.users'), ...tones, legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, empty, geo?.city_release, geo?.last_error, width].join();
+  const holds = [phone, t('network.legend.users'), legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, empty, geo?.city_release, geo?.last_error, width].join();
   const [fit, setFit] = useState({ holds: '', level: 0 });
   const [least, most] = phone ? [2, 3] : [0, 2];
   const level = fit.holds === holds ? fit.level : least;
@@ -98,7 +96,7 @@ export function MapFoot({
     else onFit();
   }, [holds, level, most, onFit, sheet]);
 
-  const states = tones.map(tone => <Item key={tone} mark={<StateMark tone={tone} />}>{t(TONE_WORD[tone])}</Item>);
+  const states = ORDER.map(tone => <Item key={tone} mark={<StateMark tone={tone} />}>{t(TONE_WORD[tone])}</Item>);
   const directions = legend.traffic && level < 3 && [
     <Item key='out' mark={<ArrowUp aria-hidden className='size-3.5 text-[var(--color-highlight-magenta)]' />}>{t('network.route.out')}</Item>,
     <Item key='back' mark={<ArrowDown aria-hidden className='size-3.5 text-[var(--color-highlight-cyan)]' />}>{t('network.route.back')}</Item>,
@@ -163,9 +161,8 @@ export function MapFoot({
         ? (
             <ViewBar
               className={cn(
-                barClass, 'gap-4 self-start sm:[@media(max-height:500px)]:hidden',
-                // Many states share out a phone's whole width.
-                level < 3 && (tones.length > 4 || directions) && 'max-sm:w-full max-sm:justify-between max-sm:gap-1',
+                barClass, 'max-w-full gap-4 self-start sm:max-md:gap-2 sm:[@media(max-height:500px)]:hidden',
+                level < 3 && 'max-sm:w-full max-sm:justify-between max-sm:gap-1',
                 level === 3 && 'h-auto w-full flex-wrap gap-x-3 gap-y-1 py-2',
               )}
               ref={legendRef}

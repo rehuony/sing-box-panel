@@ -466,12 +466,13 @@ and reconnect.
 The configuration UI combines version-scoped RJSF controls with a lossless
 sing-box JSON editor. It preserves unknown fields and unmodified large-number
 lexemes, and never adds panel metadata to executable configuration. A version
-the panel serves no schema for uses the Advanced editor only. The Web UI offers Save and Validate, with validation feedback in a Toast;
-while the draft differs from the saved file, the action bar counts its changes
-beside Revert and Validate saves first. The visual editor checks the limits the
-schema states (`configuration-problems`): a problem shows once its field is left
-or after a refused save, and a save or an entry dialog's apply with problems is
-refused, opening the first one's section, tab and field.
+the panel serves no schema for uses the Advanced editor only. The action bar
+counts unsaved changes beside Revert, Validate and Save. Validate checks an
+edited or new draft with the selected core without saving it. For an unchanged
+file it checks the saved revision. Both report the result in a toast.
+The visual editor checks the schema's limits (`configuration-problems`) when
+leaving a field. Validation, saving or applying a dialog with problems reveals
+the first problem's section, tab and field.
 Visual fields, Advanced JSON and visual module navigation share one in-memory
 draft for the authenticated session. Internal tab changes retain that draft;
 only leaving the configuration route or unloading the page invokes the

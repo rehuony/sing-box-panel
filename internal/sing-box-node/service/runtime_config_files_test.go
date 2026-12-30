@@ -14,9 +14,11 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-node/store"
 )
 
-func TestRuntimeConfigCleanupPreservesSQLiteEvidenceAcrossReopen(t *testing.T) {
+// Install a second core for checks while the node runs its original one.
+func seedRuntimeCheck(t *testing.T) (*store.Store, *Node, store.CoreArtifact) {
+	t.Helper()
 	ctx := t.Context()
-	database, _, observation := seedRuntimeObservation(t, ctx)
+	database, node, observation := seedRuntimeObservation(t, ctx)
 	core, err := database.GetCoreArtifact(ctx, observation.CoreArtifactID)
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +31,51 @@ func TestRuntimeConfigCleanupPreservesSQLiteEvidenceAcrossReopen(t *testing.T) {
 	if _, err := database.UpsertCoreArtifact(ctx, core); err != nil {
 		t.Fatal(err)
 	}
+	return database, node, core
+}
+
+func TestCheckDraftUsesSelectedCoreWithoutReplacingSavedConfiguration(t *testing.T) {
+	ctx := t.Context()
+	database, node, core := seedRuntimeCheck(t)
+	before, err := database.Bootstrap(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := []byte(`{"log":{"level":"debug"}}`)
+	executor := &configSnapshotExecutor{t: t, expected: draft}
+	dir := filepath.Join(t.TempDir(), "runtime")
+	manager, err := coreruntime.NewManager(coreruntime.Options{RuntimeDir: dir, Executor: executor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(ctx)
+	node.runtimeControl = &runtimeServices{database: database, commands: node, manager: manager}
+	if err := node.CheckDraft(ctx, core.ID, draft); err != nil {
+		t.Fatal(err)
+	}
+	if err := node.CheckDraft(ctx, "missing", draft); !errors.Is(err, store.ErrCoreArtifactNotFound) {
+		t.Fatalf("absent core: %v", err)
+	}
+	if err := node.CheckDraft(ctx, core.ID, []byte(`{"inbounds":[{"type":"tun"}]}`)); err == nil {
+		t.Fatal("accepted a reserved host inbound")
+	}
+	if err := node.CheckDraft(ctx, core.ID, []byte(`{"log":{"output":"../outside"}}`)); !errors.Is(err, coreruntime.ErrMaterialization) {
+		t.Fatalf("external log: %v", err)
+	}
+	if executor.checks != 1 {
+		t.Fatalf("core checked %d drafts, want only the valid candidate", executor.checks)
+	}
+	if files, err := os.ReadDir(filepath.Join(dir, "configs")); err != nil || len(files) != 0 {
+		t.Fatalf("draft files after checking: %v, %v", files, err)
+	}
+	if after, err := database.Bootstrap(ctx); err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("checking a draft changed the saved or applied configuration: %+v, %v", after, err)
+	}
+}
+
+func TestRuntimeConfigCleanupPreservesSQLiteEvidenceAcrossReopen(t *testing.T) {
+	ctx := t.Context()
+	database, _, core := seedRuntimeCheck(t)
 	startup, err := database.GetStartupArtifact(ctx, "startup-runtime-test")
 	if err != nil {
 		t.Fatal(err)

@@ -76,6 +76,9 @@ func (s *runtimeServices) ExecuteRuntime(ctx context.Context, input RuntimeReque
 	case "rollback":
 		intent, err = s.commands.PrepareRuntimeIntent(ctx, store.RuntimeIntentRollback, input.BundleID)
 	case "check":
+		if input.draft != nil {
+			return result, s.checkBundle(ctx, *input.draft, s.tunEnabled())
+		}
 		summary, checkErr := s.checkStartup(ctx, input.StartupArtifactID)
 		result.Startup = &summary
 		return result, checkErr

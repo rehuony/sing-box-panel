@@ -302,8 +302,15 @@ func TestNodeSharesTheWebPortAndLosesSessionWhenRemoved(t *testing.T) {
 	}
 	resources := filepath.Join(nodeDir, "runtime", "resources")
 	page, err := service.Browse(t.Context(), enrolled.NodeID, fleet.PathQuery{})
-	if err != nil || page.Root != resources || page.Path != resources || page.Parent != resources {
+	if err != nil || page.Root != "/" || page.Path != resources || page.Parent != filepath.Dir(resources) {
 		t.Fatalf("node resource directory: %+v %v", page, err)
+	}
+	external := t.TempDir()
+	if input, err := service.Resolve(t.Context(), enrolled.NodeID, external, "directory"); err != nil || input.Path != external {
+		t.Fatalf("external input directory: %+v %v", input, err)
+	}
+	if _, err := service.Resolve(t.Context(), enrolled.NodeID, external, "output-directory"); !fleet.IsProblem(err, "filesystem_invalid") {
+		t.Fatalf("external output directory: %v", err)
 	}
 	selection, err := service.Resolve(t.Context(), enrolled.NodeID, "core.log", "output-file")
 	if err != nil || selection.Path != filepath.Join(resources, "core.log") || selection.Exists {

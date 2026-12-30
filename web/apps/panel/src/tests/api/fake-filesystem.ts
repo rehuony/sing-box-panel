@@ -1,9 +1,15 @@
 // An in-memory node filesystem for path picker tests.
-import type { ApiClient, FilesystemEntry } from '@/api/api-client';
+import type { ApiClient, FilesystemEntry, FilesystemMode } from '@/api/api-client';
 
 import { ApiRequestError } from '@/api/api-client';
 
-const base = '/var/lib/sing-box-panel/runtime';
+const base = '/var/lib/sing-box-panel/runtime/resources';
+
+export function selectionKind(mode: FilesystemMode) {
+  if (mode === 'output-file') return 'file';
+  if (mode === 'output-directory') return 'directory';
+  return mode;
+}
 
 function normalize(path: string): string {
   const parts: string[] = [];
@@ -21,7 +27,7 @@ function parent(path: string): string {
 export function createFakeFilesystemApi() {
   const entries = new Map<string, FilesystemEntry>();
   for (const [kind, paths] of Object.entries({
-    directory: ['/', '/etc', '/etc/sing-box', '/var', '/var/lib', '/var/lib/sing-box-panel', base, `${base}/rules`, `${base}/logs`],
+    directory: ['/', '/etc', '/etc/sing-box', '/var', '/var/lib', '/var/lib/sing-box-panel', parent(base), base, `${base}/rules`, `${base}/logs`],
     file: ['/etc/sing-box/certificate.pem', '/etc/sing-box/private.key', `${base}/rules/local.srs`, `${base}/.hidden`, `${base}/cache.db`],
     socket: [`${base}/protect.sock`],
   })) {
@@ -53,8 +59,11 @@ export function createFakeFilesystemApi() {
     async resolveFilesystemPath(input, signal) {
       signal?.throwIfAborted();
       const path = normalize(input.path);
+      if (input.mode !== 'file' && input.mode !== 'directory' && path !== base && !path.startsWith(`${base}/`)) {
+        fail('filesystem_invalid', 400);
+      }
       const entry = entries.get(path);
-      const expected = input.mode === 'output-file' ? 'file' : input.mode;
+      const expected = selectionKind(input.mode);
       if (entry && entry.kind !== expected) fail('filesystem_type_mismatch', 422);
       if (!entry && (input.mode !== 'output-file' || entries.get(parent(path))?.kind !== 'directory')) fail('filesystem_not_found', 404);
       return { path, parent: parent(path), kind: expected, exists: !!entry, symlink: false };

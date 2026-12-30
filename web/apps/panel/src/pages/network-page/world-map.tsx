@@ -174,7 +174,7 @@ export function WorldMap({
     };
   }, [engine, footRef]);
 
-  // Whatever React has drawn anew finds its place on the next frame; the first places known also frame the view.
+  // Whatever React has drawn anew finds its place on the next frame. The first located node also frames the view.
   const { chosen, dark, lines, list, marks, names, panel, phone, places, scene, site } = view;
   useEffect(() => {
     engine.start();

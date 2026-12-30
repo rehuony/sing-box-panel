@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/buildinfo"
@@ -79,11 +78,7 @@ func newSystemDFCommand(state *options, service systemdService) *cobra.Command {
 				return err
 			}
 			report, err := inspectInstanceFiles(cmd.Context(), state.settingsPath, scope, service, state.historyPath)
-			if err != nil {
-				_ = cliui.Write(cmd.OutOrStdout(), state.format, report, instanceFilesText(report, cliui.NewStyle(cmd.OutOrStdout(), state.format)))
-				return &cliui.Error{Kind: cliui.ErrorValidation, Code: "instance_files_unavailable", Message: err.Error(), Cause: err}
-			}
-			return cliui.Write(cmd.OutOrStdout(), state.format, report, instanceFilesText(report, cliui.NewStyle(cmd.OutOrStdout(), state.format)))
+			return cliui.WriteInventory(cmd.OutOrStdout(), state.format, report, err)
 		},
 	}
 	cliui.AddScopeFlag(command, &rawScope)
@@ -100,15 +95,11 @@ func newSystemPruneCommand(state *options, service systemdService) *cobra.Comman
 				return err
 			}
 			report, err := inspectInstanceFiles(cmd.Context(), state.settingsPath, scope, service, state.historyPath)
-			if err != nil {
-				_ = cliui.Write(cmd.OutOrStdout(), state.format, report, instanceFilesText(report, cliui.NewStyle(cmd.OutOrStdout(), state.format)))
-				return &cliui.Error{Kind: cliui.ErrorValidation, Code: "instance_files_unavailable", Message: err.Error(), Cause: err}
+			if err != nil || !yes {
+				report.Preview = err == nil
+				return cliui.WriteInventory(cmd.OutOrStdout(), state.format, report, err)
 			}
-			report.Preview = !yes
 			style := cliui.NewStyle(cmd.OutOrStdout(), state.format)
-			if !yes {
-				return cliui.Write(cmd.OutOrStdout(), state.format, report, instanceFilesText(report, style))
-			}
 			result, cleanupErr := pruneInstance(cmd.Context(), report, service)
 			if err := cliui.Write(cmd.OutOrStdout(), state.format, result, cleanupText(result, cleanupErr, style)); err != nil {
 				return err
@@ -194,87 +185,29 @@ func classifyCleanupError(err error) error {
 	return &cliui.Error{Kind: cliui.ErrorConflict, Code: "instance_cleanup_failed", Message: err.Error(), Cause: err}
 }
 
-func instanceFilesText(report instanceFilesReport, style cliui.Style) string {
-	heading := style.Title("Instance files")
-	if report.Preview {
-		heading = style.Warning("Cleanup preview — no changes")
+func (report instanceFilesReport) InventoryText(style cliui.Style) string {
+	view := cliui.Inventory{
+		Config: style.Path(report.SettingsPath), Service: instanceServiceText(report),
+		Preview: report.Preview, Removable: hasCleanupTargets(report), Warnings: report.Warnings,
+		Entries: make([]cliui.TreeEntry, 0, len(report.Entries)+len(report.Service.Files)),
 	}
-	config, executable := style.Path(report.SettingsPath), ""
 	for _, entry := range report.Entries {
 		switch {
 		case entry.Role == "panel settings" && entry.State == "missing":
-			config += " (missing)"
+			view.Config += " (missing)"
 		case entry.Role == "panel executable":
-			executable = style.Path(entry.Path)
+			view.Executable = entry.Path
+		}
+		if entry.State != "missing" {
+			view.Entries = append(view.Entries, cliui.InstanceEntry(entry))
 		}
 	}
-	entries := make([]cliui.TreeEntry, 0, len(report.Entries)+len(report.Service.Files))
-	for _, entry := range report.Entries {
-		if entry.State == "missing" {
-			continue
+	for _, file := range report.Service.Files {
+		if file.State != "missing" {
+			view.Entries = append(view.Entries, cliui.ServiceEntry(file, report.Service.Scope, report.ServiceMatches))
 		}
-		var labels []string
-		switch entry.State {
-		case "file":
-		case "directory":
-			if entry.Empty != nil && *entry.Empty {
-				labels = append(labels, "empty")
-			}
-		case "symlink":
-			labels = append(labels, "link")
-		default:
-			labels = append(labels, entry.State)
-		}
-		switch entry.Role {
-		case "panel executable":
-			labels = append(labels, "executable")
-		case "cleanup history":
-			labels = append(labels, "history")
-		case "historical path; ownership unconfirmed":
-			labels = append(labels, "historical; confirm ownership")
-		case "panel settings":
-			labels = append(labels, "settings")
-		case "instance data directory":
-			labels = append(labels, "data")
-		}
-		if entry.Cleanup == "retain" {
-			labels = append(labels, "retained")
-		}
-		entries = append(entries, cliui.TreeEntry{Path: entry.Path, Label: strings.Join(labels, ", "),
-			Directory: entry.State == "directory", Size: entry.Bytes, Sized: entry.State == "file"})
 	}
-	for _, entry := range report.Service.Files {
-		if entry.State == "missing" {
-			continue
-		}
-		label := "service"
-		if report.Service.Scope != "" {
-			label += ", " + string(report.Service.Scope)
-		}
-		if entry.State == "enablement link" {
-			label += ", enablement link"
-		} else if entry.Retained {
-			label += ", retained"
-		} else if !report.ServiceMatches || !entry.Managed {
-			label += ", outside scope"
-		}
-		entries = append(entries, cliui.TreeEntry{Path: entry.Path, Label: label})
-	}
-	var notes []string
-	if !hasCleanupTargets(report) {
-		notes = append(notes, "No removable resources remain for this instance.")
-	} else if report.Preview {
-		notes = append(notes, style.Warning("Pass --yes to stop this instance and permanently delete its settings and all data."))
-	}
-	for _, warning := range report.Warnings {
-		notes = append(notes, style.Warning("Warning:")+" "+warning)
-	}
-	fields := cliui.Fields(
-		cliui.Field{Label: "Config", Value: config},
-		cliui.Field{Label: "Executable", Value: executable},
-		cliui.Field{Label: "Service", Value: instanceServiceText(report)},
-	)
-	return cliui.Section(heading, fields, style.Tree(entries), cliui.Lines(notes...))
+	return style.Inventory(view)
 }
 
 // instanceServiceText reports the inspected service and whether its unit

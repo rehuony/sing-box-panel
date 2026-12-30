@@ -315,6 +315,10 @@ export interface ApiClient {
     input: SubscriptionSourceCreate,
     signal?: AbortSignal,
   ) => Promise<SubscriptionSource>;
+  checkConfigurationDraft: (
+    input: { coreArtifactID: string; content: string },
+    signal?: AbortSignal,
+  ) => Promise<void>;
   setSubscriptionTokenEnabled: (
     tokenID: string,
     enabled: boolean,

@@ -23,6 +23,20 @@ describe('createHttpApiClient core and configuration domain', () => {
       vi.useRealTimers();
     }
   });
+  it('checks the exact draft text in one request without saving or compiling a revision', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = createHttpApiClient({ baseUrl: '/panel/api/v1', fetcher }).forNode('node_a');
+    const content = '{\n  "value": 9007199254740993\n}';
+
+    await expect(client.checkConfigurationDraft({ coreArtifactID: 'core_1', content })).resolves.toBeUndefined();
+
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith('/panel/api/v1/nodes/node_a/config/check', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ core_artifact_id: 'core_1', content }),
+    }));
+  });
+
   it('compiles raw configuration for an immutable core artifact', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response(JSON.stringify({ supported: true, items: [] }), {

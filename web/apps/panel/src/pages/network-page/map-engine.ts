@@ -19,7 +19,7 @@ import { gather, signatureOf, TONES } from './map-marks';
 import { CALM, easeOut, SHORT, THROW, travel, zoomPath } from './map-motion';
 import { CENTRED, centredAt, grow, meets, NAME_SIDES, seatList, seatNames } from './map-seats';
 import { bendFor, BENDS, curve, lengthsOf, LOOP_ROOM, loopAt, nearer, nearest, shareOf, wayOf } from './map-lines';
-import { clamp, eastOf, gridsFor, MAX_SCALE, middleOf, NORTH, RAD, snapped, SOUTH, TAU, turn } from './map-projection';
+import { clamp, eastOf, gridsFor, MAX_SCALE, middleOf, miller, NORTH, RAD, snapped, SOUTH, TAU, turn } from './map-projection';
 
 /**
  * What a list is about: a mark, by a place it stands for; a line, by its links
@@ -208,8 +208,9 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
   /** How far out the reader may zoom, and the meridian in the middle of the network, as it was last framed. */
   let least = 200;
   let middle = 0;
-  /** Whether the last fit framed known places or the world alone. */
-  let framedPlaces = false;
+  /** Users can have a place before the first node does. */
+  const hasNodes = () => live.current.places.some(place => place.spots.some(spot => spot.tone !== 'user'));
+  let framedNodes = false;
   /** The scale of the whole network, past which the reader has zoomed in. */
   let first = 200;
   /** The scale lines take their bends for: the network's as it was last framed, so none leaps once it has grown. */
@@ -335,16 +336,22 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     const { links, places: all } = live.current;
     const [side, top, bottom] = phone() ? [40, 48, 132] : [56, 56, 100];
     const [across, down] = [size.w - side * 2, size.h - top - bottom];
+    const fill = (size.h - foot()) / (NORTH - SOUTH);
+    least = Math.max(16, (size.w + 2 * RIM) / TAU, phone() ? fill * 0.75 : 0);
+    if (!hasNodes()) {
+      // Frame mainland China (73–135° E, up to 54° N). On tall screens keep the centre below the map's northern limit.
+      middle = 104 * RAD;
+      const y = miller(35);
+      const fit = Math.min(across / (62 * RAD), down / (2 * (miller(54) - y)));
+      return { k: scaled(Math.max(fit, size.h / (2 * (NORTH - y)))), x: middle, y };
+    }
     middle = middleOf(all.map(place => place.longitude), links);
     const easts = all.map(place => eastOf(place.longitude, middle));
-    const span = (list: readonly number[]) => (list.length > 0 ? Math.max(...list) - Math.min(...list) : 0);
+    const span = (list: readonly number[]) => Math.max(...list) - Math.min(...list);
     const [width, height] = [span(easts), span(all.map(place => place.height))];
-    const world = (size.w + 2 * RIM) / TAU;
-    const fit = all.length ? Math.min(across / Math.max(0.01, width), down / Math.max(0.01, height), 700) : world;
-    const fill = (size.h - foot()) / (NORTH - SOUTH);
-    least = Math.max(16, world, clamp(phone() ? fill * 0.75 : 0, fit, fill));
-    const k = clamp(least, fit, MAX_SCALE);
-    if (all.length === 0) return hold({ k, x: middle, y: (NORTH + SOUTH - foot() / k) / 2 });
+    const fit = Math.min(across / Math.max(0.01, width), down / Math.max(0.01, height), 700);
+    least = Math.max(least, Math.min(fit, fill));
+    const k = scaled(fit);
     const room = size.w - 2 * RIM;
     const wide = width * k > room ? fullest(all, eastward, room / k) : all;
     const held = height * k > down + 1 ? fullest(wide, upward, down / k) : wide;
@@ -1217,7 +1224,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     const { aim } = live.current;
     first = to.k;
     back = aim ? 'home' : null;
-    framedPlaces = live.current.places.length > 0;
+    framedNodes = hasNodes();
     steered = false;
     moved = false;
     const wanted = aim ? wantedNow(aim, true) : [];
@@ -1377,12 +1384,12 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     first = camera.k;
     bentAt = first;
     blend = null;
-    framedPlaces = live.current.places.length > 0;
+    framedNodes = hasNodes();
   }
 
-  /** Fit when the first place arrives or the last one goes, unless the reader has moved the view. */
+  /** Fit when the first located node arrives or the last one goes, unless the reader has moved the view. */
   function start() {
-    if (moved || size.w === 0 || framedPlaces === (live.current.places.length > 0)) return;
+    if (moved || size.w === 0 || framedNodes === hasNodes()) return;
     back = null;
     frameNetwork();
     if (live.current.aim) look();

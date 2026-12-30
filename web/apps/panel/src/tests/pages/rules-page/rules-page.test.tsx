@@ -31,6 +31,34 @@ async function deleteCurrentSet(user: UserEvent) {
 }
 
 describe('rules page', () => {
+  it('previews a new set, selects the unreadable row and imports only distinct items into a draft', async () => {
+    const user = userEvent.setup();
+    const client = mount();
+    await user.click(await screen.findByRole('button', { name: 'New rule set' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Import rule text' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Import rule text' }));
+    const name = dialog.getByRole('textbox', { name: 'Rule set name' });
+    expect(name).toHaveValue('');
+    expect(name).toHaveAttribute('placeholder', 'Imported rules');
+    const field = EditorView.findFromDOM(dialog.getByRole('textbox', { name: 'Rule text' }))!;
+    act(() => field.dispatch({ changes: { from: 0, insert: 'example.com example.org\nUNKNOWN,value\ngeosite:netflix\nexample.com' } }));
+    expect(dialog.getByText('1 unreadable')).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Import 3 items' }));
+    expect(field.state.sliceDoc(field.state.selection.main.from, field.state.selection.main.to)).toBe('UNKNOWN,value');
+
+    act(() => field.dispatch(field.state.replaceSelection('# a comment')));
+    await user.click(dialog.getByRole('button', { name: 'Import 3 items' }));
+    expect(await screen.findByRole('region', { name: 'Imported rules' })).toBeVisible();
+    expect(client.saveRules).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.saveRules).toHaveBeenCalledOnce());
+    expect(vi.mocked(client.saveRules).mock.calls[0][0].sets.at(-1)?.lines).toEqual([
+      { kind: 'list', value: 'geosite:netflix' },
+      { kind: 'domain_suffix', value: 'example.com' },
+      { kind: 'domain_suffix', value: 'example.org' },
+    ]);
+  });
+
   it('adds mixed rules to a new set and saves only that set from a library batch', async () => {
     const user = userEvent.setup();
     const client = mount();
@@ -38,7 +66,12 @@ describe('rules page', () => {
     await user.click(screen.getByRole('button', { name: 'New rule set' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Add from the library' }));
     const library = await screen.findByRole('dialog', { name: 'Add from the library' });
+    const search = within(library).getByRole('searchbox');
+    await user.type(search, 'geoip:telegram');
     await user.click(within(library).getByRole('checkbox', { name: 'Telegram' }));
+    await user.clear(search);
+    await user.type(search, 'github');
+    expect(within(library).queryByRole('checkbox', { name: 'Telegram' })).not.toBeInTheDocument();
     await user.click(within(library).getByRole('checkbox', { name: 'GitHub' }));
     await user.click(within(library).getByRole('button', { name: 'Add 2' }));
     // The last set added opens with one subscription and no custom rules.

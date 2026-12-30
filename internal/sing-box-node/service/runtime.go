@@ -265,27 +265,34 @@ func (application *Node) runtimeMaterial(
 	if err != nil {
 		return RuntimeMaterial{}, err
 	}
-	if core.ExactVersion != startup.ExactCoreVersion ||
-		core.ReportedVersion != startup.ExactCoreVersion {
+	if core.ExactVersion != startup.ExactCoreVersion {
 		return RuntimeMaterial{}, store.ErrActivationBundleNotReady
 	}
-	version, err := coreartifact.ParseExactVersion(core.ExactVersion)
-	if err != nil {
-		return RuntimeMaterial{}, err
-	}
-	// BinarySHA256 is installation metadata, not runtime evidence.
-	binaryDigest, _ := coreartifact.ParseSHA256(core.BinarySHA256)
 	configDigest, err := coreartifact.ParseSHA256(startup.ConfigSHA256)
 	if err != nil {
 		return RuntimeMaterial{}, err
 	}
-	return RuntimeMaterial{
-		Activation: activation, Startup: startup, Core: core,
-		Bundle: coreruntime.AppliedBundle{
-			ID: bundleID, ArtifactID: core.ID, ExactVersion: version,
-			ArtifactDigest: binaryDigest, BinaryPath: core.BinaryPath,
-			StartupConfig: append([]byte(nil), startup.ConfigBytes...), StartupConfigDigest: configDigest,
-		},
+	bundle, err := runtimeBundle(bundleID, core, startup.ConfigBytes, configDigest)
+	if err != nil {
+		return RuntimeMaterial{}, err
+	}
+	return RuntimeMaterial{Activation: activation, Startup: startup, Core: core, Bundle: bundle}, nil
+}
+
+func runtimeBundle(id string, core store.CoreArtifact, config []byte, digest coreartifact.SHA256) (coreruntime.AppliedBundle, error) {
+	if core.ReportedVersion != core.ExactVersion {
+		return coreruntime.AppliedBundle{}, store.ErrActivationBundleNotReady
+	}
+	version, err := coreartifact.ParseExactVersion(core.ExactVersion)
+	if err != nil {
+		return coreruntime.AppliedBundle{}, err
+	}
+	// BinarySHA256 is installation metadata, not runtime evidence.
+	binaryDigest, _ := coreartifact.ParseSHA256(core.BinarySHA256)
+	return coreruntime.AppliedBundle{
+		ID: id, ArtifactID: core.ID, ExactVersion: version,
+		ArtifactDigest: binaryDigest, BinaryPath: core.BinaryPath,
+		StartupConfig: append([]byte(nil), config...), StartupConfigDigest: digest,
 	}, nil
 }
 

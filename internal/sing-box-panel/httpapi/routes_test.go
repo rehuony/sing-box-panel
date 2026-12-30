@@ -111,10 +111,16 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 	serveConformingRequest(t, router, handler, http.MethodPut, configurationFile,
 		`{"revision":0,"content":"{}"}`, http.StatusOK, true, nil)
 
+	// Invalid draft JSON reaches the document parser even beyond the usual 4 KiB command limit.
+	serveConformingRequest(t, router, handler, http.MethodPost, nodePath+"/config/check",
+		`{"core_artifact_id":"core_1","content":"`+strings.Repeat(" ", 4096)+`{"}`, http.StatusUnprocessableEntity, true, nil)
 	fileResponse := serveConformingRequest(t, router, handler, http.MethodGet, configurationFile, "", http.StatusOK, true, nil)
 	var file nodeconfig.ConfigurationFile
 	if err := json.Unmarshal(fileResponse.Body.Bytes(), &file); err != nil {
 		t.Fatal(err)
+	}
+	if file.Revision != 1 || file.Content != "{}" {
+		t.Fatalf("checking a draft changed the file: %+v", file)
 	}
 	fileBody, err := json.Marshal(nodeconfig.ConfigurationFileWrite{Revision: file.Revision, Content: "{"})
 	if err != nil {

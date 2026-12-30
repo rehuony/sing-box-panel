@@ -20,7 +20,6 @@ export const configuration = {
     savedInvalid: 'Saved · JSON needs correction', check: 'Validate configuration', checkShort: 'Validate', checking: 'Validating…',
     checked: 'Configuration validation passed', checkFailed: 'Configuration validation failed',
     noCore: 'Install and select a core version before validating.',
-    saveAndCheck: 'Save and validate',
   },
   unsaved: 'Unsaved changes',
   problem: {

@@ -34,6 +34,8 @@ type PublicIPDetector struct {
 
 func NewPublicIPDetector() *PublicIPDetector {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// A proxy from the environment would report its own exit instead of this host's.
+	transport.Proxy = nil
 	transport.DialContext = hostnetwork.DirectDialer(3 * time.Second).DialContext
 	return &PublicIPDetector{client: &http.Client{
 		Transport:     transport,

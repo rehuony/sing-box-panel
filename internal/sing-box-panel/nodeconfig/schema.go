@@ -157,11 +157,9 @@ func (application *Service) PreviewConfiguration(
 	}, nil
 }
 
-// ValidateForCore checks a revision against the configuration schema of the
-// cached core coreArtifactID on nodeID before the revision reaches the node.
-// A revision is accepted when no schema can be had for the core; the node's
-// sing-box check still gates it.
-func (application *Service) ValidateForCore(ctx context.Context, nodeID string, revision store.CanonicalRevision, coreArtifactID string) error {
+// ValidateForCore checks a draft or revision against the cached core's schema.
+// When no schema is available, the node's sing-box check still gates it.
+func (application *Service) ValidateForCore(ctx context.Context, nodeID string, document []byte, coreArtifactID string) error {
 	core, err := application.cores.CachedArtifact(ctx, strings.TrimSpace(coreArtifactID))
 	if err != nil {
 		return err
@@ -170,7 +168,7 @@ func (application *Service) ValidateForCore(ctx context.Context, nodeID string, 
 	if err != nil {
 		return nil
 	}
-	if err := contract.Validate(revision.Document); err != nil {
+	if err := contract.Validate(document); err != nil {
 		return fmt.Errorf("%w: %v", ErrConfigurationSchemaValidation, err)
 	}
 	return nil

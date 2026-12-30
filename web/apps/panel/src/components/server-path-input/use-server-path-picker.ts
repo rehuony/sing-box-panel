@@ -55,9 +55,10 @@ export function useServerPathPicker(
   const data = result?.data;
   // A changed directory, filter, page or refresh invalidates the visible selection.
   const selectedEntry = selection?.query === query ? selection.entry : undefined;
+  const kind = mode === 'output-file' ? 'file' : mode === 'output-directory' ? 'directory' : mode;
   const selectedPath = selectedEntry
-    ? selectedEntry.kind === (mode === 'output-file' ? 'file' : mode) ? selectedEntry.path : ''
-    : mode === 'directory' ? data?.path ?? '' : '';
+    ? selectedEntry.kind === kind ? selectedEntry.path : ''
+    : kind === 'directory' ? data?.path ?? '' : '';
 
   function select(entry: FilesystemEntry) {
     setSelection({ query, entry });
@@ -92,7 +93,7 @@ export function useServerPathPicker(
 
   return {
     query, setQuery, data, root: data?.root ?? result?.root, pending, search, setSearch,
-    checking, selectedEntry, selectedPath, select,
+    checking, kind, selectedEntry, selectedPath, select,
     error: result?.error ?? selectionError, navigate, confirm,
   };
 }

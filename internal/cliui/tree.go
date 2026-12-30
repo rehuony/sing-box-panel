@@ -24,31 +24,13 @@ type treeNode struct {
 	children  []*treeNode
 	directory bool
 	reported  bool
-	size      int64
-	sized     bool
-}
-
-// total is the node's own size, or the sum of the sized paths below it.
-func (node *treeNode) total() (int64, bool) {
-	if node.sized {
-		return node.size, true
-	}
-	var sum int64
-	known := false
-	for _, child := range node.children {
-		if size, ok := child.total(); ok {
-			sum += size
-			known = true
-		}
-	}
-	return sum, known
+	size      string
 }
 
 // Tree groups only reported paths, sorted by name. Unlabeled ancestors are
 // structural and a chain of them is shown as one line; rendering never
-// inspects the filesystem or expands a symlink's target. A reported path
-// shows its labels and its size: its own, or the total of the sized paths
-// reported below it.
+// inspects the filesystem or expands a symlink's target. Sizes come from the
+// inventory so text and structured reports use the same totals.
 func (style Style) Tree(entries []TreeEntry) string {
 	nodes := make(map[string]*treeNode)
 	var roots []*treeNode
@@ -67,6 +49,7 @@ func (style Style) Tree(entries []TreeEntry) string {
 		}
 		return node
 	}
+	sizeWidth := 0
 	for _, entry := range entries {
 		node := ensure(filepath.Clean(entry.Path))
 		node.reported = true
@@ -75,7 +58,9 @@ func (style Style) Tree(entries []TreeEntry) string {
 		}
 		node.directory = node.directory || entry.Directory
 		if entry.Sized {
-			node.size, node.sized = entry.Size, true
+			node.size = FormatBytes(entry.Size)
+			// Align the tree with the values in the summary above it.
+			sizeWidth = max(sizeWidth, len("Executable"), len(node.size))
 		}
 	}
 	for _, node := range nodes {
@@ -98,13 +83,20 @@ func (style Style) Tree(entries []TreeEntry) string {
 			}
 			name = style.paint(codeDirectory, name)
 		}
-		text.WriteString(style.paint(codeMuted, prefix+branch) + name)
-		labels := node.labels
-		if size, ok := node.total(); ok && node.reported {
-			labels = append(slices.Clip(labels), FormatBytes(size))
+		if sizeWidth > 0 {
+			size := node.size
+			if branch == "" && size == "" {
+				size = "Size"
+			}
+			text.WriteString(strings.Repeat(" ", sizeWidth-len(size)))
+			if node.directory || branch == "" {
+				size = style.Title(size)
+			}
+			text.WriteString(size + "  ")
 		}
-		if len(labels) > 0 {
-			text.WriteString(" " + style.Label(strings.Join(labels, ", ")))
+		text.WriteString(style.paint(codeMuted, prefix+branch) + name)
+		if len(node.labels) > 0 {
+			text.WriteString(" " + style.Label(strings.Join(node.labels, ", ")))
 		}
 		text.WriteByte('\n')
 		switch branch {

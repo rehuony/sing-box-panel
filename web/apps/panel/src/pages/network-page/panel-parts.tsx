@@ -96,9 +96,11 @@ function CopyAction({ className, label, value }: { className: string; label: str
 }
 
 /** What a panel is about, over how it is and where; a node's name opens it. */
-export function PanelHead({ actions, copy, mark, onClose, open, place, state, stateColor, title }: {
+export function PanelHead({ actions, address, copy, mark, onClose, open, place, state, stateColor, title }: {
   /** What else its first line ends in, before the action that closes it. */
   actions?: ReactNode;
+  /** The IP the place describes. A link between cities has no single address. */
+  address?: string;
   /** The state is an address, offered to be copied. */
   copy?: { label: string; value: string };
   /** What stands for it on the map or the sheet. */
@@ -162,7 +164,7 @@ export function PanelHead({ actions, copy, mark, onClose, open, place, state, st
                     detailLink, 'truncate', state !== undefined && 'ms-auto',
                     copy ? 'max-w-1/2 flex-none' : 'shrink-[99999]',
                   )}
-                  href='https://db-ip.com'
+                  href={address ? `https://db-ip.com/${address}` : 'https://db-ip.com'}
                   rel='noreferrer'
                   target='_blank'
                   title={`${place} · ${t('network.attribution')}`}

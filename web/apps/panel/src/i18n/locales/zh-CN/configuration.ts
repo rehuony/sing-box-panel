@@ -20,7 +20,6 @@ export const configuration = {
     savedInvalid: '已保存 · JSON 待修正', check: '校验配置', checkShort: '校验', checking: '校验中…',
     checked: '配置校验通过', checkFailed: '配置校验失败',
     noCore: '请先安装并选择核心版本。',
-    saveAndCheck: '保存并校验',
   },
   unsaved: '有未保存的更改',
   problem: {

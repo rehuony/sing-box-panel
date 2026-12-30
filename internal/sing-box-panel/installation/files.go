@@ -7,13 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/rehuony/sing-box-panel/internal/database"
+	"github.com/rehuony/sing-box-panel/internal/instancefiles"
 	"github.com/rehuony/sing-box-panel/internal/pathguard"
 	"github.com/rehuony/sing-box-panel/internal/procctl"
 	"github.com/rehuony/sing-box-panel/internal/selfupdate"
@@ -24,14 +23,7 @@ import (
 )
 
 // Entry reports a selected instance path without reading secrets into output.
-type Entry struct {
-	Path    string `json:"path"`
-	Role    string `json:"role"`
-	State   string `json:"state"`
-	Bytes   int64  `json:"bytes"`
-	Cleanup string `json:"cleanup"`
-	Empty   *bool  `json:"empty,omitempty"`
-}
+type Entry = instancefiles.Entry
 
 type Report struct {
 	SettingsPath string `json:"settings_path"`
@@ -68,6 +60,7 @@ func Inspect(ctx context.Context, settingsPath string) (Report, error) {
 		return Report{}, err
 	}
 	report := Report{SettingsPath: abs, Entries: []Entry{}, DatabaseIdentity: "unknown"}
+	defer func() { instancefiles.SumDirectories(report.Entries) }()
 	executable, err := os.Executable()
 	if err != nil {
 		return report, err
@@ -98,150 +91,54 @@ func Inspect(ctx context.Context, settingsPath string) (Report, error) {
 	if err != nil {
 		return report, err
 	}
-	dataDir := report.DataDir
-	if dataDir != "" {
+	var root *os.Root
+	if report.DataDir != "" {
 		report.DatabaseIdentity = "missing"
-	}
-
-	if dataDir != "" {
-		entry, err := inspectEntry(dataDir, "instance data directory", "remove")
+		var entry Entry
+		entry, root, err = instancefiles.OpenDataDir(report.DataDir)
+		entry.Role, entry.Cleanup = "instance data directory", "remove"
+		if entry.State == "symlink" {
+			entry.Cleanup = "remove_link"
+		}
+		report.Entries = append(report.Entries, entry)
 		if err != nil {
 			return report, err
 		}
-		report.Entries = append(report.Entries, entry)
-
-	}
-	settingsDir := filepath.Dir(abs)
-	if filepath.Base(settingsDir) == "sing-box-panel" && (dataDir == "" || !pathguard.Within(dataDir, settingsDir)) {
-		entry, err := inspectEntry(settingsDir, "settings directory", "remove_if_empty")
-		if err != nil {
-			return report, err
-		}
-		if entry.State != "directory" {
-			entry.Cleanup = "retain"
-		}
-		report.Entries = append(report.Entries, entry)
-		if entry.State == "directory" {
-			children, err := os.ReadDir(settingsDir)
-			if err != nil {
-				return report, err
-			}
-			for _, child := range children {
-				path := filepath.Join(settingsDir, child.Name())
-				if path == abs || path == abs+".lock" || path == abs+".location" || path == abs+".pending" || path == dataDir {
-					continue
-				}
-				item, err := inspectEntry(path, "other configuration directory content", "retain")
-				if err != nil {
-					return report, err
-				}
-				report.Entries = append(report.Entries, item)
-			}
+		if root != nil {
+			defer root.Close()
 		}
 	}
-	// Without settings or a location record, do not guess a data directory.
-	// Return the paths we can inspect without guessing or initializing storage.
-	if dataDir == "" {
-		return report, nil
-	}
-	dataInfo, err := os.Lstat(dataDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return report, nil
-	}
-	if err != nil {
+	report.Entries, err = instancefiles.AppendSettingsDir(report.Entries, abs, report.DataDir, "sing-box-panel")
+	if err != nil || root == nil {
 		return report, err
 	}
-	if !dataInfo.IsDir() || dataInfo.Mode()&os.ModeSymlink != 0 {
-		return report, errors.New("data directory must be a physical directory")
-	}
-	root, err := os.OpenRoot(dataDir)
-	if err != nil {
-		return report, err
-	}
-	defer root.Close()
 	report.DatabaseIdentity, err = databaseIdentity(ctx, root)
 	if err != nil {
 		return report, err
 	}
-	err = fs.WalkDir(root.FS(), ".", func(name string, child fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if name == "." {
-			return nil
-		}
-		path := filepath.Join(dataDir, name)
-		// The selected settings already have their own report entry.
-		if path == abs {
-			return nil
-		}
-		role := "instance data"
+	report.Entries, err = instancefiles.AppendData(ctx, root, report.Entries, func(name string, entry *Entry) {
+		entry.Role = "instance data"
 		for _, item := range knownDataPaths {
 			if name == item.name || strings.HasPrefix(name, item.name+"/") {
-				role = item.role
+				entry.Role = item.role
 				break
 			}
 		}
-		entry, err := inspectEntry(path, role, "remove")
-		if err != nil {
-			return err
+		entry.Cleanup = "remove"
+		if entry.State == "symlink" {
+			entry.Cleanup = "remove_link"
 		}
-		report.Entries = append(report.Entries, entry)
-		return nil
 	})
-	if err != nil {
-		return report, err
-	}
-	return report, nil
+	return report, err
 }
 
 func inspectEntry(path, role, cleanup string) (Entry, error) {
-	entry := Entry{Path: path, Role: role, Cleanup: cleanup}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		entry.State = "missing"
-		return entry, nil
-	}
-	if err != nil {
-		return entry, fmt.Errorf("inspect %s: %w", path, err)
-	}
-	entry.State = fileState(info)
-	entry.Bytes = info.Size()
-	if info.IsDir() {
-		directory, err := os.Open(path)
-		if err != nil {
-			return entry, err
-		}
-		_, readErr := directory.ReadDir(1)
-		_ = directory.Close()
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return entry, readErr
-		}
-		empty := errors.Is(readErr, io.EOF)
-		entry.Empty = &empty
-	}
+	entry, err := instancefiles.Inspect(path)
+	entry.Role, entry.Cleanup = role, cleanup
 	if entry.State == "symlink" && cleanup != "retain" {
 		entry.Cleanup = "remove_link"
 	}
-	return entry, nil
-}
-
-func fileState(info fs.FileInfo) string {
-	switch {
-	case info.Mode().IsRegular():
-		return "file"
-	case info.IsDir():
-		return "directory"
-	case info.Mode()&os.ModeSymlink != 0:
-		return "symlink"
-	case info.Mode()&os.ModeSocket != 0:
-		return "socket"
-	default:
-		return "special"
-	}
+	return entry, err
 }
 
 func databaseIdentity(ctx context.Context, root *os.Root) (string, error) {

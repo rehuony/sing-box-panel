@@ -89,6 +89,7 @@ function UserPanel({ onClose, user }: { onClose: () => void; user: NetUser }) {
   return (
     <>
       <PanelHead
+        address={address}
         mark={<StateMark tone='user' />}
         onClose={onClose}
         place={place ? placeOf(place, language) : null}

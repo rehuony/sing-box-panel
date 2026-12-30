@@ -77,7 +77,7 @@ func TestConfigurationSchemaFollowsTheReleaseLine(t *testing.T) {
 		t.Fatalf("support of a 1.13.18 core = %+v, %v", support, err)
 	}
 
-	invalid := store.CanonicalRevision{Document: []byte(`{"log":{"level":"verbose"}}`)}
+	invalid := []byte(`{"log":{"level":"verbose"}}`)
 	if err := configs.ValidateForCore(ctx, "node", invalid, "core_native"); !errors.Is(err, ErrConfigurationSchemaValidation) {
 		t.Fatalf("an invalid revision for a 1.14 core = %v", err)
 	}

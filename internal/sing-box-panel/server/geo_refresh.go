@@ -4,9 +4,8 @@ package server
 
 import (
 	"context"
-	"time"
 
-	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/geo"
+	"github.com/rehuony/sing-box-panel/internal/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 )
 
@@ -17,18 +16,9 @@ func startGeoRefresh(ctx context.Context, locator *geo.Service, records *telemet
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for {
-			if err := locator.Refresh(ctx); err != nil && ctx.Err() == nil {
-				records.RecordOperation(ctx, "geo.refresh", "Geolocation database download", err, telemetry.OperationLogContext{})
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
+		locator.Run(ctx, func(err error) {
+			records.RecordOperation(ctx, "geo.refresh", "Geolocation database download", err, telemetry.OperationLogContext{})
+		})
 	}()
 	return done
 }

@@ -2,7 +2,7 @@
 
 sing-box-panel keeps one editable `config.json` for each node and maintains
 immutable valid JSON revisions as internal runtime evidence. The panel owns the
-file; the node receives exact revision bytes only to check or run them. Selecting another
+file. The node can check a draft, but runs only saved revisions. Selecting another
 core never creates another configuration branch, and saving configuration
 never changes the live process implicitly.
 
@@ -60,8 +60,9 @@ the panel's `panel.db`, and the file stays editable while the node is offline. T
 on disk and no sing-box configuration CLI.
 
 Valid saves synchronize the editable document and immutable revision in one
-transaction. Saved invalid text blocks validation, Enable, Start, and Restart until corrected
-in the Web editor. Revision values protect concurrent edits; neither the CLI nor
+transaction. An invalid saved file blocks Enable, Start, and Restart until you
+save a correction. You can validate the corrected draft before saving it.
+Revision values protect concurrent edits; neither the CLI nor
 the browser offers historical selection, comparison, or restoration. Internal
 immutable evidence remains for native checks, runtime identities, and recovery.
 The CLI's `config` group instead manages the panel settings file; see
@@ -100,18 +101,17 @@ Store/API integration tests separately verify the immutable snapshot bytes and d
 
 Selecting a different core carries the current JSON forward unchanged. The
 panel does not infer which keys an older release accepts and does not silently
-drop fields. A check snapshots the current valid file and asks that exact,
-platform- and version-checked binary to validate the execution snapshot. Snapshot formatting
-may differ from the saved text, but field names and values are preserved and
-the saved text is untouched. Select the target core and use Check in the Web UI.
+drop fields. Select the target core and use [Validate](#validate-and-load-configuration)
+to check the editor's contents with that exact binary. Formatting in the
+execution snapshot may differ from the editor, but field names and values
+are preserved and the saved text is untouched.
 
 For versions with a committed Schema, compilation and fresh runtime candidates
 first pass Schema validation. A Schema rejection stops before creating a startup
 artifact. The selected binary then checks the snapshot; a native check failure
 marks the startup artifact failed. Both failures leave the currently applied
 runtime untouched. There is no separate editable startup JSON or
-version-specific transformation path. The Web UI requests the check
-through `POST /api/v1/nodes/{nodeId}/config/compile`.
+version-specific transformation path.
 
 ## Configuration schemas
 
@@ -231,13 +231,18 @@ against the 1.13 and 1.14 test schemas.
 
 ### Selecting server paths
 
-Filesystem fields in configuration forms share a Browse control while remaining
-editable.
-The dialog browses only `<data_dir>/runtime/resources/` on the selected
-node. Browsing and selecting paths require node protocol 1.6 or later.
-Update older nodes first. Place certificates and local rule sets in this directory before selecting them.
-The dialog provides parent and breadcrumb navigation within this root,
-direct path entry, name filtering, hidden-file visibility and pagination.
+Use Browse beside a filesystem field or type the path directly. The dialog
+opens at the field's current path, or at `<data_dir>/runtime/resources/` on
+the selected node when the field is empty. This is the core's working
+directory and the base for relative paths. An existing file opens its parent.
+A missing path opens the nearest existing directory. Permission errors stop
+navigation.
+
+On node protocol 1.8 and later, you can navigate up to `/` and browse
+directories the node service can read. Nodes on 1.6 and 1.7 limit browsing
+and selection to the resource directory. Browse requires at least 1.6.
+The dialog provides parent and breadcrumb navigation, direct path entry,
+name filtering, hidden-file visibility and pagination.
 The panel's own data directory is shown for reference and can be changed
 only on the panel host.
 
@@ -246,26 +251,29 @@ use that path. Double-click a directory, or press Enter / Right Arrow on its row
 to open it; Left Arrow returns to its parent. Keyboard navigation restores focus
 after loading, and parent/breadcrumb navigation remains available after errors.
 In directory mode, Confirm uses the current directory when no child is selected.
-For a new output file, enter the complete path directly in the form field. The
-eye icon beside the navigation controls toggles hidden files. Closing the dialog or
+The eye icon beside the navigation controls toggles hidden files. Closing the dialog or
 pressing Escape cancels without changing the field; Escape while editing the
 location only exits location editing.
 
-Input-file fields select existing regular files and directory fields select an
-existing directory. Output-file fields such
-as logs and caches can select an existing file in the dialog or accept a new path
-typed into the form field. Selection never creates a file or directory. Confirming checks
-the current target type and existence again and updates only the form draft.
-Manual paths and the ordinary Save / Validate / runtime workflows remain available.
+Confirm checks the target again and fills in its absolute path in the draft.
+It creates no files or directories. The field determines which paths you can use.
 
-The resource directory is also the core's working directory. Relative
-paths resolve there. Selections fill in absolute paths below that root.
-Missing initial paths open the nearest existing parent inside it. Parent
-traversal, symbolic links and hard-linked regular files are refused. The same
-resource boundary applies to native configuration before checking or running
-the core, including raw JSON, restored revisions and generated configurations.
-The node rejects external executable paths, network namespaces and settings
-that ask the core to alter system proxy, network interfaces or clock. Use
+- Starting with protocol 1.8, read-only inputs such as certificates, private
+  keys, certificate directories and local rule sets can use existing regular
+  files or directories outside the resource directory. The picker preserves a
+  valid symbolic link's path, so you can renew a certificate by changing the
+  link's target without editing the configuration.
+- Logs, caches, writable credentials (`credential_path`), writable directories
+  and directories served as static files must stay under `runtime/resources/`.
+  This also applies to filesystem fields the node does not recognize as
+  read-only. The node rejects `..` segments, symbolic links and hard-linked
+  regular files for these paths. Select an existing file or directory. For a
+  new output file, type the path in the form. Its parent directory must exist.
+
+The node enforces these path restrictions before checking or running native
+configuration, including raw JSON, restored revisions and generated
+configurations. It rejects external executable paths, network namespaces and
+settings that ask the core to alter system proxy, network interfaces or clock. Use
 [Host networking](host-network.md) to manage TUN.
 A successful selection does not validate file
 contents or guarantee access, write permission or continued existence at startup.
@@ -282,10 +290,21 @@ omitted from listings. The existing local-file upload controls remain uploads.
 
 ## Validate and load configuration
 
-A check snapshots immutable configuration bytes and runs
-`sing-box check` against the selected binary without touching the live
-core. The configuration page offers Save configuration and Validate configuration,
-which saves the draft first while it has unsaved changes; validation uses `POST /api/v1/nodes/{nodeId}/config/compile` and returns the completed artifact state.
+**Revert changes** restores the last saved text in the editor. **Save** writes
+the file without running the core's check. **Validate** checks the current
+contents with the selected core and leaves the file, draft and running process
+unchanged.
+
+- For unsaved changes or a new file, the editor sends `core_artifact_id` and
+  `content` (the draft as a string) to `POST /api/v1/nodes/{nodeId}/config/check`.
+  The panel adds the node's network configuration and checks the result against
+  the core's schema when available. The node runs `sing-box check` without
+  recording a revision or startup artifact. Success returns `204 No Content`.
+  If the node uses a protocol older than 1.8, update it to check drafts.
+- For an unchanged saved file, the editor uses
+  `POST /api/v1/nodes/{nodeId}/config/compile`. It returns the completed
+  startup artifact state.
+
 Use Enable in version management to select a binary, then Start or Restart to load the current saved configuration.
 Those operations perform preflight in the serialized runtime controller before changing
 the running process. The Web UI uses

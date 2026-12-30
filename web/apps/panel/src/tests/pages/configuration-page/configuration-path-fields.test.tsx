@@ -28,6 +28,11 @@ describe('configuration path presentation', () => {
       'process_path', 'process_path_regex', 'tcp_multi_path', 'netns',
       'executable_path', 'wrapper_path', 'protect_path', 'pid_file',
     ]);
+    const expectedModes = new Map([
+      ['certificate_directory_path', 'directory'], ['secret_path', 'file'], ['credential_path', 'output-file'],
+      ['data_directory', 'output-directory'], ['state_directory', 'output-directory'],
+      ['taildrop_directory', 'output-directory'], ['external_ui', 'output-directory'], ['directory', 'output-directory'],
+    ]);
     function visit(value: unknown, location: string) {
       if (Array.isArray(value)) {
         value.forEach((child, index) => visit(child, `${location}/${index}`));
@@ -39,8 +44,10 @@ describe('configuration path presentation', () => {
           // Matchers and settings blocked by the node never select resources.
           if (key.endsWith('_url') || nonBrowsable.has(key)) {
             if (mode) unexpected.push(`${location}/${key}`);
+          } else if (expectedModes.has(key)) {
+            expect(mode, `${location}/${key}`).toBe(expectedModes.get(key));
           } else if (key.endsWith('_path') || key.endsWith('_directory')
-            || ['external_ui', 'directory', 'mesh_psk_file', 'dhcp_lease_files'].includes(key)) {
+            || ['mesh_psk_file', 'dhcp_lease_files'].includes(key)) {
             if (!mode) missing.push(`${location}/${key}`);
           }
           if (mode) modes.add(mode);
@@ -53,7 +60,7 @@ describe('configuration path presentation', () => {
     visit(presentation, '');
     expect(missing).toEqual([]);
     expect(unexpected).toEqual([]);
-    expect([...modes].sort()).toEqual(['directory', 'file', 'output-file']);
+    expect([...modes].sort()).toEqual(['directory', 'file', 'output-directory', 'output-file']);
     expect(JSON.stringify(root)).toBe(original);
 
     const definitions = presentation.$defs as Record<string, RJSFSchema>;
@@ -72,7 +79,9 @@ describe('configuration path presentation', () => {
     }
     if (definitions.NetworkNamespace) {
       expect(readConfigurationPathMode(schemaProperties(definitions.NetworkNamespace, presentation, { type: 'default' }).path)).toBeUndefined();
-      expect(readConfigurationPathMode(schemaProperties(definitions.Service, presentation, { type: 'api' }).dashboard)).toBe('directory');
+      const dashboard = schemaProperties(definitions.Service, presentation, { type: 'api' }).dashboard;
+      expect(readConfigurationPathMode(dashboard)).toBe('output-directory');
+      expect(readConfigurationPathMode(schemaProperties(dashboard, presentation).path)).toBe('output-directory');
     }
   });
 

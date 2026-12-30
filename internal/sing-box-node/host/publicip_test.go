@@ -5,6 +5,7 @@ package host
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,6 +17,21 @@ import (
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDetectionUsesTheNodesOwnExit(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://proxy.example:8080")
+	t.Setenv("NO_PROXY", "")
+	d := NewPublicIPDetector()
+	var target string
+	d.client.Transport.(*http.Transport).DialContext = func(_ context.Context, _, address string) (net.Conn, error) {
+		target = address
+		return nil, net.ErrClosed
+	}
+	d.Resolve(t.Context())
+	if target != "api.ipify.org:443" {
+		t.Fatalf("public IP detection dialed %q", target)
+	}
+}
 
 func TestDetectionIsBoundedAndCached(t *testing.T) {
 	var requests atomic.Int32
