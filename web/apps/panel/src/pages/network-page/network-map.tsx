@@ -320,6 +320,7 @@ export function NetworkMap({
       if (zoomRef.current && zoomRef.current.textContent !== percent) zoomRef.current.textContent = percent;
     },
     panel: detail ? (detail.kind === 'link' ? 'growing' : 'open') : null,
+    pending: geo?.pending === true,
     phone, places, scene, site,
   };
   return (

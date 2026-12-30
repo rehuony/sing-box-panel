@@ -75,7 +75,7 @@ func readingsOf(node *service.Node, sampler *host.Sampler, dataDir string) Readi
 		} else if upload, download, ok := node.TrafficTotals(); ok {
 			readings.Traffic = &TrafficReading{UploadBytes: upload, DownloadBytes: download}
 		}
-		readings.PublicIP = node.CachedPublicIP(ctx)
+		readings.PublicIP = node.CachedPublicEndpoint().IP
 		return readings
 	}
 }

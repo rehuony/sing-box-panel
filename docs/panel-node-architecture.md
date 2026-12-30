@@ -118,7 +118,7 @@ span major versions during an update. The panel records the node's build
 version and protocol minor version. Each command belongs to the minor version that added it, and the
 panel refuses to send a command to a node whose session names an older minor
 version, answering `node_upgrade_required` without contacting the node. The
-contract is at minor version 8. Minor version 1 adds the release endpoint,
+contract is at minor version 9. Minor version 1 adds the release endpoint,
 `UpdateNode` and the state report's last update attempt; minor version 2 adds
 `GetCoreSchema`, which runs the installed core's `sing-box schema` for a core of a
 line that has it and returns its output, at most 3 MiB; and minor version 3 adds
@@ -142,10 +142,7 @@ version 7 for activation of managed inter-node listeners and senders. Other
 commands retain their existing version gates. Upgrade the panel first, then
 receivers and their senders. A node awaiting upgrade retains its running
 configuration.
-Minor version 8 adds the optional `Host.public_location`. The node looks up
-the `Host.public_ip` in that state report using its local DB-IP databases.
-The panel accepts a location only with a public IP and valid coordinates.
-It looks up fleet nodes itself only on older versions.
+Minor version 8 adds the optional `Host.public_location`.
 Minor version 8 also lets the picker browse up to `/` and resolve read-only
 inputs outside the resource directory. The panel maps the HTTP
 `output-directory` mode to `ResolveFilesystemPath` with directory mode and
@@ -155,6 +152,11 @@ Minor version 8 adds [`CheckDraft`](configuration-and-runtime.md#validate-and-lo
 It carries the selected artifact ID and the draft bytes with the network's
 changes. The node checks them without storing a revision or a startup artifact
 and returns a `CheckOutcome` with no `startup` on success.
+Minor version 9 adds `PublicLocation.provider`. The node takes
+`Host.public_ip` and its location from one IP.SB response and marks the
+location `LOCATION_PROVIDER_IP_SB`. The panel checks the public IP and
+coordinates. It ignores older locations and [looks up the reported address
+itself](subscriptions-and-observability.md#places-traces-and-link-measurements).
 A breaking change moves to a new package.
 
 The release endpoint authenticates on its own, apart from the session, so the
@@ -405,7 +407,7 @@ internal/
     artifacts/           verified core installs
     runtime/             process supervision, intents, recovery, Clash API monitor
     corelogs/            bounded native process output
-    host/                host metrics, public IP, resource paths
+    host/                host metrics, public IP and location from IP.SB, resource paths
     hostnetwork/         TUN overlay, route ownership, local kernel policy, trials and recovery
     service/             the node's use cases: installs, checks, activation, supervision, recovery, traffic counters, core logs, filesystem
     store/               node SQLite: revisions, bundles, intents, recovery, traffic checkpoint, command results
@@ -417,7 +419,7 @@ internal/
   procctl/               local service control and lease
   settingsfile/          settings-file reads, writer lock, data directory, dotted fields and field order of both services
   netguard/              which addresses count as public for outbound fetches and reported host addresses
-  geo/                   monthly DB-IP database downloads and local lookups of public addresses
+  geo/                   IP.SB lookups for both services and the panel's location cache
   database/              SQLite opening, pragmas, migrations and data-directory locks shared by both stores; snapshots for backups
   logredact/             log redaction applied by both services
   webauth/               password hashing, login limits, origin and CSRF checks of both management APIs

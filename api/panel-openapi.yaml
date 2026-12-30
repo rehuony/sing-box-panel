@@ -1414,16 +1414,12 @@ paths:
     get:
       operationId: getNetworkPlaces
       description: >-
-        Starting with protocol 1.8, the panel takes each fleet node's
-        address and place from the same state report. If the node cannot
-        locate its IP, the response omits place. Without a reported IP,
-        it omits both fields. For older nodes the panel locates the reported
-        IP, falling back to the peer host and then the public host when the
-        IP is missing.
-        The panel also locates imported nodes used in routing by their servers
-        and keys by their last download addresses. It caches host name resolutions
-        for an hour. Both services use local DB-IP City Lite and ASN Lite databases.
-        Private addresses have no location.
+        Fleet nodes using protocol 1.9 or later report their IP.SB exit address
+        and location together. If coordinates are missing, only the IP is shown.
+        The panel uses IP.SB for older reports, imported servers and each key's
+        last download address. Only for nodes before 1.8 can a missing IP fall
+        back to the peer or public host. The panel resolves names locally and
+        only sends public IP addresses. Read again while geo.pending is true.
       parameters:
         - in: query
           name: exits
@@ -1440,7 +1436,7 @@ paths:
             items: {type: string, minLength: 1}
       responses:
         "200":
-          description: Nodes, users and the state of the panel's geolocation databases.
+          description: Nodes, users and the status of IP.SB lookups for this request.
           content: {application/json: {schema: {$ref: "#/components/schemas/NetworkPlaces"}}}
         default:
           $ref: "#/components/responses/Problem"
@@ -1502,7 +1498,7 @@ paths:
       operationId: traceNetworkLink
       description: >-
         One way of a link traced hop by hop, as traceroute sends UDP datagrams,
-        with every hop that answered located. Out, the entry traces to the
+        with locations for responding public hops when available. Out, the entry traces to the
         server its outbound to the exit dials; back, the exit traces to the
         entry's host, which only a fleet exit can. A Linux node traces; others
         answer route_trace_unsupported, and a node older than protocol minor
@@ -4140,7 +4136,7 @@ components:
       type: object
       additionalProperties: false
       required: [latitude, longitude]
-      description: Where an address is, as DB-IP's free databases place it, and the network that holds it.
+      description: The approximate location and network IP.SB reports for a public address.
       properties:
         country_code: {type: string, description: ISO 3166-1 alpha-2.}
         country: {$ref: "#/components/schemas/GeoNames"}
@@ -4152,18 +4148,17 @@ components:
     GeoNames:
       type: object
       additionalProperties: false
-      description: A place's name in English and, when the database has it, simplified Chinese.
+      description: A place's name in English and, when available, simplified Chinese.
       properties:
         en: {type: string}
         zh-CN: {type: string}
     GeoStatus:
       type: object
       additionalProperties: false
-      description: The panel's local DB-IP databases. Each node maintains its own copies independently.
+      description: Status of the panel's IP.SB lookups for this request.
       properties:
-        city_release: {type: string, pattern: "^[0-9]{4}-[0-9]{2}$", description: The month of the city database held; omitted before the first download.}
-        asn_release: {type: string, pattern: "^[0-9]{4}-[0-9]{2}$", description: The month of the ASN database held.}
-        last_error: {type: string, description: Why the last download failed.}
+        pending: {type: boolean, description: More public addresses remain to be looked up.}
+        last_error: {type: string, description: A lookup failure without identifying the address.}
     NetworkProbes:
       type: object
       additionalProperties: false
@@ -4194,6 +4189,9 @@ components:
         host: {type: string, description: The host it traced to.}
         address: {type: string, description: The address the host resolved to at the node.}
         place: {$ref: "#/components/schemas/GeoPlace"}
+        geo:
+          description: Present only if a location lookup failed or could not finish in time.
+          allOf: [{$ref: "#/components/schemas/GeoStatus"}]
         reached: {type: boolean, description: Whether the address answered.}
         hops:
           type: array

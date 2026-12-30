@@ -174,12 +174,12 @@ export function WorldMap({
     };
   }, [engine, footRef]);
 
-  // Whatever React has drawn anew finds its place on the next frame. The first located node also frames the view.
-  const { chosen, dark, lines, list, marks, names, panel, phone, places, scene, site } = view;
+  // Whatever React has drawn anew finds its place on the next frame.
+  const { chosen, dark, lines, list, marks, names, panel, pending, phone, places, scene, site } = view;
   useEffect(() => {
     engine.start();
     engine.refresh();
-  }, [chosen, dark, engine, lines, list, marks, names, panel, phone, places, scene, site]);
+  }, [chosen, dark, engine, lines, list, marks, names, panel, pending, phone, places, scene, site]);
   // Each reading with traffic sends its light along the line that carries it, one light to a line.
   useEffect(() => {
     // Both ends need a place, even when they share a mark.

@@ -164,7 +164,7 @@ export function PanelHead({ actions, address, copy, mark, onClose, open, place, 
                     detailLink, 'truncate', state !== undefined && 'ms-auto',
                     copy ? 'max-w-1/2 flex-none' : 'shrink-[99999]',
                   )}
-                  href={address ? `https://db-ip.com/${address}` : 'https://db-ip.com'}
+                  href={`https://ip.sb/geoip/${address ?? ''}`}
                   rel='noreferrer'
                   target='_blank'
                   title={`${place} · ${t('network.attribution')}`}

@@ -67,9 +67,10 @@ export function LinkRoute({ back, entry, exit }: { back: boolean; entry: string;
     : null;
   let body;
   if (route.data) {
-    const carrier = carrierOf(route.data);
+    const carrier = route.data.geo ? null : carrierOf(route.data);
     body = (
       <>
+        {route.data.geo && <p className='px-4 pb-1 text-xs text-muted-foreground'>{t('network.route.incomplete')}</p>}
         {carrier
           ? (
               <p className='truncate px-4 pb-1 text-compact'>

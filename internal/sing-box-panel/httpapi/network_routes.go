@@ -3,11 +3,12 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/geo"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/fleet"
@@ -125,6 +126,7 @@ type linkRouteView struct {
 	Host    string         `json:"host"`
 	Address string         `json:"address"`
 	Place   *geo.Place     `json:"place,omitempty"`
+	Geo     geo.Status     `json:"geo,omitzero"`
 	Reached bool           `json:"reached"`
 	Hops    []routeHopView `json:"hops"`
 }
@@ -157,21 +159,24 @@ func (handler *Handler) traceNetworkLink(w http.ResponseWriter, request *http.Re
 		writeSubscriptionProblem(w, request, "network_trace_failed", err)
 		return
 	}
-	route, err := handler.services.Fleet.TraceRoute(request.Context(), nodeID, host)
+	// Leave time to return the route even if IP.SB cannot locate all hops.
+	lookup, cancel := context.WithTimeout(request.Context(), 12*time.Second)
+	defer cancel()
+	route, err := handler.services.Fleet.TraceRoute(lookup, nodeID, host)
 	if err != nil {
 		writeNodeProblem(w, request, "route_trace_failed", err)
 		return
 	}
 	view := linkRouteView{NodeID: nodeID, Host: host, Address: route.Address, Reached: route.Reached, Hops: []routeHopView{}}
-	locate := func(text string) *geo.Place {
-		if address, err := netip.ParseAddr(text); err == nil {
-			return handler.services.Subscriptions.LocateAddress(address)
-		}
-		return nil
-	}
-	view.Place = locate(route.Address)
+	addresses := []string{route.Address}
 	for _, hop := range route.Hops {
-		hopView := routeHopView{RouteHop: hop, Place: locate(hop.Address)}
+		addresses = append(addresses, hop.Address)
+	}
+	locations, status := handler.services.Subscriptions.LocateAddresses(lookup, addresses)
+	view.Geo = status
+	view.Place = locations[route.Address]
+	for _, hop := range route.Hops {
+		hopView := routeHopView{RouteHop: hop, Place: locations[hop.Address]}
 		if hop.RoundTrip != nil {
 			hopView.RoundTripMS = new(float64(hop.RoundTrip.Microseconds()) / 1000)
 		}

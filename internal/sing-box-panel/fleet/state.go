@@ -79,8 +79,8 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 			ConfigSHA256: applied.GetConfigurationSha256(), ExactCoreVersion: applied.GetExactCoreVersion(),
 		}
 	}
-	if !validPublicLocation(report.GetHost()) || !boundedText(summary.Applied.ID, 256) || !boundedText(summary.Applied.RevisionID, 256) ||
-		!boundedText(summary.Applied.ConfigSHA256, 64) || !boundedText(summary.Applied.ExactCoreVersion, 64) {
+	if !validPublicLocation(report.GetHost()) || !nodeapi.BoundedText(summary.Applied.ID, 256) || !nodeapi.BoundedText(summary.Applied.RevisionID, 256) ||
+		!nodeapi.BoundedText(summary.Applied.ConfigSHA256, 64) || !nodeapi.BoundedText(summary.Applied.ExactCoreVersion, 64) {
 		return errStateReportInvalid
 	}
 	published, err := service.database.RecordNodeStateReport(ctx, current.nodeID, current.sessionID, encoded, summary, service.now().UTC())
@@ -110,14 +110,10 @@ func (service *Service) receiveStateReport(ctx context.Context, current *session
 func validPublicLocation(host *nodeapi.Host) bool {
 	location := host.GetPublicLocation()
 	if location == nil {
-		return boundedText(host.GetPublicIp(), 64)
+		return nodeapi.BoundedText(host.GetPublicIp(), 64)
 	}
 	ip, err := netip.ParseAddr(host.PublicIp)
-	return err == nil && ip.Zone() == "" && netguard.Public(ip) &&
-		location.Latitude >= -90 && location.Latitude <= 90 && location.Longitude >= -180 && location.Longitude <= 180 &&
-		boundedText(location.CountryCode, 2) && boundedText(location.Organization, 512) &&
-		boundedText(location.CountryEn, 256) && boundedText(location.CountryZh, 256) &&
-		boundedText(location.CityEn, 256) && boundedText(location.CityZh, 256)
+	return err == nil && ip.Zone() == "" && netguard.Public(ip) && location.Valid()
 }
 
 // seedConfiguration saves the configuration a node already runs as its
@@ -480,7 +476,7 @@ func linkBytes(links []*nodeapi.LinkCounters) map[string]telemetry.LinkBytes {
 	result := make(map[string]telemetry.LinkBytes, len(links))
 	for _, link := range links {
 		exit := link.GetExitId()
-		if _, repeated := result[exit]; repeated || exit == "" || !boundedText(exit, nodeapi.MaximumExitIDBytes) ||
+		if _, repeated := result[exit]; repeated || exit == "" || !nodeapi.BoundedText(exit, nodeapi.MaximumExitIDBytes) ||
 			link.GetUploadBytes() > maximumCounter || link.GetDownloadBytes() > maximumCounter {
 			return nil
 		}

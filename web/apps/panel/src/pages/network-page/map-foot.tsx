@@ -69,7 +69,7 @@ export function MapFoot({
   const legendRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   // How much the legend gives up starts over whenever what it holds or the room it has changes.
-  const holds = [phone, t('network.legend.users'), legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, empty, geo?.city_release, geo?.last_error, width].join();
+  const holds = [phone, t('network.legend.users'), legend.preview, legend.broken, legend.tracing, legend.traffic, unplaced, empty, geo?.pending, geo?.last_error, width].join();
   const [fit, setFit] = useState({ holds: '', level: 0 });
   const [least, most] = phone ? [2, 3] : [0, 2];
   const level = fit.holds === holds ? fit.level : least;
@@ -123,7 +123,7 @@ export function MapFoot({
         </button>
       )
     : null;
-  const status = geo && !geo.city_release
+  const status = geo?.pending || geo?.last_error
     ? (
         <span className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap', level < 2 && 'flex-none')} key='wait' title={geo.last_error ?? t('network.geoPending')}>
           <i aria-hidden='true' className='size-1.5 flex-none rounded-full bg-[var(--color-warning)]' />

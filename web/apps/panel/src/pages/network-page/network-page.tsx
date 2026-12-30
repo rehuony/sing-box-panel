@@ -9,7 +9,6 @@ import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { useTheme } from '@/theme';
-import { queries } from '@/api/queries';
 import { useHashTab } from '@/hooks/use-hash-tab';
 import { affectedHosts } from '@/utils/host-routing';
 import { matchTarget } from '@/utils/traffic-target';
@@ -18,6 +17,7 @@ import { RegionError } from '@/components/region-state';
 import { SearchField } from '@/components/search-field';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
+import { mergeNetworkPlaces, queries } from '@/api/queries';
 import { HostRouteDialog } from '@/components/host-route-dialog';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
@@ -57,7 +57,8 @@ export function NetworkPage() {
     refetchInterval: ({ state }) => visible && (state.data?.syncing ? 1_000 : 30_000),
   });
   const places = useQuery({
-    ...queries.networkPlaces(client), enabled: visible, refetchInterval: visible ? 60_000 : false,
+    ...queries.networkPlaces(client), enabled: visible,
+    refetchInterval: ({ state }) => visible && (state.data?.geo.pending ? 3_000 : 60_000),
   });
   // The map has no place to say that one of these is missing; one that could not be read is read again on its own.
   const part = {
@@ -117,6 +118,12 @@ export function NetworkPage() {
   const extra = useQuery({
     ...queries.networkExitPlaces(client, exits),
     enabled: visible && view === 'map' && exits.length > 0,
+    refetchInterval: ({ state }) => {
+      if (state.status === 'error') return 10_000;
+      if (state.data?.geo.pending) return 3_000;
+      // The panel caches a failed IP.SB lookup for one minute.
+      return state.data?.geo.last_error ? 60_000 : false;
+    },
   });
   useEffect(() => {
     if (extra.error) toastFailure(t('network.map.loadFailed'), extra.error);
@@ -125,12 +132,14 @@ export function NetworkPage() {
   const mapGraph = useMemo(() => !preview && routing.data?.unresolved
     ? new RoutingGraph(routing.data, catalog)
     : graph, [catalog, graph, preview, routing.data]);
+  const allPlaces = useMemo(() => places.data && extra.data
+    ? mergeNetworkPlaces([places.data, extra.data])
+    : places.data, [places.data, extra.data]);
   const model = useMemo(() => buildModel({
-    fleet: eligible, network: network.data, pool: pool.data?.items, preview,
-    places: places.data && extra.data ? { ...places.data, nodes: [...places.data.nodes, ...extra.data] } : places.data,
+    fleet: eligible, network: network.data, places: allPlaces, pool: pool.data?.items, preview,
     probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
   }), [
-    eligible, extra.data, network.data, places.data, pool.data, preview,
+    allPlaces, eligible, network.data, pool.data, preview,
     probes.data, routing.data, rules.data, tokens.data,
   ]);
 
@@ -346,7 +355,7 @@ export function NetworkPage() {
         empty={empty ? t(fleet.data.items.length ? 'network.legend.noInbound' : 'network.empty') : undefined}
         focus={mapFocus}
         graph={mapGraph}
-        geo={places.data?.geo}
+        geo={allPlaces?.geo}
         model={model}
         nameOf={nameOf}
         names={names}

@@ -637,14 +637,6 @@ License: MIT
 License documents:
   - LICENSE (SHA-256: 08eab1118c80885fa1fa6a6dd7303f65a379fcb3733e063d20d1bbc2c76e6fa1)
 
-Component: github.com/oschwald/maxminddb-golang/v2
-Ecosystem: go-module
-Version: v2.10.0
-Source: https://pkg.go.dev/github.com/oschwald/maxminddb-golang/v2@v2.10.0
-License: ISC
-License documents:
-  - LICENSE (SHA-256: cb89cb8d744d4890187eb3e98fa36f644adf2e56866faba0af891f55493ac522)
-
 Component: github.com/remyoudompheng/bigfft
 Ecosystem: go-module
 Version: v0.0.0-20230129092748-24d4a6f8daec
@@ -734,6 +726,15 @@ Component: golang.org/x/text
 Ecosystem: go-module
 Version: v0.43.0
 Source: https://pkg.go.dev/golang.org/x/text@v0.43.0
+License: BSD-3-Clause
+License documents:
+  - LICENSE (SHA-256: 911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad)
+  - PATENTS (SHA-256: 96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc)
+
+Component: golang.org/x/time
+Ecosystem: go-module
+Version: v0.11.0
+Source: https://pkg.go.dev/golang.org/x/time@v0.11.0
 License: BSD-3-Clause
 License documents:
   - LICENSE (SHA-256: 911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad)
@@ -2819,6 +2820,7 @@ Applies to:
   - go-module:golang.org/x/net@v0.61.0 — LICENSE
   - go-module:golang.org/x/sys@v0.51.0 — LICENSE
   - go-module:golang.org/x/text@v0.43.0 — LICENSE
+  - go-module:golang.org/x/time@v0.11.0 — LICENSE
   - go-toolchain:Go runtime and standard library@go directive 1.26.7 — LICENSE
 --------------------------------------------------------------------------------
 Copyright 2009 The Go Authors.
@@ -2917,6 +2919,7 @@ Applies to:
   - go-module:golang.org/x/net@v0.61.0 — PATENTS
   - go-module:golang.org/x/sys@v0.51.0 — PATENTS
   - go-module:golang.org/x/text@v0.43.0 — PATENTS
+  - go-module:golang.org/x/time@v0.11.0 — PATENTS
   - go-module:google.golang.org/protobuf@v1.36.12 — PATENTS
   - go-toolchain:Go runtime and standard library@go directive 1.26.7 — PATENTS
 --------------------------------------------------------------------------------
@@ -3807,27 +3810,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
-================================================================================
-SHA-256: cb89cb8d744d4890187eb3e98fa36f644adf2e56866faba0af891f55493ac522
-Applies to:
-  - go-module:github.com/oschwald/maxminddb-golang/v2@v2.10.0 — LICENSE
---------------------------------------------------------------------------------
-ISC License
-
-Copyright (c) 2015, Gregory J. Oschwald <oschwald@gmail.com>
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
-AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
-OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
 SHA-256: cc0975a5f6305145bdd7b41ce9479632fdac3870e6ac4281f28017f18c767c4e

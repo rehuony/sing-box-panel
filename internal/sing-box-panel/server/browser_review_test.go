@@ -107,7 +107,7 @@ func TestBrowserReview(t *testing.T) {
 		build.Version = reviewRelease
 	}
 	commands := app.New(db, configuration, app.Options{Build: build})
-	// The review places its nodes and keys without geolocation databases.
+	// The review places its nodes and keys without external lookups.
 	commands.Subscriptions.SetLocator(&reviewLocator{hosts: map[netip.Addr]string{}})
 	nodeCount := 10
 	if raw := os.Getenv("SBP_BROWSER_NODES"); raw != "" {
@@ -599,7 +599,7 @@ func seedReviewSubscriptions(t *testing.T, services app.Services, database *stor
 
 // reviewLocator places the review fleet, its imported nodes and its keys'
 // downloads in the cities their names and addresses stand for, under
-// networks from the documentation range, without geolocation databases.
+// networks from the documentation range, without external lookups.
 type reviewLocator struct {
 	mu    sync.Mutex
 	hosts map[netip.Addr]string
@@ -639,27 +639,25 @@ func (locator *reviewLocator) Address(_ context.Context, host string) (netip.Add
 	return address, true
 }
 
-func (locator *reviewLocator) Locate(address netip.Addr) (geo.Place, bool) {
+func (locator *reviewLocator) Locate(_ context.Context, address netip.Addr) (*geo.Place, error) {
 	if place, ok := reviewUsers[address.String()]; ok {
-		return place, true
+		return &place, nil
 	}
 	regions := []string{"hk", "jp", "sg", "us", "de", "uk"}
 	if raw := address.As4(); raw[0] == 203 && raw[1] == 0 && raw[2] == 113 {
-		return reviewRegions[regions[(int(raw[3])-1)%len(regions)]], true
+		place := reviewRegions[regions[(int(raw[3])-1)%len(regions)]]
+		return &place, nil
 	}
 	locator.mu.Lock()
 	host := locator.hosts[address]
 	locator.mu.Unlock()
 	var number int
 	if _, err := fmt.Sscanf(host, "node-%d.review", &number); err == nil {
-		return reviewRegions[regions[(number-1)%5]], true
+		place := reviewRegions[regions[(number-1)%5]]
+		return &place, nil
 	}
 	if region, ok := reviewRegions[strings.SplitN(host, "-", 2)[0]]; ok {
-		return region, true
+		return &region, nil
 	}
-	return geo.Place{}, false
-}
-
-func (locator *reviewLocator) Status() geo.Status {
-	return geo.Status{CityRelease: "2026-12", ASNRelease: "2026-12"}
+	return nil, nil
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,20 +29,44 @@ func TestDetectionUsesTheNodesOwnExit(t *testing.T) {
 		return nil, net.ErrClosed
 	}
 	d.Resolve(t.Context())
-	if target != "api.ipify.org:443" {
+	if target != "api.ip.sb:443" {
 		t.Fatalf("public IP detection dialed %q", target)
 	}
+}
+
+func TestDetectionPrefersIPv4AndLeavesTimeForIPv6(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		for _, want := range []string{"tcp4", "tcp4 tcp6"} {
+			var attempts []string
+			dial := preferIPv4(func(ctx context.Context, network, address string) (net.Conn, error) {
+				attempts = append(attempts, network)
+				if want == "tcp4 tcp6" && network == "tcp4" {
+					<-ctx.Done() // A blackholed IPv4 route.
+					return nil, ctx.Err()
+				}
+				return conn, ctx.Err()
+			})
+			start := time.Now()
+			got, err := dial(t.Context(), "tcp", "api.ip.sb:443")
+			if err != nil || got != conn || strings.Join(attempts, " ") != want || time.Since(start) >= publicIPTimeout {
+				t.Fatalf("want %s, got %v after %s: %v", want, attempts, time.Since(start), err)
+			}
+		}
+	})
 }
 
 func TestDetectionIsBoundedAndCached(t *testing.T) {
 	var requests atomic.Int32
 	now := time.Now()
-	value := "1.1.1.1\n"
+	value := `{"ip":"1.1.1.1","latitude":-33.86,"longitude":151.2,"city":"Sydney"}`
 	d := NewPublicIPDetector()
 	d.now = func() time.Time { return now }
 	d.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
 		requests.Add(1)
-		if r.URL.String() != "https://api.ipify.org" || r.Header.Get("Authorization") != "" {
+		if r.URL.String() != "https://api.ip.sb/geoip" || r.Header.Get("Authorization") != "" || r.UserAgent() == "" {
 			t.Errorf("unexpected request %s", r.URL)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(value)), Header: make(http.Header)}, nil
@@ -59,10 +84,10 @@ func TestDetectionIsBoundedAndCached(t *testing.T) {
 		t.Fatalf("cache misses: %d", requests.Load())
 	}
 	now = now.Add(6 * time.Minute)
-	for _, invalid := range []string{"127.0.0.1", "0.0.0.0", "10.0.0.1", "::1", "100.64.0.1", "203.0.113.1", "https://example.com", strings.Repeat("1", 129)} {
-		value = invalid
-		if got := d.Resolve(context.Background()); got != "" {
-			t.Fatalf("invalid address accepted %q", got)
+	for _, invalid := range []string{"127.0.0.1", "0.0.0.0", "10.0.0.1", "::1", "100.64.0.1", "203.0.113.1", "https://example.com"} {
+		value = `{"ip":"` + invalid + `","latitude":-33.86,"longitude":151.2}`
+		if got := d.Resolve(context.Background()); got != "" || d.Cached() != (PublicEndpoint{}) {
+			t.Fatalf("invalid address or stale location accepted: %q, %+v", got, d.Cached())
 		}
 		before := requests.Load()
 		_ = d.Resolve(context.Background())
@@ -75,7 +100,7 @@ func TestDetectionIsBoundedAndCached(t *testing.T) {
 
 func TestRefreshReplacesTheHintBeforeItExpires(t *testing.T) {
 	now := time.Now()
-	value, fail := "1.1.1.1", false
+	value, fail := `{"ip":"2606:4700:4700::1111","latitude":-33.86,"longitude":151.2,"city":"Sydney","country":"Australia","country_code":"AU","asn":13335,"asn_organization":"Cloudflare"}`, false
 	d := NewPublicIPDetector()
 	d.now = func() time.Time { return now }
 	d.client.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
@@ -84,22 +109,28 @@ func TestRefreshReplacesTheHintBeforeItExpires(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(value)), Header: make(http.Header)}, nil
 	})
-	d.resolve(t.Context(), publicIPRefreshInterval)
+	first := d.resolve(t.Context(), publicIPRefreshInterval)
+	place := first.Location
+	if first.IP != "2606:4700:4700::1111" || place == nil || place.CountryCode != "AU" || place.CountryEn != "Australia" ||
+		place.CityEn != "Sydney" || place.Latitude != -33.86 || place.Longitude != 151.2 ||
+		place.Asn != 13335 || place.Organization != "Cloudflare" {
+		t.Fatalf("first detection = %+v", first)
+	}
 	// The last refresh before expiry fails: the hint stays until it expires.
 	now = now.Add(5*time.Minute - publicIPRefreshInterval/2)
 	fail = true
-	if got := d.resolve(t.Context(), publicIPRefreshInterval); got != "1.1.1.1" || d.Cached(t.Context()) != "1.1.1.1" {
-		t.Fatalf("a failed early refresh dropped the hint: %q", got)
+	if got := d.resolve(t.Context(), publicIPRefreshInterval); got != first || d.Cached() != first {
+		t.Fatalf("a failed early refresh dropped the hint: %+v", got)
 	}
 	// The retry succeeds before the hint expires, so Cached never runs dry.
-	fail, value = false, "8.8.8.8"
+	fail, value = false, `{"ip":"8.8.8.8","latitude":91,"longitude":0}`
 	now = now.Add(publicIPRefreshInterval / 4)
-	if got := d.resolve(t.Context(), publicIPRefreshInterval); got != "8.8.8.8" {
-		t.Fatal(got)
+	if got := d.resolve(t.Context(), publicIPRefreshInterval); got.IP != "8.8.8.8" || got.Location != nil {
+		t.Fatalf("location leaked across a change of IP: %+v", got)
 	}
 	now = now.Add(publicIPRefreshInterval)
-	if got := d.Cached(t.Context()); got != "8.8.8.8" {
-		t.Fatalf("hint expired between refreshes: %q", got)
+	if got := d.Cached(); got.IP != "8.8.8.8" || got.Location != nil {
+		t.Fatalf("incorrect hint between refreshes: %+v", got)
 	}
 }
 
@@ -113,16 +144,16 @@ func TestCachedDoesNotWaitForPublicNetwork(t *testing.T) {
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("1.1.1.1")), Header: make(http.Header)}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ip":"1.1.1.1"}`)), Header: make(http.Header)}, nil
 	})
 	done := make(chan struct{})
 	go func() { defer close(done); d.Resolve(t.Context()) }()
 	<-entered
-	cached := make(chan string, 1)
-	go func() { cached <- d.Cached(t.Context()) }()
+	cached := make(chan PublicEndpoint, 1)
+	go func() { cached <- d.Cached() }()
 	select {
 	case value := <-cached:
-		if value != "" {
+		if value != (PublicEndpoint{}) {
 			t.Fatal(value)
 		}
 	case <-time.After(time.Second):
@@ -132,7 +163,7 @@ func TestCachedDoesNotWaitForPublicNetwork(t *testing.T) {
 	}
 	close(release)
 	<-done
-	if got := d.Cached(t.Context()); got != "1.1.1.1" {
+	if got := d.Cached(); got.IP != "1.1.1.1" {
 		t.Fatal(got)
 	}
 }

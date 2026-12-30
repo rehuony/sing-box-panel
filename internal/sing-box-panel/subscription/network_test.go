@@ -209,7 +209,7 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSteps := []NetworkTraceStep{{Unit: UnitClient, Target: entry}, {Unit: entry, SetID: video, Target: exit}, {Unit: exit, Target: TargetDirect}}
-	if len(trace.Matches) != 1 || trace.Matches[0].SetID != video || trace.Address != "192.0.2.80" || !slices.Equal(trace.Steps, wantSteps) {
+	if len(trace.Matches) != 1 || trace.Matches[0].SetID != video || testPlaceName(trace.Place) != trace.Address || trace.Address != "192.0.2.80" || !slices.Equal(trace.Steps, wantSteps) {
 		t.Fatalf("trace = %+v", trace)
 	}
 	// Out, the entry traces to the server it dials; back, only a fleet exit can trace to the entry.
@@ -258,10 +258,13 @@ func TestNetworkPlacesKeepsTheNodesAddressAndLocationTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordNodeSession(ctx, id, node.PublicKey, store.NodeSession{
-		ID: node.SessionID, InstanceID: node.InstanceID, ProtocolMinor: 8, SeenAt: time.Now(),
-	}); err != nil {
-		t.Fatal(err)
+	connect := func(minor int) {
+		t.Helper()
+		if err := db.RecordNodeSession(ctx, id, node.PublicKey, store.NodeSession{
+			ID: node.SessionID, InstanceID: node.InstanceID, ProtocolMinor: minor, SeenAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	report := func(ip string, location *nodeapi.PublicLocation) *geo.Place {
 		t.Helper()
@@ -279,7 +282,20 @@ func TestNetworkPlacesKeepsTheNodesAddressAndLocationTogether(t *testing.T) {
 		}
 		return places.Nodes[0].Place
 	}
+	connect(8)
+	if place := report("1.1.1.1", nil); testPlaceName(place) != "1.1.1.1" {
+		t.Fatalf("missing IP.SB lookup for older node: %+v", place)
+	}
+	if place := report("", nil); place != nil {
+		t.Fatalf("used a host override instead of the reported IP: %+v", place)
+	}
+	connect(9)
+	// On reconnect the saved location may be from the previous node version.
+	if place := report("1.1.1.1", &nodeapi.PublicLocation{CityEn: "Old city"}); testPlaceName(place) != "1.1.1.1" {
+		t.Fatalf("used a location from a previous provider: %+v", place)
+	}
 	place := report("1.1.1.1", &nodeapi.PublicLocation{
+		Provider:    nodeapi.LocationProvider_LOCATION_PROVIDER_IP_SB,
 		CountryCode: "AU", CountryEn: "Australia", CityZh: "悉尼", Latitude: -33.86, Longitude: 151.2,
 		Asn: 13335, Organization: "Cloudflare",
 	})
@@ -318,11 +334,9 @@ func (testLocator) Address(_ context.Context, host string) (netip.Addr, bool) {
 	return address, err == nil
 }
 
-func (testLocator) Locate(address netip.Addr) (geo.Place, bool) {
-	return geo.Place{City: geo.Names{"en": address.String()}}, true
+func (testLocator) Locate(_ context.Context, address netip.Addr) (*geo.Place, error) {
+	return &geo.Place{City: geo.Names{"en": address.String()}}, nil
 }
-
-func (testLocator) Status() geo.Status { return geo.Status{} }
 
 func testPlaceName(place *geo.Place) string {
 	if place == nil {

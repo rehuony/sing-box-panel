@@ -46,8 +46,8 @@ describe('network page', () => {
     expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
 
     const place = { asn: 13335, city: { en: 'Tokyo' }, latitude: 35.7, longitude: 139.7, organization: 'Cloudflare' };
-    places.resolve({ geo: {}, nodes: [{ address: '203.0.113.1', node_id: testNode.id, place }], users: [] });
-    await screen.findAllByText('Downloading the geolocation databases');
+    places.resolve({ geo: { pending: true }, nodes: [{ address: '203.0.113.1', node_id: testNode.id, place }], users: [] });
+    await screen.findAllByText('Locating IPs via IP.SB');
     expect(screen.queryByRole('group', { name: 'Users and nodes on the map' })).not.toBeInTheDocument();
 
     tokens.resolve({ items: [] });
@@ -63,7 +63,7 @@ describe('network page', () => {
     const asn = within(screen.getByRole('complementary')).getByRole('link', { name: 'AS13335' });
     expect(asn).toHaveAttribute('href', 'https://peer.as/AS13335');
     expect(asn).toHaveAttribute('target', '_blank');
-    expect(within(screen.getByRole('complementary')).getByRole('link', { name: /Tokyo/ })).toHaveAttribute('href', 'https://db-ip.com/203.0.113.1');
+    expect(within(screen.getByRole('complementary')).getByRole('link', { name: /Tokyo/ })).toHaveAttribute('href', 'https://ip.sb/geoip/203.0.113.1');
 
     // A link opened with the mouse leaves the keyboard on the page, outside the network window.
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -92,7 +92,7 @@ describe('network page', () => {
     await user.click(within(screen.getByRole('group', { name: 'Tokyo' })).getByRole('button', { name: /^Phone/ }));
     const phone = screen.getByRole('complementary', { name: 'Phone' });
     expect(phone).toHaveTextContent('2001:db8::2');
-    expect(within(phone).getByRole('link', { name: 'Tokyo' })).toHaveAttribute('href', 'https://db-ip.com/2001:db8::2');
+    expect(within(phone).getByRole('link', { name: 'Tokyo' })).toHaveAttribute('href', 'https://ip.sb/geoip/2001:db8::2');
     expect(screen.queryByRole('group', { name: 'Tokyo' })).not.toBeInTheDocument();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -163,7 +163,6 @@ describe('network page', () => {
     const target = 'example.org';
     const client = createMockApiClient({
       ...withoutFleet,
-      getNetworkPlaces: async () => ({ geo: { city_release: '2026-12' }, nodes: [], users: [] }),
       traceNetwork: async () => ({ target, matches: [], steps: [{ unit: 'client', target: 'direct' }] }),
     });
     render(
@@ -185,7 +184,6 @@ describe('network page', () => {
     const user = userEvent.setup();
     const client = createMockApiClient({
       getNetwork: async () => ({ ...testNetwork, eligible_nodes: [] }),
-      getNetworkPlaces: async () => ({ geo: { city_release: '2026-12' }, nodes: [], users: [] }),
     });
     render(
       <TestRouter initialEntries={['/network#network-topology']}>
@@ -211,14 +209,14 @@ describe('network page', () => {
     const client = createMockApiClient({
       ...withoutFleet,
       traceNetwork,
-      getNetworkPlaces: async (_signal, exits) => ({
-        geo: {}, nodes: (exits ?? []).map(node_id => ({ address: '203.0.113.1', node_id, place })), users: [],
-      }),
       getRouting: async () => ({
         groups: [], tables: [{ lines: [], rest: 'direct', unit: 'client' }], updated_at: version,
       }),
       listSubscriptionNodes: async () => ({ items: [remoteExit], node_publications: [], diagnostics: [] }),
     });
+    client.getNetworkPlaces.mockImplementation(async (_signal, exits) => ({
+      geo: {}, nodes: (exits ?? []).map(node_id => ({ address: '203.0.113.1', node_id, place })), users: [],
+    }));
     render(
       <TestRouter initialEntries={['/network#network-topology']}>
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
@@ -236,7 +234,13 @@ describe('network page', () => {
     await user.click(rule);
     expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    client.getNetworkPlaces.mockResolvedValueOnce({ geo: { last_error: 'timeout' }, nodes: [], users: [] });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: 'Map' }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByText('IP.SB lookup failed')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    vi.useRealTimers();
     expect(screen.queryByRole('button', { name: 'Traffic paths' })).not.toBeInTheDocument();
     expect(screen.getByText('Draft preview')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Streaming.*Remote exit/ })).not.toBeInTheDocument();
@@ -631,6 +635,28 @@ describe('network page', () => {
     await user.click(screen.getByRole('tab', { name: 'Topology' }));
     await user.click(await screen.findByRole('button', { name: /Ads/ }));
     expect(await screen.findByRole('complementary', { name: `Client → ${testNode.name}` })).toHaveTextContent('Ads');
+  });
+
+  it('polls for pending IP.SB locations until the missing marker arrives', async () => {
+    vi.useFakeTimers();
+    const node = { node_id: testNode.id, address: '203.0.113.1' };
+    const place = { city: { en: 'Kwai Chung' }, latitude: 22.374, longitude: 114.1369 };
+    const client = createMockApiClient();
+    client.getNetworkPlaces
+      .mockResolvedValueOnce({ geo: { pending: true }, nodes: [node], users: [] })
+      .mockResolvedValue({ geo: {}, nodes: [{ ...node, place }], users: [] });
+    render(
+      <TestRouter initialEntries={['/network']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByText('Locating IPs via IP.SB')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByRole('button', { name: /Kwai Chung/ })).toBeVisible();
+    expect(screen.queryByText('Locating IPs via IP.SB')).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(client.getNetworkPlaces).toHaveBeenCalledTimes(2);
   });
 
   it('opens the map without a part that could not be read, and reads that part again', async () => {

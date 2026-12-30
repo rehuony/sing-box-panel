@@ -11,14 +11,29 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The protocol version this build speaks. The major version names the
 // protobuf package; the minor version grows with additive changes.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 8
+	ProtocolMinor = 9
 )
+
+// BoundedText checks a single-line protocol field's byte limit and characters.
+func BoundedText(value string, maximum int) bool {
+	return len(value) <= maximum && strings.IndexFunc(value, unicode.IsControl) < 0
+}
+
+// Valid checks location data at both boundaries, from the provider to the
+// node and from the node to the panel.
+func (location *PublicLocation) Valid() bool {
+	return location.Latitude >= -90 && location.Latitude <= 90 && location.Longitude >= -180 && location.Longitude <= 180 &&
+		BoundedText(location.CountryCode, 2) && BoundedText(location.Organization, 512) &&
+		BoundedText(location.CountryEn, 256) && BoundedText(location.CountryZh, 256) &&
+		BoundedText(location.CityEn, 256) && BoundedText(location.CityZh, 256)
+}
 
 // NetworkTagPrefix starts every tag the panel's network adds to a fleet
 // node's configuration. An entry's outbound to an exit is tagged with it and

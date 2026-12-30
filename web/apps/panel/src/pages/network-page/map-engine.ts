@@ -54,6 +54,7 @@ export interface MapView {
   names: boolean;
   phone: boolean;
   aim: Aim | null;
+  pending: boolean;
   /** Where a traced address is. */
   site: Mark | null;
   /** The view moves under what is pointed at. */
@@ -211,6 +212,7 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
   /** Users can have a place before the first node does. */
   const hasNodes = () => live.current.places.some(place => place.spots.some(spot => spot.tone !== 'user'));
   let framedNodes = false;
+  let locating = false;
   /** The scale of the whole network, past which the reader has zoomed in. */
   let first = 200;
   /** The scale lines take their bends for: the network's as it was last framed, so none leaps once it has grown. */
@@ -1387,12 +1389,14 @@ export function createMapEngine(live: RefObject<MapView>, parts: MapParts, drag:
     framedNodes = hasNodes();
   }
 
-  /** Fit when the first located node arrives or the last one goes, unless the reader has moved the view. */
+  /** Fit the first node, the completed batch and the empty map. Leave a chosen view alone. */
   function start() {
-    if (moved || size.w === 0 || framedNodes === hasNodes()) return;
+    const { aim, pending } = live.current;
+    const finished = locating && !pending;
+    locating = pending;
+    if (moved || aim || size.w === 0 || (!finished && framedNodes === hasNodes())) return;
     back = null;
     frameNetwork();
-    if (live.current.aim) look();
   }
 
   /**

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"time"
-	"unicode"
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -46,8 +45,8 @@ func (server *nodeServer) Enroll(ctx context.Context, request *nodeapi.EnrollReq
 	if err := checkProtocol(request.GetProtocol()); err != nil {
 		return nil, err
 	}
-	if len(request.GetPublicKey()) != ed25519.PublicKeySize || !boundedText(request.GetHostname(), 256) ||
-		!boundedText(request.GetBuildVersion(), 256) || !validPlatform(request.GetPlatform()) {
+	if len(request.GetPublicKey()) != ed25519.PublicKeySize || !nodeapi.BoundedText(request.GetHostname(), 256) ||
+		!nodeapi.BoundedText(request.GetBuildVersion(), 256) || !validPlatform(request.GetPlatform()) {
 		return nil, nodeapi.Errorf(nodeapi.CodeInvalidArgument, "enrollment request is malformed")
 	}
 	now := service.now().UTC()
@@ -109,7 +108,7 @@ func (server *nodeServer) Connect(stream *nodeapi.ConnectServer) error {
 		return err
 	}
 	instanceID := hello.GetInstanceId()
-	if !boundedText(hello.GetBuildVersion(), 256) || !validPlatform(hello.GetPlatform()) || instanceID == "" || !boundedText(instanceID, 64) {
+	if !nodeapi.BoundedText(hello.GetBuildVersion(), 256) || !validPlatform(hello.GetPlatform()) || instanceID == "" || !nodeapi.BoundedText(instanceID, 64) {
 		return nodeapi.Errorf(nodeapi.CodeInvalidArgument, "Hello is malformed")
 	}
 	node, err := service.database.Node(ctx, hello.GetNodeId())
@@ -352,19 +351,7 @@ func checkProtocol(version *nodeapi.ProtocolVersion) error {
 }
 
 func validPlatform(platform *nodeapi.Platform) bool {
-	return boundedText(platform.GetOs(), 64) && boundedText(platform.GetArch(), 64)
-}
-
-func boundedText(value string, maximum int) bool {
-	if len(value) > maximum {
-		return false
-	}
-	for _, character := range value {
-		if unicode.IsControl(character) {
-			return false
-		}
-	}
-	return true
+	return nodeapi.BoundedText(platform.GetOs(), 64) && nodeapi.BoundedText(platform.GetArch(), 64)
 }
 
 func (service *Service) recordNodeEvent(level telemetry.LogLevel, code, message, nodeID string) {
