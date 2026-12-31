@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from '@shared/components/ui/dropdown-menu';
 
+import type { SystemUpdate } from '@/api/api-client';
 import type { NodeStatus } from '@/utils/fleet-summary';
 import type { NodeWindow, PanelWindow } from '@/utils/shell-windows';
 
@@ -53,6 +54,7 @@ import type { ShellScopeState } from './use-shell-scope';
 import { CommandBox } from './command-box';
 import { useSignOut } from './use-sign-out';
 import { BatchActions } from './batch-actions';
+import { useShellScope } from './use-shell-scope';
 import { RestartPanelAction, RestartPanelDialog, RestartPanelMenuItem } from './restart-panel';
 
 const windowIcons: Record<NodeWindow | PanelWindow, LucideIcon> = {
@@ -209,9 +211,8 @@ function PanelStatus() {
 }
 
 /** The panel's available update, progress or pending restart. */
-function PanelUpdateHint() {
+function PanelUpdateHint({ update }: { update: SystemUpdate | undefined }) {
   const { t } = useTranslation();
-  const update = usePanelUpdate().data;
   if (!update) return null;
   let text: string | null = null;
   let tone = 'text-[var(--color-info-text)]';
@@ -313,7 +314,11 @@ function useSelection({ items, scope }: ShellScopeState): NodeStatus[] | null {
 }
 
 /** The desktop line: command action, scope, windows, then the session's and panel's actions. */
-function DesktopLine({ commandId, shell }: { commandId: string; shell: ShellScopeState }) {
+function DesktopLine({ commandId, shell, update }: {
+  commandId: string;
+  shell: ShellScopeState;
+  update: SystemUpdate | undefined;
+}) {
   const { cycleTheme, preference } = useTheme();
   const selection = useSelection(shell);
   return (
@@ -330,7 +335,7 @@ function DesktopLine({ commandId, shell }: { commandId: string; shell: ShellScop
             </>
           )}
       <span className='flex-1' />
-      <PanelUpdateHint />
+      <PanelUpdateHint update={update} />
       <PanelStatus />
       <ThemeCycleButton onCycle={cycleTheme} preference={preference} size='icon-xs' />
       <LanguageMenu size='icon-xs' />
@@ -438,7 +443,9 @@ function PhoneBar({ commandId, shell }: { commandId: string; shell: ShellScopeSt
  * shell's inset, on a phone a 56px tab bar along the window's foot. The
  * command box it opens floats over the workspace and leaves the line as it is.
  */
-export function StatusLine({ shell }: { shell: ShellScopeState }) {
+export function StatusLine() {
+  const shell = useShellScope();
+  const update = usePanelUpdate();
   const { t } = useTranslation();
   const phone = usePhoneLayout();
   const commandId = useId();
@@ -449,7 +456,9 @@ export function StatusLine({ shell }: { shell: ShellScopeState }) {
         className='relative flex h-[var(--shell-bar-height)] flex-none items-center rounded-[var(--radius-card)] border bg-card px-1.5 font-[family-name:var(--font-data)] text-compact shadow-[var(--shadow-panel)] max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:px-1 max-sm:shadow-none'
         role='region'
       >
-        {phone ? <PhoneBar commandId={commandId} shell={shell} /> : <DesktopLine commandId={commandId} shell={shell} />}
+        {phone
+          ? <PhoneBar commandId={commandId} shell={shell} />
+          : <DesktopLine commandId={commandId} shell={shell} update={update} />}
       </div>
       <CommandBox id={commandId} shell={shell} />
     </>

@@ -101,13 +101,10 @@ func (application *Service) RuleListEntries(ctx context.Context, source string) 
 	if err != nil {
 		return RuleListEntries{}, err
 	}
-	entries := RuleListEntries{Source: list.Source, FetchedAt: list.FetchedAt, Lines: []RuleLine{}}
-	if list.Content != nil {
-		// The panel wrote the content, so it reads.
-		lines, _ := parseRuleList(list.Content)
-		entries.Lines = append(entries.Lines, lines...)
-	}
-	return entries, nil
+	return RuleListEntries{
+		Source: list.Source, FetchedAt: list.FetchedAt,
+		Lines: storedRuleLines(list.Content, list.EntryCount),
+	}, nil
 }
 
 // RefreshRuleLists downloads the named remote lists now, or every one the
@@ -313,9 +310,7 @@ func decodeRuleLists(lists []store.RuleList) map[string][]RuleLine {
 		if list.Content == nil {
 			continue
 		}
-		if lines, err := parseRuleList(list.Content); err == nil {
-			matches[list.Source] = lines
-		}
+		matches[list.Source] = storedRuleLines(list.Content, list.EntryCount)
 	}
 	return matches
 }

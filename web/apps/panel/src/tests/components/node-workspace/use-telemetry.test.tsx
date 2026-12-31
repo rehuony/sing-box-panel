@@ -467,11 +467,13 @@ describe('useTelemetry', () => {
     const { result } = renderHook(() => useTelemetryStore(true), { wrapper: wrapper(client) });
     await waitFor(() => expect(result.current.getState().rates.uploadBytesPerSecond).toBe(200));
     expect(client.streamDashboard).not.toHaveBeenCalled();
+    expect(client.getRecentMetrics).not.toHaveBeenCalled();
     let release!: () => void;
     act(() => {
       release = result.current.getState().retainDashboard();
     });
     await waitFor(() => expect(client.streamDashboard).toHaveBeenCalledOnce());
+    expect(client.getRecentMetrics).toHaveBeenCalledOnce();
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     expect(client.streamMetrics.mock.calls[0][0]?.aborted).toBe(false);
@@ -482,6 +484,7 @@ describe('useTelemetry', () => {
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     await act(async () => foreground());
     expect(client.streamMetrics).toHaveBeenCalledOnce();
+    expect(client.getRecentMetrics).toHaveBeenCalledOnce();
     expect(result.current.getState().liveTail.map(point => point.uploadBytesPerSecond))
       .toEqual([200, 201, 202, 203, 204, 205, 206]);
     act(() => release());

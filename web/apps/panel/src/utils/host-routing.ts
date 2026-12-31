@@ -1,7 +1,16 @@
 import type { FleetStatus, Routing } from '@/api/api-client';
 
+/** A host confirmation follows TUN membership and names independently of live readings. */
+export function routedHosts(fleet: FleetStatus) {
+  return fleet.items.filter(({ node }) => node.host_tun).map(({ node }) => ({ id: node.id, name: node.name }));
+}
+
 /** A change at a later hop also affects hosts whose own table did not change. */
-export function affectedHosts(fleet: FleetStatus, units: string[], plans: Pick<Routing, 'groups' | 'tables'>[]) {
+export function affectedHosts(
+  hosts: ReturnType<typeof routedHosts>,
+  units: string[],
+  plans: Pick<Routing, 'groups' | 'tables'>[],
+) {
   const upstream = new Map<string, Set<string>>();
   function add(target: string, source: string) {
     if (!upstream.has(target)) upstream.set(target, new Set());
@@ -20,5 +29,5 @@ export function affectedHosts(fleet: FleetStatus, units: string[], plans: Pick<R
   for (const id of affected) {
     for (const source of upstream.get(id) ?? []) affected.add(source);
   }
-  return fleet.items.filter(({ node }) => node.host_tun && affected.has(node.id)).map(({ node }) => node.name);
+  return hosts.filter(host => affected.has(host.id)).map(host => host.name);
 }

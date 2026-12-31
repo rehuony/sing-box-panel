@@ -23,12 +23,16 @@ describe('subscriptionsPage', () => {
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Keys', 'Configuration']);
     expect(screen.getByRole('tab', { name: 'Keys' })).toHaveAttribute('aria-selected', 'true');
     expect(client.getSubscriptionProfile).not.toHaveBeenCalled();
+    expect(client.previewSubscription).not.toHaveBeenCalled();
   });
 
   it('keeps settings captions separate from their controls', async () => {
     const user = userEvent.setup();
-    mount();
+    const client = mount();
+    expect(client.previewSubscription).toHaveBeenCalledWith('sing-box', expect.any(AbortSignal));
+    expect(client.listSubscriptionTokens).not.toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Subscription settings' }));
+    expect(client.previewSubscription).toHaveBeenCalledOnce();
     const dialog = within(screen.getByRole('dialog'));
     await user.click(await dialog.findByText('Name'));
     expect(dialog.getByRole('textbox', { name: 'Name' })).not.toHaveFocus();

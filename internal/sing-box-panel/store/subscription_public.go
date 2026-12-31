@@ -186,21 +186,21 @@ func (s *Store) LoadPublicRuleSet(ctx context.Context, tokenSHA256, ruleSetID st
 		return PublicRuleSetState{}, fmt.Errorf("begin rule set read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	rules, err := readRules(ctx, tx)
-	if err != nil {
-		return PublicRuleSetState{}, err
-	}
 	var state PublicRuleSetState
-	found := false
-	for _, set := range rules.Sets {
-		if set.ID == ruleSetID {
-			state.Set, found = set, true
-		}
-	}
-	if !found {
+	var lines string
+	err = tx.QueryRowContext(ctx, `SELECT id, name, icon, lines FROM rule_sets WHERE id = ?`, ruleSetID).
+		Scan(&state.Set.ID, &state.Set.Name, &state.Set.Icon, &lines)
+	if errors.Is(err, sql.ErrNoRows) {
 		return PublicRuleSetState{}, ErrRuleSetNotFound
 	}
-	if state.Lists, err = readRuleListContents(ctx, tx); err != nil {
+	if err != nil {
+		return PublicRuleSetState{}, fmt.Errorf("read public rule set: %w", err)
+	}
+	state.Set.Lines = json.RawMessage(lines)
+	state.Lists, err = readRuleLists(ctx, tx, true, `SELECT `+ruleListContentColumns+` FROM rule_lists
+	    WHERE source IN (SELECT json_extract(value, '$.value') FROM json_each(?) WHERE json_extract(value, '$.kind') = 'list')
+	    ORDER BY source`, lines)
+	if err != nil {
 		return PublicRuleSetState{}, err
 	}
 	return state, tx.Commit()

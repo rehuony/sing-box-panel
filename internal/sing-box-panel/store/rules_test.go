@@ -9,6 +9,31 @@ import (
 	"time"
 )
 
+func TestPublicRuleSetReadsOnlyReferencedLists(t *testing.T) {
+	ctx := testContext(t)
+	db := openTestStore(t, ctx)
+	now := time.Now().UTC()
+	key, err := db.CreateSubscriptionToken(ctx, SubscriptionToken{ID: "key", Label: "Phone", Enabled: true, TokenSHA256: testTokenDigest("phone"), CreatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := db.Rules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := Rules{Sets: []RuleSet{
+		{ID: "media", Name: "Media", Icon: "film", Lines: json.RawMessage(`[{"kind":"list","value":"geosite:media"}]`)},
+		{ID: "work", Name: "Work", Icon: "layers", Lines: json.RawMessage(`[{"kind":"domain","value":"work.example"},{"kind":"list","value":"geosite:work"}]`)},
+	}}
+	if _, err := db.ReplaceRules(ctx, rules, current.UpdatedAt, []string{"geosite:media", "geosite:work"}, now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := db.LoadPublicRuleSet(ctx, key.TokenSHA256, "work", now)
+	if err != nil || state.Set.ID != "work" || len(state.Lists) != 1 || state.Lists[0].Source != "geosite:work" {
+		t.Fatalf("rule set = %+v, %v", state, err)
+	}
+}
+
 // TestRulesAndRoutingSaveAtTheirVersion replaces the rule sets and the
 // routing only at the version read, and keeps the remote lists the sets name.
 func TestRulesAndRoutingSaveAtTheirVersion(t *testing.T) {

@@ -89,7 +89,7 @@ func (handler *Handler) getNetworkProbes(w http.ResponseWriter, request *http.Re
 		}
 		items = append(items, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeBulkJSON(w, request, map[string]any{"items": items})
 }
 
 // probeBucketView is a bucket with its round trip in milliseconds.
@@ -116,7 +116,7 @@ func (handler *Handler) getNetworkProbeHistory(w http.ResponseWriter, request *h
 		}
 		items = append(items, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"bucket_seconds": int(fleet.ProbeBucketSpan.Seconds()), "items": items})
+	writeBulkJSON(w, request, map[string]any{"bucket_seconds": int(fleet.ProbeBucketSpan.Seconds()), "items": items})
 }
 
 // linkRouteView is one way of a link traced hop by hop: the node that traced
@@ -203,7 +203,7 @@ func (handler *Handler) getNetworkPlaces(w http.ResponseWriter, request *http.Re
 		writeSubscriptionProblem(w, request, "network_read_failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, places)
+	writeBulkJSON(w, request, places)
 }
 
 func (handler *Handler) traceNetwork(w http.ResponseWriter, request *http.Request) {

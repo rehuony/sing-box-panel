@@ -1,4 +1,3 @@
-import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from '@shared/components/ui/toast-manager';
@@ -6,20 +5,21 @@ import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { Entry } from '@/utils/rule-overlaps';
+import type { HostRouteConfirmation } from '@/components/host-route-dialog';
 import type { RuleLine, RuleListStatus, Rules, RulesSave } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
-import { affectedHosts } from '@/utils/host-routing';
 import { TitleStrip } from '@/components/title-strip';
 import { useApiClient } from '@/api/api-client-context';
 import { FormActions } from '@/components/form-actions';
+import { RegionError } from '@/components/region-state';
 import { toastFailure } from '@/components/error-notice';
 import { usePageVisible } from '@/hooks/use-page-visible';
-import { analyse, findOverlap } from '@/utils/rule-overlaps';
 import { HostRouteDialog } from '@/components/host-route-dialog';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
+import { analysesFor, findOverlap } from '@/utils/rule-overlaps';
+import { affectedHosts, routedHosts } from '@/utils/host-routing';
 import { DEFAULT_RULE_SET_ICON } from '@/constants/rule-set-icons';
-import { RegionError, RegionState } from '@/components/region-state';
 import { listsOf, ownOf, useRuleSetMatches } from '@/hooks/use-rule-set-matches';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
@@ -72,7 +72,7 @@ export function RulesPage() {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const visible = usePageVisible();
-  const [confirmation, setConfirmation] = useState<{ names: string[]; apply: () => void } | null>(null);
+  const [confirmation, setConfirmation] = useState<HostRouteConfirmation | null>(null);
   // Saving schedules the first download. Follow its result without starting a second download.
   const rules = useQuery({
     ...queries.rules(client),
@@ -83,9 +83,8 @@ export function RulesPage() {
   const rulesLoading = rules.isPending && !rulesError;
   const [tab, setTab] = useState<RuleTab>('entries');
   const draft = useRulesDraft(rules.data);
-  const fleet = useQuery(queries.fleetStatus(client));
-  const routedHosts = fleet.data?.items.filter(({ node }) => node.host_tun) ?? [];
-  const routing = useQuery({ ...queries.routing(client), enabled: visible && routedHosts.length > 0 });
+  const { data: hosts = [] } = useQuery({ ...queries.fleetStatus(client), select: routedHosts });
+  const routing = useQuery({ ...queries.routing(client), enabled: visible && hosts.length > 0 });
   const statuses = useMemo(() => new Map((rules.data?.lists ?? []).map(list => [list.source, list])), [rules.data]);
   const { loading, matches } = useRuleSetMatches(draft.sets, statuses, visible);
   const [selected, setSelected] = useState<string | null>(null);
@@ -109,10 +108,8 @@ export function RulesPage() {
   }, [statuses]);
   // Comparing a set with every other reads many entries; typing elsewhere goes first.
   const deferredMatches = useDeferredValue(matches);
-  const analysis = useMemo(() => {
-    const own = current ? deferredMatches.get(current) : undefined;
-    return own ? analyse(own, [...deferredMatches.values()].filter(each => each.key !== current)) : null;
-  }, [current, deferredMatches]);
+  const analysisFor = useMemo(() => analysesFor(deferredMatches), [deferredMatches]);
+  const analysis = tab === 'entries' && current ? analysisFor(current) : null;
 
   const refresh = useMutation({
     mutationFn: (sources: string[]) => client.refreshRuleLists(sources),
@@ -162,7 +159,7 @@ export function RulesPage() {
   function revert() {
     if (!set) return;
     draft.discard(set);
-    if (!set.removed && !saved.some(each => each.id === set.id)) selectNeighbor(set.key);
+    if (!saved.some(each => each.id === set.id)) selectNeighbor(set.key);
     else openPane(set.key, null);
   }
 
@@ -194,12 +191,6 @@ export function RulesPage() {
     addSets([{ ...source, key: crypto.randomUUID(), id: '', name: freeName(t('rules.copyName', { name: source.name }), taken) }], source.key);
   }
 
-  function remove(source: DraftSet) {
-    if (!canLeave()) return;
-    if (source.id) draft.updateSet(source, { removed: true });
-    else revert();
-  }
-
   function route(source: DraftSet) {
     if (!source.id) {
       toast.add({ title: t('rules.routeUnsaved'), type: 'warning' });
@@ -208,29 +199,39 @@ export function RulesPage() {
     void navigate(`/network?set=${encodeURIComponent(source.id)}#network-topology`);
   }
 
-  function save() {
+  function submit(action: 'save' | 'delete') {
     if (!set || !canLeave()) return;
     const name = set.name.trim().toLowerCase();
-    if (!set.removed && (!name || saved.some(each => each.id !== set.id && each.name.toLowerCase() === name))) {
+    if (action === 'save' && (!name || saved.some(each => each.id !== set.id && each.name.toLowerCase() === name))) {
       toast.add({ title: name ? t('rules.nameTaken', { name: set.name }) : t('rules.nameMissing'), type: 'error' });
       return;
     }
-    const apply = () => draft.save(set, (id) => {
+    const apply = () => draft.save(set, action, (id) => {
       if (!id) selectNeighbor(set.key);
       else if (id !== set.key) openPane(id, null);
     });
     const original = saved.find(each => each.id === set.id);
-    if (original && (set.removed || !sameLines(original.lines, set.lines)) && fleet.data && routedHosts.length) {
+    let names: string[] = [];
+    if (original && (action === 'delete' || !sameLines(original.lines, set.lines)) && hosts.length) {
       const units = routing.data?.tables.filter(table => table.lines.some(line => line.sets.includes(set.id)));
-      const affected = routing.data && units
-        ? affectedHosts(fleet.data, units.map(table => table.unit), [routing.data])
-        : routedHosts.map(({ node }) => node.name);
-      if (affected.length) {
-        setConfirmation({ names: affected, apply });
-        return;
-      }
+      names = routing.data && units
+        ? affectedHosts(hosts, units.map(table => table.unit), [routing.data])
+        : hosts.map(host => host.name);
     }
-    apply();
+    if (action === 'delete') {
+      setConfirmation({
+        names,
+        apply,
+        deletion: {
+          title: t('rules.deleteTitle', { name: set.name }),
+          description: t(set.id ? 'rules.deleteDescription' : 'rules.deleteDraft'),
+        },
+      });
+    } else if (names.length) {
+      setConfirmation({ names, apply });
+    } else {
+      apply();
+    }
   }
 
   let pane;
@@ -240,8 +241,6 @@ export function RulesPage() {
         ? <SubscriptionContentState loading />
         : <RegionError className='flex-1' error={rulesError} reload={() => void rules.refetch()} title={t('rules.loadFailed')} />
     );
-  } else if (set?.removed) {
-    pane = <RegionState className='min-h-0 flex-1' icon={Trash2} title={t('rules.pendingDelete', { name: set.name })} />;
   } else if (set) {
     const shownFocus = focus?.key === set.key ? focus : null;
     pane = (
@@ -255,7 +254,7 @@ export function RulesPage() {
           setSelected(set.key);
           draft.updateSet(set, patch, invalid);
         }}
-        onDelete={() => remove(set)}
+        onDelete={draft.sorting ? undefined : () => submit('delete')}
         onDuplicate={() => duplicate(set)}
         onOverlap={(key, row) => {
           const other = matches.get(key);
@@ -324,9 +323,9 @@ export function RulesPage() {
               canSave={changed && !set.editing && !textInvalid && !draft.sorting}
               dirty={changed}
               onRevert={revert}
-              onSave={save}
+              onSave={() => submit('save')}
               saving={draft.saving}
-              status={changed && !set.removed ? t('common.pendingChanges', { count: 1 }) : null}
+              status={changed ? t('common.pendingChanges', { count: 1 }) : null}
             />
           )}
         </div>
@@ -351,7 +350,7 @@ export function RulesPage() {
           )
         : null}
       {confirmation && (
-        <HostRouteDialog apply={confirmation.apply} close={() => setConfirmation(null)} names={confirmation.names} />
+        <HostRouteDialog {...confirmation} close={() => setConfirmation(null)} />
       )}
     </section>
   );

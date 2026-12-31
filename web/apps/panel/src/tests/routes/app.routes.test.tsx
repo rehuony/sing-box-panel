@@ -90,7 +90,8 @@ describe('application routes', () => {
     expect(await screen.findByRole('link', { name: testNode.name })).toBeVisible();
     expect(screen.getByLabelText('Current route')).toHaveTextContent(/^\/nodes$/);
     expect(screen.getByRole('heading', { name: 'Nodes' })).toBeInTheDocument();
-    expect(client.getFleetStatus).toHaveBeenCalled();
+    expect(client.getFleetStatus).toHaveBeenCalledOnce();
+    expect(client.getSystemUpdate).toHaveBeenCalledOnce();
     expect(client.forNode).not.toHaveBeenCalled();
   });
 

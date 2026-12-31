@@ -63,6 +63,22 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('subscription node pool', () => {
+  it('shares the pool count and panel version across tabs and reads sources only on opening imported nodes', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient({
+      listSubscriptionNodes: vi.fn().mockResolvedValue(pool([inbound('tokyo'), sourced('hk-01')])),
+    });
+    render(<TestRouter initialEntries={['/nodes']}><ApiClientProvider client={client}><NodesPage /></ApiClientProvider></TestRouter>);
+    const imported = await screen.findByRole('tab', { name: /Imported nodes\s*1/ });
+    expect(client.listSubscriptionSources).not.toHaveBeenCalled();
+    await user.click(imported);
+    expect(client.listSubscriptionSources).toHaveBeenCalledOnce();
+    expect(await screen.findByRole('button', { name: 'hk-01' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: /My nodes/ }));
+    expect(client.listSubscriptionNodes).toHaveBeenCalledOnce();
+    expect(client.getSystemUpdate).toHaveBeenCalledOnce();
+  });
+
   it('shows the first imported node as soon as its source is saved alongside managed inbounds', async () => {
     const user = userEvent.setup();
     const managed = inbound('tokyo');

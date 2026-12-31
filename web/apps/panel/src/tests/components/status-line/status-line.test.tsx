@@ -7,16 +7,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import { ThemeProvider } from '@/theme';
 import { TestRouter } from '@/tests/test-router';
+import { StatusLine } from '@/components/status-line';
 import { ApiClientProvider } from '@/api/api-client-context';
 import { useCommandSession } from '@/stores/command-session.store';
-import { StatusLine, useShellScope } from '@/components/status-line';
 import { AuthSessionProvider } from '@/stores/auth-session-provider';
 import { useFleetStreamState } from '@/components/app-shell/use-fleet-stream';
 import { createMockApiClient, testMetrics, testNode } from '@/tests/api/mock-api-client';
-
-function Line() {
-  return <StatusLine shell={useShellScope()} />;
-}
 
 function renderLine(path: string, overrides: Parameters<typeof createMockApiClient>[0] = {}) {
   const other = { ...testNode, id: 'node_other', name: 'other' };
@@ -27,7 +23,7 @@ function renderLine(path: string, overrides: Parameters<typeof createMockApiClie
       <ThemeProvider>
         <TooltipProvider delay={0}>
           <TestRouter initialEntries={[path]}>
-            <AuthSessionProvider><Line /></AuthSessionProvider>
+            <AuthSessionProvider><StatusLine /></AuthSessionProvider>
           </TestRouter>
         </TooltipProvider>
       </ThemeProvider>

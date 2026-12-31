@@ -46,7 +46,7 @@ func (handler *Handler) listCatalogAssets(w http.ResponseWriter, request *http.R
 		writeProblem(w, request, http.StatusInternalServerError, "catalog_asset_list_failed", "Catalog operation failed", "The core catalog assets could not be listed.")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeBulkJSON(w, request, result)
 }
 
 func (handler *Handler) refreshCatalog(w http.ResponseWriter, request *http.Request) {

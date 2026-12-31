@@ -1,6 +1,6 @@
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { ConsoleStatus } from '@/api/generated';
 
@@ -64,7 +64,47 @@ function signedIn(initial: ConsoleStatus, handlers: Record<string, Handler> = {}
 
 describe('node console', () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('polls status only while visible and shares a slow reading with the status command', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    signedIn(unenrolled);
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([path]) => path === '/api/v1/status');
+    const { unmount } = render(<App />);
+    await screen.findByRole('log', { name: 'Terminal output' });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(reads()).toHaveLength(0);
+
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => {
+      finish = resolve;
+    }));
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(reads()).toHaveLength(1);
+    await userEvent.setup().type(screen.getByRole('combobox', { name: 'Command' }), 'status{Enter}');
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(reads()).toHaveLength(1);
+
+    await act(async () => finish(respond(200, unenrolled)));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(reads()).toHaveLength(2);
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(reads()).toHaveLength(2);
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(reads()).toHaveLength(3);
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(reads()).toHaveLength(3);
   });
 
   it('signs in with the console password and opens the terminal on the node\'s status', async () => {
@@ -96,6 +136,7 @@ describe('node console', () => {
     await user.type(password, 'console-password-one');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     const terminal = await screen.findByRole('region', { name: 'edge-tokyo' });
+    expect(requests.filter(request => request === 'GET /api/v1/status')).toHaveLength(1);
     expect(terminal).toHaveTextContent('Not enrolled');
     expect(terminal).toHaveTextContent('1.12.0');
     expect(terminal).toHaveTextContent('203.0.113.7');

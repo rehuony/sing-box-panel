@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@shared/components/ui/button';
 import { Switch } from '@shared/components/ui/switch';
 import { formatDateTime } from '@shared/lib/format-time';
 import { toast } from '@shared/components/ui/toast-manager';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Field, FieldLabel } from '@shared/components/ui/field';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, CircleAlert, RefreshCw, TriangleAlert } from 'lucide-react';
@@ -37,7 +37,8 @@ import { describeRequestError } from '@/components/error-notice';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
 
 import { kernelChanges } from './kernel-policy';
-import { KernelParameters } from './kernel-parameters';
+
+const KernelParameters = lazy(() => import('./kernel-parameters').then(module => ({ default: module.KernelParameters })));
 
 /** The heading holds the most urgent message. Long and concurrent notices stay readable on demand. */
 function NetworkNotices({ messages, failed }: { messages: string[]; failed: boolean }) {
@@ -312,13 +313,15 @@ export function HostNetworkCard({ node, picker, visible }: { node: FleetNode; pi
             onCheckedChange={tun => preview.mutate({ tun })}
           />
         </Field>
-        <KernelParameters
-          disabled={blocked}
-          edits={edits}
-          invalid={!!invalid}
-          parameters={status.parameters}
-          update={update}
-        />
+        <Suspense fallback={<LoadingState className='min-h-0 flex-1' label={t('node.host.loading')} fullScreen={false} />}>
+          <KernelParameters
+            disabled={blocked}
+            edits={edits}
+            invalid={!!invalid}
+            parameters={status.parameters}
+            update={update}
+          />
+        </Suspense>
       </SettingsCard>
       {visible && plan && !pending && (
         <PreviewDialog

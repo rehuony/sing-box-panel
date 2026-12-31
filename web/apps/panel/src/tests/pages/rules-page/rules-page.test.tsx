@@ -6,8 +6,6 @@ import userEvent from '@testing-library/user-event';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 import '@/i18n';
-import type { ApiClient } from '@/api/api-client';
-
 import { TestRouter } from '@/tests/test-router';
 import { ApiRequestError } from '@/api/api-client';
 import { RulesPage } from '@/pages/rules-page/rules-page';
@@ -21,13 +19,20 @@ function mount(client = createMockApiClient()) {
 
 async function addRules(user: UserEvent, insert: string, action: string) {
   const adding = within(await screen.findByRole('dialog', { name: 'Add rules' }));
-  const field = EditorView.findFromDOM(adding.getByRole('textbox', { name: 'What to add, one a line' }))!;
+  const field = EditorView.findFromDOM(await adding.findByRole('textbox', { name: 'What to add, one a line' }))!;
+  expect(field.contentDOM).toHaveFocus();
   act(() => field.dispatch({ changes: { from: 0, insert } }));
   await user.click(adding.getByRole('button', { name: action }));
 }
 
-async function deleteCurrentSet(user: UserEvent) {
+async function openDeleteDialog(user: UserEvent, name: string) {
   await user.click(await screen.findByRole('button', { name: 'Delete' }));
+  return within(await screen.findByRole('alertdialog', { name: `Delete rule set “${name}”?` }));
+}
+
+async function deleteCurrentSet(user: UserEvent, name: string) {
+  const dialog = await openDeleteDialog(user, name);
+  await user.click(dialog.getByRole('button', { name: 'Delete' }));
 }
 
 describe('rules page', () => {
@@ -40,7 +45,8 @@ describe('rules page', () => {
     const name = dialog.getByRole('textbox', { name: 'Rule set name' });
     expect(name).toHaveValue('');
     expect(name).toHaveAttribute('placeholder', 'Imported rules');
-    const field = EditorView.findFromDOM(dialog.getByRole('textbox', { name: 'Rule text' }))!;
+    const field = EditorView.findFromDOM(await dialog.findByRole('textbox', { name: 'Rule text' }))!;
+    expect(field.contentDOM).toHaveFocus();
     act(() => field.dispatch({ changes: { from: 0, insert: 'example.com example.org\nUNKNOWN,value\ngeosite:netflix\nexample.com' } }));
     expect(dialog.getByText('1 unreadable')).toBeVisible();
     await user.click(dialog.getByRole('button', { name: 'Import 3 items' }));
@@ -262,6 +268,7 @@ describe('rules page', () => {
     const editor = () => EditorView.findFromDOM(screen.getByRole('textbox', { name: /^Rule text of/ }))!;
     await user.click(await screen.findByRole('tab', { name: 'Rule definition' }));
     expect(screen.getByText('1 subscription · 1 custom rule')).toBeVisible();
+    await screen.findByRole('textbox', { name: /^Rule text of/ });
     const initial = editor().state.doc.toString();
     expect(initial).toBe('DOMAIN-SUFFIX,netflix.com\nRULE-SET,geosite:netflix');
     act(() => editor().dispatch({ changes: { from: 0, insert: 'DOMAIN,new.example.com\n' } }));
@@ -282,24 +289,23 @@ describe('rules page', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
-  it('can revert or save the removal of the last rule set', async () => {
+  it('keeps the current draft on cancel and deletes the last set on confirmation', async () => {
     const user = userEvent.setup();
     const client = mount(createMockApiClient({
       getRules: async () => ({ ...testRules, sets: testRules.sets.slice(1), lists: [] }),
     }));
-    await deleteCurrentSet(user);
-    expect(screen.getByRole('button', { name: /^Direct/, current: true })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
-    const restored = within(screen.getByRole('region', { name: 'Direct' }));
-    for (const name of ['Show route', 'Copy text', 'Duplicate']) {
-      expect(restored.getByRole('button', { name })).toBeVisible();
-    }
-    await deleteCurrentSet(user);
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^Direct/ })).not.toBeInTheDocument());
+    await user.click(await screen.findByRole('button', { name: 'Add rules' }));
+    await addRules(user, 'draft.example.com', 'Add 1 item');
+    const dialog = await openDeleteDialog(user, 'Direct');
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: /^Direct/, current: true })).toBeVisible();
+    expect(screen.getByText('draft.example.com')).toBeVisible();
+    expect(client.saveRules).not.toHaveBeenCalled();
+
+    await deleteCurrentSet(user, 'Direct');
+    expect(await screen.findByText('No rule sets yet')).toBeVisible();
     expect(client.saveRules).toHaveBeenCalledWith({ sets: [] }, testRules.updated_at);
 
-    expect(screen.getByText('No rule sets yet')).toBeVisible();
     expect(screen.getByRole('searchbox', { name: /across rule sets/ })).toBeVisible();
     const rail = within(screen.getByRole('navigation', { name: 'Rule sets' }));
     await user.click(rail.getByRole('button', { name: 'New rule set' }));
@@ -307,6 +313,16 @@ describe('rules page', () => {
     expect(await screen.findByRole('textbox', { name: 'Rule set name' })).toHaveFocus();
     expect(rail.getByRole('button', { name: 'New rule set' })).toBeVisible();
     expect(screen.queryByText('No rule sets yet')).not.toBeInTheDocument();
+  });
+
+  it('discards an unsaved duplicate only after confirmation without writing the list', async () => {
+    const user = userEvent.setup();
+    const client = mount();
+    await user.click(await screen.findByRole('button', { name: 'Duplicate' }));
+    await deleteCurrentSet(user, 'Streaming copy');
+    expect(await screen.findByRole('region', { name: 'Direct' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Streaming copy/ })).not.toBeInTheDocument();
+    expect(client.saveRules).not.toHaveBeenCalled();
   });
 
   it('names a set only through its rename line: a taken name stays open, Escape restores and Enter keeps', async () => {
@@ -335,7 +351,7 @@ describe('rules page', () => {
     expect(vi.mocked(client.saveRules).mock.calls[0][0].sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'Ads']);
   });
 
-  it('keeps a pending deletion separate and asks about affected TUN hosts only when saving it', async () => {
+  it('names affected TUN hosts in the delete dialog and keeps other drafts separate', async () => {
     const user = userEvent.setup();
     const client = mount(createMockApiClient({
       getFleetStatus: async () => ({
@@ -354,56 +370,61 @@ describe('rules page', () => {
         ],
       }),
     }));
-    await user.click(await screen.findByRole('button', { name: /^Direct/ }));
-    await deleteCurrentSet(user);
-    await user.click(screen.getByRole('button', { name: /^Streaming/ }));
     await user.click(await screen.findByRole('button', { name: 'Remove netflix.com' }));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
-    const streaming = { ...testRules.sets[0], lines: [{ kind: 'list', value: 'geosite:netflix' }] };
-    expect(client.saveRules).toHaveBeenCalledWith({ sets: [streaming, testRules.sets[1]] }, testRules.updated_at);
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
 
     // The clean set's footer stays idle, but navigating away still protects the other draft.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Show route' }));
     const leaving = within(await screen.findByRole('alertdialog'));
     expect(leaving.getByRole('button', { name: 'Discard changes' })).toBeVisible();
     await user.click(leaving.getByRole('button', { name: 'Cancel' }));
 
-    await user.click(screen.getByRole('button', { name: /^Direct/ }));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    const dialog = within(await screen.findByRole('alertdialog'));
+    const dialog = await openDeleteDialog(user, 'Direct');
     expect(dialog.getByText(testNode.name)).toBeVisible();
     expect(dialog.queryByText('unrelated')).not.toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
-    expect(client.saveRules).toHaveBeenCalledOnce();
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByRole('region', { name: 'Streaming' })).toBeVisible();
+    expect(client.saveRules).toHaveBeenNthCalledWith(1, { sets: [testRules.sets[0]] }, testRules.updated_at);
+
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    await user.click(await screen.findByRole('button', { name: 'Apply changes' }));
-    const saved = await vi.mocked(client.saveRules).mock.results[0].value;
-    expect(client.saveRules).toHaveBeenNthCalledWith(2, { sets: [streaming] }, saved.updated_at);
+    const saved = await client.saveRules.mock.results[0].value;
+    const streaming = { ...testRules.sets[0], lines: [{ kind: 'list', value: 'geosite:netflix' }] };
+    await waitFor(() => expect(client.saveRules).toHaveBeenNthCalledWith(2, { sets: [streaming] }, saved.updated_at));
   });
 
   it('retries the current deletion on the latest version without overwriting another set', async () => {
     const user = userEvent.setup();
     const external = { ...testRules.sets[0], name: 'Updated elsewhere' };
     const latest = { ...testRules, sets: [external, testRules.sets[1]], updated_at: '2026-08-26T08:00:00Z' };
-    const client = mount(createMockApiClient({
-      saveRules: vi.fn<ApiClient['saveRules']>()
-        .mockRejectedValueOnce(new ApiRequestError('stale', { status: 412, code: 'precondition_failed' }))
-        .mockImplementation(async input => ({
-          ...testRules,
-          sets: input.sets.map((set, index) => ({ ...set, id: set.id || `new_${index}` })),
-          updated_at: '2026-08-26T09:00:00Z',
-        })),
-      getRules: vi.fn().mockResolvedValueOnce(testRules).mockResolvedValue(latest),
-    }));
+    const client = createMockApiClient();
+    client.saveRules.mockRejectedValueOnce(new ApiRequestError('stale', { status: 412, code: 'precondition_failed' }));
+    client.getRules.mockResolvedValueOnce(testRules).mockResolvedValue(latest);
+    mount(client);
     await user.click(await screen.findByRole('button', { name: /^Direct/ }));
-    await deleteCurrentSet(user);
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(client.saveRules).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(client.getRules).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await deleteCurrentSet(user, 'Direct');
+    expect(await screen.findByRole('button', { name: /^Updated elsewhere/ })).toBeVisible();
+    expect(client.saveRules).toHaveBeenCalledOnce();
+    await deleteCurrentSet(user, 'Direct');
     await waitFor(() => expect(client.saveRules).toHaveBeenNthCalledWith(2, { sets: [external] }, latest.updated_at));
+  });
+
+  it('counts all keyword matches while showing only the first three in source order', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    client.getRuleListEntries.mockImplementation(async source => ({
+      source,
+      lines: ['b.netflix.com', 'a.netflix.com', 'c.netflix.com'].map(value => ({ kind: 'domain', value })),
+    }));
+    mount(client);
+    await screen.findByText('c.netflix.com');
+    await user.type(screen.getByRole('searchbox', { name: 'Find a domain, IP or keyword across rule sets' }), 'netflix');
+    expect(await screen.findByText('Streaming · 4 entries')).toBeVisible();
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(3);
+    expect(options[0]).toHaveTextContent('netflix.com');
+    expect(options[1]).toHaveTextContent('b.netflix.com');
+    expect(options[2]).toHaveTextContent('a.netflix.com');
   });
 
   it('keeps the sources view across sets until a search opens and highlights a matching entry', async () => {

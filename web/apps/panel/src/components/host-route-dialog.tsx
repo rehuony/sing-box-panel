@@ -4,25 +4,39 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@shared/components/ui/alert-dialog';
 
-export function HostRouteDialog({ names, close, apply }: { names: string[]; close: () => void; apply: () => void }) {
+export interface HostRouteConfirmation {
+  names: string[];
+  apply: () => void;
+  deletion?: { title: string; description: string };
+}
+
+export function HostRouteDialog({ names, close, apply, deletion }: HostRouteConfirmation & { close: () => void }) {
   const { t } = useTranslation();
   return (
     <AlertDialog open onOpenChange={open => !open && close()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{t('node.host.routesTitle')}</AlertDialogTitle>
-          <AlertDialogDescription>{t('node.host.routesImpact')}</AlertDialogDescription>
+          <AlertDialogTitle className='wrap-anywhere'>{deletion?.title ?? t('node.host.routesTitle')}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {deletion?.description}
+            {names.length > 0 && <span className='block'>{t('node.host.routesImpact')}</span>}
+          </AlertDialogDescription>
         </AlertDialogHeader>
-        <ul className='max-h-48 overflow-y-auto font-mono text-compact wrap-anywhere'>
-          {names.map(name => <li key={name}>{name}</li>)}
-        </ul>
+        {names.length > 0 && (
+          <ul className='max-h-48 overflow-y-auto font-mono text-compact wrap-anywhere'>
+            {names.map(name => <li key={name}>{name}</li>)}
+          </ul>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-          <AlertDialogAction onClick={() => {
-            close();
-            apply();
-          }}>
-            {t('network.edit.save')}
+          <AlertDialogAction
+            onClick={() => {
+              close();
+              apply();
+            }}
+            variant={deletion ? 'destructive' : 'default'}
+          >
+            {t(deletion ? 'common.delete' : 'network.edit.save')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

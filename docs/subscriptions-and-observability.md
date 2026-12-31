@@ -419,11 +419,12 @@ Searching across sets highlights a matching entry. Show route opens the set
 on the network topology.
 
 Save and Revert changes apply only to the open set, including its name, icon
-and source order. Blank sets, text imports and duplicates stay local until saved. Deleting
-a saved set leaves it selected until you save, undo the deletion or switch
-sets. The panel builds each write from the saved list and its version, keeping
-other sets’ drafts separate. A stale save keeps the draft and reloads the list.
-Saving again applies the current set to the latest saved list.
+and source order. Blank sets, text imports and duplicates stay local until saved.
+Delete opens a confirmation dialog naming the set and any affected TUN hosts.
+Cancel keeps the current draft. Confirming deletes a saved set immediately or
+discards a new draft locally. The panel builds each write from the saved list
+and its version, keeping other sets’ drafts separate. A stale write keeps the
+draft and reloads the list. Review the set before saving or confirming deletion again.
 
 ## Subscription configuration
 

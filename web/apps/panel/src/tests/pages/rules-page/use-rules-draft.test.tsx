@@ -84,7 +84,7 @@ describe('rule set order', () => {
     act(() => draft.current.discard(draft.current.sets[0]));
     expect(names()).toEqual(['Streaming', 'C', 'D', 'Direct']);
     const saved = vi.fn();
-    act(() => draft.current.save(draft.current.sets[1], saved));
+    act(() => draft.current.save(draft.current.sets[1], 'save', saved));
     await waitFor(() => expect(draft.current.sets[1].id).toBeTruthy());
     expect(saved).toHaveBeenCalledWith(draft.current.sets[1].id);
     expect(client.saveRules.mock.calls[0][0].sets.map(set => set.name)).toEqual(['Streaming', 'C', 'Direct']);

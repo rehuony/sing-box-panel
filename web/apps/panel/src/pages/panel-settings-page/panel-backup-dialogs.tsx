@@ -285,7 +285,8 @@ function RestoreDialog({ open, initial, onClose }: RestoreDialogProps) {
   const client = useApiClient();
   const cache = useQueryClient();
   const { view } = usePanelSettings();
-  const backups = useQuery(queries.panelBackups(client));
+  // Share a recent read with the backup table, but check again after the page has sat open.
+  const backups = useQuery({ ...queries.panelBackups(client), enabled: open, staleTime: 5_000 });
   const pickId = useId();
   const contentsId = useId();
   const fileRef = useRef<HTMLInputElement>(null);

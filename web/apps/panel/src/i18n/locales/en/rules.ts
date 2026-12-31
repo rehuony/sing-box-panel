@@ -48,8 +48,11 @@ export const rules = {
   copied_other: 'Copied {{count}} lines',
   duplicate: 'Duplicate',
   copyName: '{{name}} copy',
-  delete: 'Delete',
-  pendingDelete: 'Saving will delete “{{name}}”',
+  deleteTitle: 'Delete rule set “{{name}}”?',
+  deleteDescription: 'Routes will no longer use this rule set. This cannot be undone.',
+  deleteDraft: 'This rule set has not been saved. Deleting it discards the draft.',
+  deleteStale: 'Rules changed elsewhere. Review the set before deleting it again.',
+  deleteFailed: 'The rule set was not deleted',
   tabs: { label: 'Rule set view', entries: 'Entries', sources: 'Sources', text: 'Rule definition' },
   entries: {
     clearFilters: 'Clear filters',

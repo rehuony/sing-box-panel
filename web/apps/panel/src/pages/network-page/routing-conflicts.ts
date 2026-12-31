@@ -3,7 +3,7 @@ import type { RuleListStatus, RuleSet } from '@/api/api-client';
 
 import { shadowed } from '@/utils/rule-overlaps';
 
-import type { RoutingGraph } from './routing-graph';
+import type { Line } from './routing-graph';
 
 /** On one unit, entries of a set that a set on an earlier line, which goes elsewhere, takes first. */
 export interface Conflict {
@@ -33,7 +33,7 @@ export function totalOf(set: RuleSet, lists: ReadonlyMap<string, RuleListStatus>
  * the earlier line goes. Each pair of sets is counted once.
  */
 export function conflictsOf(
-  graph: RoutingGraph,
+  competing: readonly Line[][],
   matches: ReadonlyMap<string, SetMatches>,
   totals: ReadonlyMap<string, number>,
 ): Conflict[] {
@@ -48,8 +48,8 @@ export function conflictsOf(
     return counts.get(key)!;
   };
   const out: Conflict[] = [];
-  for (const { unit } of graph.plan.tables) {
-    const order = graph.ruled(unit).flatMap(line => line.sets.map(set => ({ line, set })));
+  for (const lines of competing) {
+    const order = lines.flatMap(line => line.sets.map(set => ({ line, set })));
     order.forEach(({ line, set }, j) => {
       for (let i = 0; i < j; i++) {
         const earlier = order[i]!;
@@ -57,7 +57,7 @@ export function conflictsOf(
         const n = count(set, earlier.set);
         if (n === 0) continue;
         const full = n >= 0.9 * (totals.get(set) ?? n);
-        out.push({ by: earlier.set, count: n, full, line: line.key, set, to: earlier.line.to, unit });
+        out.push({ by: earlier.set, count: n, full, line: line.key, set, to: earlier.line.to, unit: line.unit });
       }
     });
   }

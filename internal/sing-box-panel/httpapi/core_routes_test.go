@@ -4,8 +4,10 @@ package httpapi
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +69,35 @@ func TestCoreConfigurationSchemaFollowsTheReleaseLineWithETag(t *testing.T) {
 	}
 	if response.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Fatalf("configuration schema cache control = %q", response.Header().Get("Cache-Control"))
+	}
+
+	// Both representations revalidate the same schema. A gzip response has
+	// different bytes on the wire, so it cannot share a strong validator.
+	readCompressed := func(validator string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		testutil.Authorize(t, handler, request)
+		request.Header.Set("Accept-Encoding", "gzip")
+		request.Header.Set("If-None-Match", validator)
+		result := httptest.NewRecorder()
+		handler.ServeHTTP(result, request)
+		return result
+	}
+	compressed := readCompressed("")
+	if compressed.Header().Get("Content-Encoding") != "gzip" || compressed.Header().Get("ETag") != "W/"+etag ||
+		compressed.Header().Get("Vary") != "Accept-Encoding" || response.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("schema encoding headers=%v", compressed.Header())
+	}
+	reader, err := gzip.NewReader(compressed.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if decoded, err := io.ReadAll(reader); err != nil || !bytes.Equal(decoded, response.Body.Bytes()) {
+		t.Fatalf("gzip schema differs from plain JSON: %v", err)
+	}
+	cached := readCompressed(compressed.Header().Get("ETag"))
+	if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 || cached.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("cached gzip schema status=%d headers=%v", cached.Code, cached.Header())
 	}
 
 	for _, validator := range []string{etag, "W/" + etag, `"other", W/` + etag, "*"} {

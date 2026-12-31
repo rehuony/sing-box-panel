@@ -3,8 +3,8 @@ import type { EditorView } from '@codemirror/view';
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@shared/components/ui/toast-manager';
-import { useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardCopy, CopyPlus, PencilLine, Route, Trash2, TriangleAlert, X } from 'lucide-react';
 
 import type { RuleLine, RuleListStatus } from '@/api/api-client';
@@ -13,13 +13,13 @@ import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
 import { OWN } from '@/utils/rule-overlaps';
 import { IconAction } from '@/components/icon-action';
 import { SearchField } from '@/components/search-field';
+import { LoadingState } from '@/components/loading-state';
 import { listsOf, ownOf } from '@/hooks/use-rule-set-matches';
 import { CardToolbar, StripAction, StripDivider } from '@/components/title-strip';
 
 import type { DraftSet } from './use-rules-draft';
 import type { EntryFilter } from './rule-entry-filter';
 
-import { RuleText } from './rule-text';
 import { EntryTable } from './rule-entries';
 import { SourceList } from './rule-sources';
 import { RuleAddDialog } from './rule-add-dialog';
@@ -28,6 +28,8 @@ import { readLines, sameLines, selectLine, textOf } from './rule-lines';
 import { countEntries, entryKey, filterRows, noFilter } from './rule-entry-filter';
 
 export type RuleTab = 'entries' | 'sources' | 'text';
+
+const RuleText = lazy(() => import('./rule-text').then(module => ({ default: module.RuleText })));
 
 const dataFace = 'font-[family-name:var(--font-data)]';
 const tabCount = cn('text-xs font-normal text-[var(--color-text-faint)] tabular-nums', dataFace);
@@ -188,7 +190,7 @@ export function RuleSetPane({
   startRenaming?: boolean;
   onRenameEnd: () => void;
   onChange: (patch: Partial<DraftSet>, invalid?: boolean) => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onDuplicate: () => void;
   onOverlap: (key: string, row: EntryRow) => void;
   onRoute: () => void;
@@ -373,7 +375,7 @@ export function RuleSetPane({
           <StripAction className={setAction} icon={<ClipboardCopy aria-hidden='true' data-icon='inline-start' />} label={t('rules.copyText')} labelClassName={setActionLabel} onClick={copy} />
           <StripAction className={setAction} icon={<CopyPlus aria-hidden='true' data-icon='inline-start' />} label={t('rules.duplicate')} labelClassName={setActionLabel} onClick={onDuplicate} />
           <StripDivider className='mx-1' />
-          <IconAction className='text-[var(--color-danger-text)]' label={t('rules.delete')} onClick={onDelete} variant='flat'>
+          <IconAction aria-haspopup='dialog' className='text-[var(--color-danger-text)]' disabled={!onDelete} label={t('common.delete')} onClick={onDelete} variant='flat'>
             <Trash2 aria-hidden='true' />
           </IconAction>
         </div>
@@ -456,7 +458,11 @@ export function RuleSetPane({
             />
           )
         : null}
-      {tab === 'text' ? <RuleText label={t('rules.text.label', { name: set.name })} onChange={editText} ref={editorRef} value={text} /> : null}
+      {tab === 'text' && (
+        <Suspense fallback={<LoadingState className='border-t' fullScreen={false} label={t('common.loading')} />}>
+          <RuleText label={t('rules.text.label', { name: set.name })} onChange={editText} ref={editorRef} value={text} />
+        </Suspense>
+      )}
     </section>
   );
 }

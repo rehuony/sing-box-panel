@@ -1,5 +1,7 @@
 import process from 'node:process';
 import { defineConfig } from 'vite';
+import { Buffer } from 'node:buffer';
+import { gzipSync } from 'node:zlib';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
@@ -15,12 +17,33 @@ export default defineConfig({
   },
   base: './',
   publicDir: '../../packages/shared/public',
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'panel-precompressed-assets',
+      apply: 'build',
+      generateBundle: {
+        order: 'post',
+        handler(_, bundle) {
+          for (const asset of Object.values(bundle)) {
+            if (!/\.(?:js|css)$/.test(asset.fileName)) continue;
+            const source = asset.type === 'chunk' ? asset.code : asset.source;
+            const compressed = gzipSync(source);
+            if (compressed.byteLength < Buffer.byteLength(source)) {
+              this.emitFile({ type: 'asset', fileName: `${asset.fileName}.gz`, source: compressed });
+            }
+          }
+        },
+      },
+    },
+  ],
   resolve: {
     tsconfigPaths: true,
   },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    reportCompressedSize: false,
   },
 });

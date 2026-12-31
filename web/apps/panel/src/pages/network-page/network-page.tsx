@@ -8,9 +8,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
+import type { FleetStatus } from '@/api/api-client';
+
 import { useTheme } from '@/theme';
 import { useHashTab } from '@/hooks/use-hash-tab';
-import { affectedHosts } from '@/utils/host-routing';
 import { matchTarget } from '@/utils/traffic-target';
 import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
@@ -20,6 +21,7 @@ import { usePageVisible } from '@/hooks/use-page-visible';
 import { mergeNetworkPlaces, queries } from '@/api/queries';
 import { HostRouteDialog } from '@/components/host-route-dialog';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
+import { affectedHosts, routedHosts } from '@/utils/host-routing';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 import { nodeAddress, nodeOrigin } from '@/pages/nodes-page/subscription-node-pool';
@@ -36,6 +38,11 @@ import { buildModel, linkKey, linksByLine, projectRouting, stepsOf, syncOf } fro
 const TopologyView = lazy(() => import('./topology-view').then(module => ({ default: module.TopologyView })));
 const VIEWS = ['map', 'topology'] as const;
 
+/** Query structural sharing keeps the catalog stable when only telemetry changes. */
+function networkFleet(fleet: FleetStatus) {
+  return { ...fleet, names: fleet.items.map(({ node }) => ({ id: node.id, name: node.name })) };
+}
+
 /**
  * The network: where its parts are on a map, or how traffic flows between
  * them as cards, where its routing is edited, and where traffic to one
@@ -51,7 +58,7 @@ export function NetworkPage() {
   const navigate = useNavigate();
   const { resolvedTheme } = useTheme();
   const [view, selectView] = useHashTab('network-', VIEWS, 'map');
-  const fleet = useQuery(queries.fleetStatus(client));
+  const fleet = useQuery({ ...queries.fleetStatus(client), select: networkFleet });
   // Where traffic goes and where the network's parts are change on their own; both are read again while in view.
   const network = useQuery({
     ...queries.network(client), enabled: visible,
@@ -77,17 +84,17 @@ export function NetworkPage() {
   const networkError = useHeldQueryError(network);
   const placesError = useHeldQueryError(places);
   const routingError = useHeldQueryError(routing);
-  // The nodes measure the nodes they send traffic to every 30 seconds.
+  // Only saved links have measurements. A draft-only link has nothing to poll.
   const probes = useQuery({
-    ...queries.networkProbes(client), enabled: visible, refetchInterval: visible ? 30_000 : false,
+    ...queries.networkProbes(client), enabled: visible && !!network.data?.links.length, refetchInterval: 30_000,
   });
   // The map opens on the network as a whole, so it waits for the places and until every part was read or could not be.
   const located = places.data !== undefined
     && [network, pool, routing, tokens].every(part => part.data !== undefined || part.isFetchedAfterMount);
-  const eligible = useMemo(() => {
-    const ids = new Set(network.data?.eligible_nodes);
-    return (fleet.data?.items ?? []).filter(each => ids.has(each.node.id));
-  }, [fleet.data, network.data?.eligible_nodes]);
+  const eligibleIDs = useMemo(() => new Set(network.data?.eligible_nodes), [network.data?.eligible_nodes]);
+  const eligible = useMemo(() => (fleet.data?.items ?? []).filter(each => eligibleIDs.has(each.node.id)),
+    [fleet.data?.items, eligibleIDs]);
+  const fleetNames = fleet.data?.names;
   // The pool may retain the last known addresses of temporarily unavailable hosts.
   const entries = useMemo(() => new Set(network.data?.client_entries), [network.data?.client_entries]);
   const proxies = useMemo(() => pool.data?.items.filter(node =>
@@ -97,10 +104,11 @@ export function NetworkPage() {
       ...routing.data?.unresolved?.missing_nodes.map(id => [id, 'missing'] as const) ?? [],
       ...routing.data?.unresolved?.unavailable.map(id => [id, 'unavailable'] as const) ?? [],
     ]);
-    const names = new Map(eligible.map(({ node }) => [node.id, { name: node.name, relayOnly: !entries.has(node.id) }]));
+    const included = (fleetNames ?? []).filter(node => eligibleIDs.has(node.id));
+    const names = new Map(included.map(({ id, name }) => [id, { name, relayOnly: !entries.has(id) }]));
     // The fleet still knows the name of a node whose proxy entry is gone.
-    for (const { node } of fleet.data?.items ?? []) {
-      if (issues.has(node.id)) names.set(node.id, { name: node.name, relayOnly: true });
+    for (const { id, name } of fleetNames ?? []) {
+      if (issues.has(id)) names.set(id, { name, relayOnly: true });
     }
     return {
       issues,
@@ -113,7 +121,7 @@ export function NetworkPage() {
         },
       ])),
     };
-  }, [eligible, entries, fleet.data, proxies, routing.data?.unresolved]);
+  }, [eligibleIDs, entries, fleetNames, proxies, routing.data?.unresolved]);
   const draft = useRoutingDraft(routing.data);
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
   const preview = useMemo(() => graph && draft.dirty ? projectRouting(graph) : undefined, [graph, draft.dirty]);
@@ -331,7 +339,7 @@ export function NetworkPage() {
       return;
     }
     const affected = fleet.data && routing.data && draft.plan
-      ? affectedHosts(fleet.data, draft.changes, [routing.data, draft.plan])
+      ? affectedHosts(routedHosts(fleet.data), draft.changes, [routing.data, draft.plan])
       : [];
     if (affected.length > 0) setHosts(affected);
     else draft.save();

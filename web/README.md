@@ -98,9 +98,10 @@ Test environments, timeout bounds and coverage ownership are documented in
 
 `apps/node` is the node console's application, served by `sing-box-node server
 start` on the console's address. It signs in with the console password and
-shows the node, the panel it is enrolled with and the state of its session,
-refreshed every five seconds; the last status stays visible, marked stale,
-when the node stops answering. Its terminal also takes the enrollment commands
+shows the node, the panel it is enrolled with and the state of its session.
+It reads `/status` every five seconds while visible and once on return. A
+manual status command shares a pending read. When the node stops answering,
+the last status stays visible, marked stale. Its terminal also takes the enrollment commands
 (`enroll`, `re-enroll` and `unenroll`). Its transport types under
 `src/api/generated/` are generated from `../../../api/node-openapi.yaml`. Its
 theme cycle and language menu keep their choice in the browser under the same
@@ -166,8 +167,11 @@ its directory, and its binary uses `index.html` for client-side routes. `dist/`
 is generated output and is not a source of truth, but it must exist before the
 Go package that embeds it is loaded.
 Content-hashed JavaScript and CSS assets are served with a one-year immutable
-cache lifetime. HTML and SPA fallback responses remain `no-store`, so new builds
-advertise their new asset hashes immediately.
+cache lifetime. The panel build keeps each original and adds a `.gz` file when
+gzip reduces its size. The panel serves that version to clients accepting gzip,
+sets `Vary: Accept-Encoding`, and uses the original for byte ranges. HTML and SPA
+fallback responses remain `no-store`, so new builds advertise their new asset
+hashes immediately.
 `packages/shared/public/favicon.svg` is the single static icon source used by
 both applications' HTML, the React logo, release bundles, and the repository
 README.
@@ -212,8 +216,8 @@ seconds), installed core lists (15 seconds), release catalogs (60
 seconds), subscription summaries and node catalogs (5 seconds), and resolved
 artifact-bound Schema contracts (5 minutes). Node-scoped reads carry the node in
 their key, so nodes never share cached data. Inactive queries expire after 5 minutes. Configuration,
-credentials and file content are read on demand; settings are retained only by
-an active provider. No query data is persisted in browser storage; it holds only
+credentials and file content are read on demand. Only an active provider keeps
+panel settings. The application keeps query data in memory. It stores only
 the theme and language preferences (localStorage), and the marker that allows one
 reload per panel version after an update (sessionStorage). Shared query keys
 coalesce pending reads and preserve unchanged object references. Background
@@ -226,16 +230,56 @@ commands change: the fleet, and the touched nodes' runtime status and installed
 cores. Session changes cancel
 queries, clear the cache and reject responses from earlier sessions.
 
+Rules and topology share one in-memory index per list source and successful
+download time. Topology reads lists only for rules on competing lines of the
+same unit. The Entries view computes overlaps for the selected set and reuses
+them across visits until the draft or list data changes. Live telemetry leaves
+the rule indexes and routing catalog intact. The rules window loads CodeMirror
+when opening a definition, adding rules or importing text.
+
 The shell renders after authentication while settings and page queries load
 independently. An open node's workspace reads its node from the fleet status,
 as the status line and the panes do, so they never disagree on its state; a
 failed read keeps the last report, the workspace and drafts, and the workspace's
 views and drafts stay mounted while the node goes offline or comes back.
-Sources poll every 15 seconds only while their page and browser tab are visible;
-sources, the rules and the configuration share the node catalog. A source refreshes on request and
+A source refreshes on request and
 reports the result in a toast; the backend limits remote refresh concurrency to
 three across callers. Drafts retain their revision
 until explicitly saved/restored so background reads cannot bypass conflict checks.
+
+### Page requests
+
+Paths below are relative to `/api/v1`. A fresh cache entry can satisfy a read.
+The shell checks `/auth/session` first. After sign-in it shares `/panel/settings`,
+`/fleet/status`, `/fleet/stream` and `/system/update` across windows. The status
+line alone polls the update every two seconds during an update or restart.
+Opening a deep link loads its own page without downloading the nodes home.
+
+| Window | Reads and refresh behavior |
+| --- | --- |
+| Nodes | The fleet comes from the shell. `/subscription/nodes` supplies the imported count. The visible Imports tab loads its grid alongside `/subscription/sources` and refreshes both lists every 15 seconds. |
+| Rules | `/rules` every 30 seconds, every second while waiting for a first download. `/rules/lists/entries` is shared by source and download time. Hosts with routing also need `/routing`. |
+| Network | Map and topology share `/network`, `/routing`, `/rules`, the node pool and `/subscription/tokens`. Network and routing refresh every 30 seconds, network every second during sync. Only saved links need `/network/probes` every 30 seconds. `/network/places` refreshes every minute or every three seconds while pending. Only the map locates additional draft exits. |
+| Subscriptions | Keys read `/subscription/tokens`. Opening a client preview starts `/subscription/preview` alongside the editor. The settings dialog reads `/subscription/profile`. |
+| Panel settings | `/system/status` on entry. The Updates tab rechecks `/system/update`. The Backups tab reads `/panel/backups` and shares the result with the restore dialog for five seconds. |
+
+Node paths below are relative to `/api/v1/nodes/{nodeId}` unless marked global.
+The workspace warms `/settings` on a cold or invalidated cache and shares
+`/metrics/stream` across online windows.
+
+| Node window | Reads and refresh behavior |
+| --- | --- |
+| Overview | The first visible overview uses `/metrics/recent` to fill gaps at the start of the two-minute live window. `/dashboard/stream` supplies history for both time ranges. |
+| Core versions | `/core/status`, `/core/artifacts` and the global `/core/catalog/assets` load independently. |
+| Configuration | `/config/file`, `/core/status` and installed artifacts. Once the editor selects a version it reads `/core/artifacts/{artifactId}/configuration-schema`. |
+| Logs | `/core/logs/files` on entry and every ten seconds while visible. The active file uses `/core/logs/stream`. Archives load on selection. |
+| Node settings | Recheck `/settings` and read global `/network`. Only a retiring port needs five-second network refreshes. Host networking loads its kernel editor and `/host-network` on demand, refreshing every 15 seconds, every three during a trial and every five after a failed or offline reading with retained data. |
+
+The panel negotiates gzip for the fleet snapshot, node pool, core catalog,
+configuration schemas, remote list entries, network places, probe readings
+and metrics history. Fleet, pool and schema responses keep private conditional
+reads with `Vary: Accept-Encoding` and a weak ETag for gzip. Configuration
+files, secrets, live streams and write preconditions keep their own contracts.
 
 Operations await the completed API resource; version/source actions update in
 place and failures retain previous usable state. Runtime controls verify observed

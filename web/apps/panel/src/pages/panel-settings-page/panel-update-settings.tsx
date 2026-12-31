@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { CircleArrowUp, RefreshCw } from 'lucide-react';
 import { formatDateTime } from '@shared/lib/format-time';
 import { toast } from '@shared/components/ui/toast-manager';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { InputGroupButton } from '@shared/components/ui/input-group';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,7 +23,6 @@ import type { SystemUpdate } from '@/api/api-client';
 import { queries } from '@/api/queries';
 import { useApiClient } from '@/api/api-client-context';
 import { InfoTooltip } from '@/components/info-tooltip';
-import { usePanelUpdate } from '@/hooks/use-panel-update';
 import { useDialogProblem } from '@/hooks/use-dialog-problem';
 import { describeRequestError, toastFailure } from '@/components/error-notice';
 import { ReadOnlySetting, SettingsCard, SettingsField } from '@/components/settings-field';
@@ -68,7 +67,7 @@ export function PanelUpdateSettings({ children, picker }: { children: ReactNode;
   const cache = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const { report } = useDialogProblem(confirming);
-  const status = usePanelUpdate();
+  const status = useQuery(queries.systemUpdate(client));
   const check = useMutation({
     mutationFn: () => client.checkSystemUpdate(),
     onSuccess: (data) => {

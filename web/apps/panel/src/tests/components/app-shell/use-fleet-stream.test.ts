@@ -22,6 +22,12 @@ describe('applyFleetFrame', () => {
     expect(names(fleet)).toEqual(['delta:node_d']);
   });
 
+  it('updates readings in place in the panel order when a peer leaves', () => {
+    const next = { ...held.items[1]!, node: { ...held.items[1]!.node, state: 'offline' as const } };
+    const fleet = applyFleetFrame(held, { reset: false, items: [next], removed: ['node_a'] });
+    expect(fleet.items).toEqual([next, held.items[2]]);
+  });
+
   it('replaces changed nodes, drops removed ones and keeps the panel order', () => {
     const fleet = applyFleetFrame(held, {
       reset: false,

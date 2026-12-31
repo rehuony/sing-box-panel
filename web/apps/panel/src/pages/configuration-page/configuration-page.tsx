@@ -82,7 +82,7 @@ export function ConfigurationPage() {
       return null;
     }
   }, [file]);
-  const resolution = schema.status === 'ready' ? schema.resolution : null;
+  const resolution = selectedEditor === 'visual' ? schema.resolution : null;
   const problems = useMemo(
     () => resolution === null || canonical.draft === null
       ? []
@@ -90,8 +90,8 @@ export function ConfigurationPage() {
     [canonical.draft, resolution],
   );
   const changed = useMemo(
-    () => canonical.draft === null ? [] : savedChanges(savedDraft ?? {}, canonical.draft),
-    [canonical.draft, savedDraft],
+    () => !canonical.dirty || canonical.draft === null ? [] : savedChanges(savedDraft ?? {}, canonical.draft),
+    [canonical.dirty, canonical.draft, savedDraft],
   );
   // Track fields left since loading or saving. A refused save or validation reveals every problem.
   const [attention, setAttention] = useState<Attention>(() => ({ file, left: new Set(), all: false }));

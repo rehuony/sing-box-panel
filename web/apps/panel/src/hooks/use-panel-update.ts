@@ -11,19 +11,15 @@ const following = new Set<SystemUpdate['state']>(['updating', 'restarting']);
 /** The version this tab last reloaded for, so a reload happens once per version. */
 const RELOADED_KEY = 'sing-box-panel.reloaded-for';
 
-/** The panel's update status, read again every two seconds while an update is under way. */
+/** The status line owns one polling timer across windows and reloads once per new version. */
 export function usePanelUpdate() {
   const client = useApiClient();
-  return useQuery({
+  const update = useQuery({
     ...queries.systemUpdate(client),
     // A restarting panel answers nothing for a moment; keep asking until it runs again.
     refetchInterval: query => following.has(query.state.data?.state ?? 'idle') ? 2000 : false,
-  });
-}
-
-/** Reloads the page once when the panel starts reporting another version, so the new interface replaces the old. */
-export function useReloadOnPanelVersion() {
-  const version = usePanelUpdate().data?.current_version;
+  }).data;
+  const version = update?.current_version;
   const firstRef = useRef<string | null>(null);
   useEffect(() => {
     if (version === undefined) return;
@@ -40,4 +36,5 @@ export function useReloadOnPanelVersion() {
     }
     window.location.reload();
   }, [version]);
+  return update;
 }
