@@ -12,16 +12,19 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 var hashedFrontendAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.(js|css)$`)
 
-func (handler *Handler) serveAsset(w http.ResponseWriter, request *http.Request, path string) {
+func (handler *Handler) serveAsset(w http.ResponseWriter, request *http.Request, requestPath string) {
 	clone := request.Clone(request.Context())
-	assetPath := strings.TrimPrefix(path, "/")
+	assetPath := strings.TrimPrefix(requestPath, "/")
 	if assetPath == "" {
 		assetPath = "index.html"
 	}
@@ -35,8 +38,37 @@ func (handler *Handler) serveAsset(w http.ResponseWriter, request *http.Request,
 	clone.URL.Path = "/" + assetPath
 	if hashedFrontendAsset.MatchString(assetPath) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Add("Vary", "Accept-Encoding")
+		// Keep ranges relative to the original file.
+		if request.Header.Get("Range") == "" && acceptsGzip(request) {
+			if info, err := fs.Stat(handler.assetFS, assetPath+".gz"); err == nil && !info.IsDir() {
+				clone.URL.Path += ".gz"
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(assetPath)))
+				w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+			}
+		}
 	}
 	handler.assets.ServeHTTP(w, clone)
+}
+
+// acceptsGzip reports whether the request takes a gzip-encoded body.
+func acceptsGzip(request *http.Request) bool {
+	for _, header := range request.Header.Values("Accept-Encoding") {
+		for field := range strings.SplitSeq(header, ",") {
+			coding, params, err := mime.ParseMediaType(field)
+			if err != nil || coding != "gzip" {
+				continue
+			}
+			q, weighted := params["q"]
+			if !weighted {
+				return true
+			}
+			weight, err := strconv.ParseFloat(q, 64)
+			return err == nil && weight > 0 && weight <= 1
+		}
+	}
+	return false
 }
 
 func (handler *Handler) serveIndex(w http.ResponseWriter, request *http.Request) {

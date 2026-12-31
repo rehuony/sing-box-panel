@@ -135,6 +135,31 @@ func (s *Store) SubscriptionPoolNode(ctx context.Context, id string) (Subscripti
 	return getSubscriptionPoolNode(ctx, s.db, id)
 }
 
+// ImportedOutbounds reads only the requested source nodes for a draft map.
+// A fleet inbound or an ID no longer in the pool has no imported outbound.
+func (s *Store) ImportedOutbounds(ctx context.Context, ids []string) (map[string]json.RawMessage, error) {
+	keys, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, outbound_json FROM subscription_nodes
+	    WHERE source_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))`, string(keys))
+	if err != nil {
+		return nil, fmt.Errorf("read imported outbounds: %w", err)
+	}
+	defer rows.Close()
+	outbounds := make(map[string]json.RawMessage, len(ids))
+	for rows.Next() {
+		var id string
+		var outbound []byte
+		if err := rows.Scan(&id, &outbound); err != nil {
+			return nil, fmt.Errorf("scan imported outbound: %w", err)
+		}
+		outbounds[id] = outbound
+	}
+	return outbounds, rows.Err()
+}
+
 type queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }

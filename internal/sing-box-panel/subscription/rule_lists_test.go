@@ -37,8 +37,12 @@ func TestRuleListsReadEveryCommonForm(t *testing.T) {
 			t.Errorf("parse %q = %v, want %v", content, err, wantErr)
 		}
 	}
-	if got := string(encodeRuleList(want)); got != "DOMAIN-SUFFIX,example.com\nDOMAIN,exact.example\nDOMAIN-KEYWORD,track\nIP-CIDR,10.0.0.0/8,no-resolve\nIP-CIDR6,2001:db8::/32,no-resolve\n" {
+	stored := encodeRuleList(want)
+	if got := string(stored); got != "DOMAIN-SUFFIX,example.com\nDOMAIN,exact.example\nDOMAIN-KEYWORD,track\nIP-CIDR,10.0.0.0/8,no-resolve\nIP-CIDR6,2001:db8::/32,no-resolve\n" {
 		t.Errorf("classical = %q", got)
+	}
+	if got := storedRuleLines(stored, len(want)); !slices.Equal(got, want) {
+		t.Errorf("stored matches = %v, want %v", got, want)
 	}
 	if got := string(singBoxRuleList(want)); got != `{"rules":[{"domain":["exact.example"],"domain_keyword":["track"],"domain_suffix":["example.com"]},{"ip_cidr":["10.0.0.0/8","2001:db8::/32"]}],"version":3}`+"\n" {
 		t.Errorf("sing-box = %s", got)

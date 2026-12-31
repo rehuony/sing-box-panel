@@ -101,11 +101,18 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
   // What the rule sets hold, for the conflicts between lines of one place.
   const sets = useMemo(() => rules?.sets ?? [], [rules]);
   const statuses = useMemo(() => new Map((rules?.lists ?? []).map(list => [list.source, list])), [rules]);
-  const keyed = useMemo(() => sets.map(set => ({ key: set.id, lines: set.lines })), [sets]);
+  const totals = useMemo(() => new Map(sets.map(set => [set.id, totalOf(set, statuses)])), [sets, statuses]);
+  // Only units with two or more nonempty rule lines need the lists themselves.
+  const competing = useMemo(() => graph.plan.tables
+    .map(({ unit }) => graph.ruled(unit).filter(line => line.sets.some(id => totals.get(id))))
+    .filter(lines => lines.length > 1), [graph, totals]);
+  const keyed = useMemo(() => {
+    const ids = new Set(competing.flatMap(lines => lines.flatMap(line => line.sets)));
+    return sets.filter(set => ids.has(set.id)).map(set => ({ key: set.id, lines: set.lines }));
+  }, [competing, sets]);
   const { matches } = useRuleSetMatches(keyed, statuses, true);
   const settledMatches = useDeferredValue(matches);
-  const totals = useMemo(() => new Map(sets.map(set => [set.id, totalOf(set, statuses)])), [sets, statuses]);
-  const conflicts = useMemo(() => conflictsOf(graph, settledMatches, totals), [graph, settledMatches, totals]);
+  const conflicts = useMemo(() => conflictsOf(competing, settledMatches, totals), [competing, settledMatches, totals]);
   const nameOf = (id: string) => placeName(graph, id);
   const nextGroupName = () => {
     const names = new Set(graph.plan.groups.map(group => group.name.toLowerCase()));

@@ -18,7 +18,6 @@ import { sameLines } from './rule-lines';
 export interface DraftSet extends RuleSet {
   key: string;
   editing?: boolean;
-  removed?: boolean;
 }
 
 interface Edit {
@@ -113,7 +112,7 @@ export function useRulesDraft(saved: Rules | undefined) {
       const original = edit?.original ?? saved?.sets.find(each => each.id === set.id);
       const textInvalid = invalid ?? edit?.textInvalid;
       const next = new Map(before);
-      if (original && !textInvalid && !value.editing && !value.removed && sameSet(value, original)) {
+      if (original && !textInvalid && !value.editing && sameSet(value, original)) {
         next.delete(set.key);
       } else {
         next.set(set.key, { value, original, textInvalid });
@@ -141,13 +140,13 @@ export function useRulesDraft(saved: Rules | undefined) {
   }
 
   const save = useMutation({
-    mutationFn: ({ input, version }: { input: RulesSave['sets']; key?: string; version: string }) => write(input, version),
+    mutationFn: ({ input, version }: { input: RulesSave['sets']; key?: string; version: string; deleting?: boolean }) => write(input, version),
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: ['routing'] });
     },
-    onError: async (error, { key }) => {
+    onError: async (error, { key, deleting }) => {
       if (error instanceof ApiRequestError && error.status === 412) {
-        toast.add({ title: t(key ? 'rules.stale' : 'rules.libraryStale'), type: 'warning' });
+        toast.add({ title: t(deleting ? 'rules.deleteStale' : key ? 'rules.stale' : 'rules.libraryStale'), type: 'warning' });
         try {
           const latest = await cache.fetchQuery({ ...queries.rules(client), staleTime: 0 });
           const original = latest.sets.find(each => each.id === key);
@@ -157,7 +156,7 @@ export function useRulesDraft(saved: Rules | undefined) {
         }
         return;
       }
-      toastFailure(t('rules.saveFailed'), error);
+      toastFailure(t(deleting ? 'rules.deleteFailed' : 'rules.saveFailed'), error);
     },
   });
 
@@ -169,11 +168,17 @@ export function useRulesDraft(saved: Rules | undefined) {
     });
   }
 
-  function saveSet(set: DraftSet, onSaved: (id: string | null) => void) {
+  function saveSet(set: DraftSet, action: 'save' | 'delete', onSaved: (id: string | null) => void) {
+    const deleting = action === 'delete';
     const edit = edits.get(set.key);
-    if (!saved || !edit || save.isPending || order.isPending || edit.textInvalid || set.editing) return;
-    const input: RulesSave['sets'] = [...saved.sets];
+    if (!saved || save.isPending || order.isPending || (!edit && !deleting) || edit?.textInvalid || set.editing) return;
     const { icon, id, lines, name } = set;
+    if (deleting && !id) {
+      forget(set.key, null);
+      onSaved(null);
+      return;
+    }
+    const input: RulesSave['sets'] = [...saved.sets];
     let index = input.findIndex(each => each.id === id);
     if (id) {
       const current = saved.sets[index];
@@ -181,21 +186,21 @@ export function useRulesDraft(saved: Rules | undefined) {
         toast.add({ title: t('rules.missing'), type: 'warning' });
         return;
       }
-      if (edit.original && !sameSet(current, edit.original)) {
+      if (edit?.original && !sameSet(current, edit.original)) {
         acknowledge(set.key, current);
-        toast.add({ title: t('rules.stale'), type: 'warning' });
+        toast.add({ title: t(deleting ? 'rules.deleteStale' : 'rules.stale'), type: 'warning' });
         return;
       }
-      if (set.removed) input.splice(index, 1);
+      if (deleting) input.splice(index, 1);
       else input[index] = { id, icon, lines, name };
     } else {
       const before = new Set(sets.slice(0, sets.findIndex(each => each.key === set.key)).map(each => each.id));
       index = saved.sets.filter(each => before.has(each.id)).length;
       input.splice(index, 0, { icon, lines, name });
     }
-    save.mutate({ input, version: saved.updated_at, key: set.key }, {
+    save.mutate({ input, version: saved.updated_at, key: set.key, deleting }, {
       onSuccess: (result) => {
-        const key = set.removed ? null : result.sets[index]!.id;
+        const key = deleting ? null : result.sets[index]!.id;
         forget(set.key, key);
         onSaved(key);
       },
@@ -223,8 +228,7 @@ export function useRulesDraft(saved: Rules | undefined) {
   }
 
   function discard(set: DraftSet) {
-    if (set.removed) updateSet(set, { removed: false });
-    else forget(set.key, saved?.sets.some(each => each.id === set.id) ? set.key : null);
+    forget(set.key, saved?.sets.some(each => each.id === set.id) ? set.key : null);
   }
 
   useUnsavedChanges(edits.size > 0, () => setEdits(new Map()), save.isPending);

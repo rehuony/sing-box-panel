@@ -276,6 +276,7 @@ describe('panel settings', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Restore…' }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /^Rules/ })).toBeChecked());
+    expect(client.listPanelBackups).toHaveBeenCalledOnce();
     expect(client.stagePanelBackup).toHaveBeenCalledWith(backup.name, {}, expect.any(AbortSignal));
     expect(within(dialog).getByRole('checkbox', { name: /^Traffic and runtime records/ })).toHaveAttribute('aria-disabled', 'true');
     expect(within(dialog).getByRole('status')).toHaveTextContent('Restoring the settings signs everyone out, From another panel; its nodes must enroll again');

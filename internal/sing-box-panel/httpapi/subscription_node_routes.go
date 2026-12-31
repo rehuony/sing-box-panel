@@ -3,8 +3,6 @@
 package httpapi
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 )
@@ -25,17 +23,7 @@ func (handler *Handler) listSubscriptionNodes(w http.ResponseWriter, request *ht
 		writeSubscriptionProblem(w, request, "subscription_node_list_failed", err)
 		return
 	}
-	digest := sha256.Sum256(body)
-	etag := quoteETag(hex.EncodeToString(digest[:16]))
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, no-cache")
-	if noneMatchHits(request.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(append(body, '\n'))
+	writeSnapshotJSON(w, request, body)
 }
 
 func (handler *Handler) getSubscriptionNode(w http.ResponseWriter, request *http.Request, id string) {

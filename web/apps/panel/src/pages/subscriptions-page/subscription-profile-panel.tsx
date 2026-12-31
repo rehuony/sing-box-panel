@@ -1,8 +1,9 @@
+import type { UseQueryResult } from '@tanstack/react-query';
+
 import { createPortal } from 'react-dom';
 import { search } from '@codemirror/search';
 import { EditorView } from '@codemirror/view';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 import { Button } from '@shared/components/ui/button';
 import { toast } from '@shared/components/ui/toast-manager';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
@@ -13,14 +14,12 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@shared/c
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 
 import type { IssueItem } from '@/components/issue-list';
-import type { SubscriptionClient, SubscriptionPreviewDiagnostic } from '@/api/api-client';
+import type { SubscriptionClient, SubscriptionPreview, SubscriptionPreviewDiagnostic } from '@/api/api-client';
 
 import { IssueList } from '@/components/issue-list';
 import { IconAction } from '@/components/icon-action';
 import { subscriptionClients } from '@/api/api-client';
-import { useApiClient } from '@/api/api-client-context';
 import { RegionError } from '@/components/region-state';
-import { usePageVisible } from '@/hooks/use-page-visible';
 import { usePhoneLayout } from '@/hooks/use-phone-layout';
 import { ToolbarActions } from '@/components/workspace-toolbar';
 import { describeRequestError } from '@/components/error-notice';
@@ -75,12 +74,14 @@ function PreviewIssues({ diagnostics }: { diagnostics: SubscriptionPreviewDiagno
 }
 
 /** The saved Network client table rendered for the selected subscription client. */
-export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
-  active?: boolean;
-  toolbarTarget?: HTMLElement | null;
+export function SubscriptionProfilePanel({ active, onClientChange, preview, previewClient, toolbarTarget }: {
+  active: boolean;
+  onClientChange: (client: SubscriptionClient) => void;
+  preview: UseQueryResult<SubscriptionPreview>;
+  previewClient: SubscriptionClient;
+  toolbarTarget: HTMLElement | null;
 }) {
   const { t } = useTranslation();
-  const client = useApiClient();
   const [settings, setSettings] = useState(false);
   const phone = usePhoneLayout();
   const [outlineOpen, setOutlineOpen] = useState(true);
@@ -88,18 +89,10 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
   const [current, setCurrent] = useState<DocumentSection>();
   const editorRef = useRef<EditorView | null>(null);
   const [panel, setPanel] = useState<SearchPanelHost | null>(null);
-  const [previewClient, setPreviewClient] = useState<SubscriptionClient>('sing-box');
   const [wrap, setWrap] = useState<boolean>();
   const wrapping = wrap ?? phone;
   const readingsRef = useRef(new Map<SubscriptionClient, ReturnType<typeof rememberDocument>>());
   const findRef = useRef<ReturnType<typeof rememberSearch> | null>(null);
-  const visible = usePageVisible();
-  const preview = useQuery({
-    queryKey: ['preview', previewClient],
-    queryFn: ({ signal }) => client.previewSubscription(previewClient, signal),
-    enabled: active && visible,
-    staleTime: 5_000,
-  });
   const previewError = useHeldQueryError(preview, previewClient);
   const content = preview.data?.content;
   const sections = useMemo(() => content ? documentSections(previewClient, content) : [], [content, previewClient]);
@@ -123,7 +116,7 @@ export function SubscriptionProfilePanel({ active = true, toolbarTarget }: {
       readingsRef.current.set(previewClient, rememberDocument(view));
       findRef.current = rememberSearch(view);
     }
-    setPreviewClient(next);
+    onClientChange(next);
   }
 
   useLayoutEffect(() => {

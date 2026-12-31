@@ -54,7 +54,7 @@ func (handler *Handler) metricsHistory(w http.ResponseWriter, request *http.Requ
 		writeQueryProblem(w, request, "metrics_history_filter_invalid", "Metrics history filter invalid", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeBulkJSON(w, request, result)
 }
 
 // recentMetrics returns the node's stored samples of the last two minutes,
@@ -68,7 +68,7 @@ func (handler *Handler) recentMetrics(w http.ResponseWriter, request *http.Reque
 		writeProblem(w, request, http.StatusServiceUnavailable, "recent_metrics_unavailable", "Recent metrics unavailable", "The node's recent samples could not be read.")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeBulkJSON(w, request, result)
 }
 
 func (handler *Handler) trafficStatus(w http.ResponseWriter, request *http.Request) {

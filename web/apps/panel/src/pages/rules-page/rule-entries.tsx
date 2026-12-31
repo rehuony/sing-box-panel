@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
-import { useLayoutEffect, useRef, useState } from 'react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared/components/ui/tooltip';
 import { ArrowUpRight, ChevronDown, Copy, Folder, Layers, PencilLine, X } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@shared/components/ui/dropdown-menu';
@@ -314,12 +314,14 @@ export function EntryTable({
   const [editing, setEditing] = useState<string | null>(null);
   const [height] = useState(() => window.matchMedia('(pointer: coarse)').matches ? 44 : 36);
   const { first, last, ref } = useRowWindow(rows.length, height);
-  const target = highlight === null ? -1 : rows.findIndex(row => entryKey(row) === highlight);
+  const target = useMemo(() => highlight === null ? -1 : rows.findIndex(row => entryKey(row) === highlight),
+    [highlight, rows]);
   useLayoutEffect(() => {
     const view = ref.current;
     if (view && target >= 0) view.scrollTop = Math.max(0, target * height - view.clientHeight / 2);
   }, [ref, height, target]);
-  const firstAdded = added.size > 0 ? rows.findIndex(row => added.has(entryKey(row))) : -1;
+  const firstAdded = useMemo(() => added.size > 0 ? rows.findIndex(row => added.has(entryKey(row))) : -1,
+    [added, rows]);
   const shownAddedRef = useRef<ReadonlySet<string> | null>(null);
   useLayoutEffect(() => {
     const view = ref.current;
@@ -375,10 +377,10 @@ export function EntryTable({
               const row = rows[index]!;
               const key = entryKey(row);
               const manual = row.source === OWN;
-              const also = [...row.also]
+              const also = [...(row.also ?? [])]
                 .sort((a, b) => Number(b === filter.overlap) - Number(a === filter.overlap))
                 .map(key => sets.get(key))
-                .filter((each): each is DraftSet => each !== undefined && !each.removed);
+                .filter(each => each !== undefined);
               const marked = key === highlight;
               const start = () => !editing && setEditing(key);
               return (
@@ -415,7 +417,7 @@ export function EntryTable({
                             <span className={cn('min-w-0 truncate', dataFace)} title={row.value}>{row.value}</span>
                           </span>
                           <span className='flex h-full min-w-0 items-center gap-1'>
-                            {row.repeat !== null && (
+                            {row.repeat !== undefined && (
                               <Tooltip>
                                 <TooltipTrigger render={<span className='flex-none rounded-full bg-[var(--color-surface-raised)] px-1.5 text-xs leading-4.5 text-muted-foreground' />}>
                                   {also.length ? <Copy aria-label={t('rules.entries.repeat')} className='size-3.5' /> : t('rules.entries.repeat')}

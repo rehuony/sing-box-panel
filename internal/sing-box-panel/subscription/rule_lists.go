@@ -231,6 +231,30 @@ func encodeRuleList(lines []RuleLine) []byte {
 	return output.Bytes()
 }
 
+// storedRuleLines reads only encodeRuleList's output. The download already
+// normalized the matches and removed duplicates before storing them.
+func storedRuleLines(content []byte, count int) []RuleLine {
+	lines := make([]RuleLine, 0, count)
+	for line := range strings.SplitSeq(string(content), "\n") {
+		kind, value, _ := strings.Cut(line, ",")
+		switch kind {
+		case "DOMAIN":
+			kind = LineDomain
+		case "DOMAIN-SUFFIX":
+			kind = LineDomainSuffix
+		case "DOMAIN-KEYWORD":
+			kind = LineDomainKeyword
+		case "IP-CIDR", "IP-CIDR6":
+			kind = LineIPCIDR
+			value = strings.TrimSuffix(value, ",no-resolve")
+		default:
+			continue
+		}
+		lines = append(lines, RuleLine{Kind: kind, Value: value})
+	}
+	return lines
+}
+
 // classicalLine writes a match as a classical rule without its policy, or
 // "" for a list.
 func classicalLine(line RuleLine) string {
@@ -308,8 +332,11 @@ func lineMatches(line RuleLine, domain string, address netip.Addr) bool {
 	case LineDomainKeyword:
 		return domain != "" && strings.Contains(domain, line.Value)
 	case LineIPCIDR:
+		if !address.IsValid() {
+			return false
+		}
 		prefix, err := netip.ParsePrefix(line.Value)
-		return err == nil && address.IsValid() && prefix.Contains(address)
+		return err == nil && prefix.Contains(address)
 	}
 	return false
 }

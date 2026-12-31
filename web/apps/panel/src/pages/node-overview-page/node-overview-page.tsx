@@ -144,15 +144,17 @@ function DashboardCharts() {
   const liveStale = useOptionalSharedTelemetry(s => s.liveStale);
   const historyStale = useOptionalSharedTelemetry(s => s.dashboardStale);
   const [range, setRange] = useState<typeof ranges[number]>('live');
-  const history = current ? range === '1h' ? current.history_1h : current.history_24h : null;
-  const watermark = current?.persisted_through;
-  const traffic = useMemo(() => range === 'live'
-    ? liveTrafficChartData(tail)
-    : trendChartData(history, 'traffic', emptyTail), [range, history, tail]);
-  const connections = useMemo(() => range === 'live'
-    ? liveConnectionsChartData(tail)
-    : trendChartData(history, 'connections', tail, watermark), [range, history, tail, watermark]);
   const live = range === 'live';
+  const history = !live && current ? range === '1h' ? current.history_1h : current.history_24h : null;
+  // Only the connections trend extends the stored history with live samples.
+  const trafficTail = live ? tail : emptyTail;
+  const traffic = useMemo(() => live
+    ? liveTrafficChartData(trafficTail)
+    : trendChartData(history, 'traffic', emptyTail), [live, history, trafficTail]);
+  const watermark = live ? undefined : current?.persisted_through;
+  const connections = useMemo(() => live
+    ? liveConnectionsChartData(tail)
+    : trendChartData(history, 'connections', tail, watermark), [live, history, tail, watermark]);
   const loading = live ? metrics === null : current === null;
   // When the stream or the history falls behind, the title bar says since when, so nothing below moves.
   const staleAt = live

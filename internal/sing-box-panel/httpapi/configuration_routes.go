@@ -5,7 +5,9 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/rehuony/sing-box-panel/internal/configuration"
@@ -91,14 +93,9 @@ func (handler *Handler) coreConfigurationSchema(w http.ResponseWriter, request *
 		writeNodeProblem(w, request, "configuration_schema_failed", err)
 		return
 	}
-	etag := configurationSchemaETag(result)
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, no-cache")
-	if noneMatchHits(request.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	writeBulkResponse(w, request, configurationSchemaETag(result), func(out io.Writer) {
+		_ = json.NewEncoder(out).Encode(result)
+	})
 }
 
 func configurationSchemaETag(contract nodeconfig.ConfigurationSchema) string {

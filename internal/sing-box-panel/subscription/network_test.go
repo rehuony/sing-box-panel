@@ -51,9 +51,11 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var imported string
+	var imported, manual string
 	for _, node := range pool.Items {
-		if node.Origin.Kind != originInbound {
+		if node.Origin.Kind == originInbound {
+			manual = node.ID
+		} else {
 			imported = node.ID
 		}
 	}
@@ -66,7 +68,7 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	}
 	// An exit referenced only by a draft can be placed without publishing it.
 	app.SetLocator(testLocator{})
-	preview, err := app.NetworkPlaces(ctx, imported, imported, entry, "not-in-the-pool")
+	preview, err := app.NetworkPlaces(ctx, imported, imported, manual, "not-in-the-pool")
 	if err != nil || len(preview.Nodes) != 1 || preview.Nodes[0].NodeID != imported || preview.Nodes[0].Address != "192.0.2.7" || len(preview.Users) != 0 {
 		t.Fatalf("draft places = %+v, %v", preview, err)
 	}

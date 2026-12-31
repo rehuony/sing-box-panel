@@ -3,11 +3,8 @@
 package httpapi
 
 import (
-	"compress/gzip"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/store"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/subscription"
@@ -121,30 +118,7 @@ func (handler *Handler) getRuleListEntries(w http.ResponseWriter, request *http.
 		writeSubscriptionProblem(w, request, "rules_read_failed", err)
 		return
 	}
-	// A list can hold hundreds of thousands of matches; a browser takes them compressed.
-	if !acceptsGzip(request) {
-		writeJSON(w, http.StatusOK, entries)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Encoding", "gzip")
-	w.Header().Add("Vary", "Accept-Encoding")
-	w.WriteHeader(http.StatusOK)
-	compressed := gzip.NewWriter(w)
-	_ = json.NewEncoder(compressed).Encode(entries)
-	_ = compressed.Close()
-}
-
-// acceptsGzip reports whether the request takes a gzip-encoded body.
-func acceptsGzip(request *http.Request) bool {
-	for _, field := range strings.Split(request.Header.Get("Accept-Encoding"), ",") {
-		coding, parameters, _ := strings.Cut(strings.TrimSpace(field), ";")
-		if strings.EqualFold(strings.TrimSpace(coding), "gzip") && strings.ReplaceAll(parameters, " ", "") != "q=0" {
-			return true
-		}
-	}
-	return false
+	writeBulkJSON(w, request, entries)
 }
 
 // refreshRuleListsRequest names the remote lists to download now; none

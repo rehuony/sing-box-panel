@@ -165,9 +165,11 @@ func (application *Service) PublicRuleSet(ctx context.Context, token, file strin
 	if err != nil {
 		return PublicRuleSet{}, err
 	}
-	result := PublicRuleSet{MediaType: "text/plain; charset=utf-8", Body: encodeRuleList(matches)}
+	var result PublicRuleSet
 	if extension == "json" {
 		result = PublicRuleSet{MediaType: "application/json", Body: singBoxRuleList(matches)}
+	} else {
+		result = PublicRuleSet{MediaType: "text/plain; charset=utf-8", Body: encodeRuleList(matches)}
 	}
 	sum := sha256.Sum256(result.Body)
 	result.ETag = hex.EncodeToString(sum[:])

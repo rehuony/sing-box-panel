@@ -76,10 +76,6 @@ type NetworkTraceStep struct {
 
 // NetworkPlaces places the saved network, or only the imported exits requested for a draft.
 func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) (NetworkPlaces, error) {
-	input, err := application.networkInput(ctx)
-	if err != nil {
-		return NetworkPlaces{}, err
-	}
 	places := NetworkPlaces{Nodes: []PlacedNode{}, Users: []PlacedUser{}}
 	var batch locationBatch
 	finish := func() NetworkPlaces {
@@ -110,24 +106,37 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 			return err
 		})
 	}
-	seen := map[string]bool{}
-	placeExit := func(id string) {
-		node, ok := input.imported[id]
-		if !ok || seen[id] {
-			return
-		}
-		seen[id] = true
+	addExit := func(id string, raw json.RawMessage) {
 		var outbound struct {
 			Server string `json:"server"`
 		}
-		_ = json.Unmarshal(node.Outbound, &outbound)
+		_ = json.Unmarshal(raw, &outbound)
 		addNode(id, outbound.Server)
 	}
 	if len(exits) > 0 {
+		// A draft may span many batches. None needs the saved routing graph.
+		outbounds, err := application.database.ImportedOutbounds(ctx, exits)
+		if err != nil {
+			return NetworkPlaces{}, err
+		}
 		for _, id := range exits {
-			placeExit(id)
+			if raw, ok := outbounds[id]; ok {
+				addExit(id, raw)
+				delete(outbounds, id)
+			}
 		}
 		return finish(), nil
+	}
+	input, err := application.networkInput(ctx)
+	if err != nil {
+		return NetworkPlaces{}, err
+	}
+	seen := map[string]bool{}
+	placeExit := func(id string) {
+		if node, ok := input.imported[id]; ok && !seen[id] {
+			seen[id] = true
+			addExit(id, node.Outbound)
+		}
 	}
 	tokens, err := application.database.ListSubscriptionTokens(ctx)
 	if err != nil {

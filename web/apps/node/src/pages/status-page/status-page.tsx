@@ -95,6 +95,7 @@ export function StatusPage({ field, initialStatus, session, onSignedOut }: Statu
   const [signingOut, setSigningOut] = useState(false);
 
   const statusRef = useRef(initialStatus);
+  const refreshingRef = useRef(false);
   // The last reading with live counters, which the next one's rates count from.
   const trafficRef = useRef(initialStatus?.traffic?.live ? initialStatus.traffic : null);
   const lastErrorRef = useRef<string | undefined>(undefined);
@@ -133,6 +134,9 @@ export function StatusPage({ field, initialStatus, session, onSignedOut }: Statu
   }
 
   async function refresh(source: 'command' | 'first' | 'interval') {
+    // A pending reading also updates the newest status command's output.
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     try {
       const next = await getStatus();
       accept(next);
@@ -152,19 +156,30 @@ export function StatusPage({ field, initialStatus, session, onSignedOut }: Statu
       if (!staleRef.current || source === 'command') print(logLine('warning', t('console.stale'), { stamp: true }));
       staleRef.current = true;
       setStale(true);
+    } finally {
+      refreshingRef.current = false;
     }
   }
 
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
-  const hadStatusRef = useRef(initialStatus !== null);
   useEffect(() => {
-    if (!hadStatusRef.current) {
-      hadStatusRef.current = true;
-      void refreshRef.current('first');
+    let timer: number | undefined;
+    const poll = () => void refreshRef.current('interval');
+    function schedule(resuming: boolean) {
+      window.clearInterval(timer);
+      if (document.visibilityState === 'hidden') return;
+      if (!statusRef.current) void refreshRef.current('first');
+      else if (resuming) poll();
+      timer = window.setInterval(poll, REFRESH_INTERVAL_MS);
     }
-    const timer = window.setInterval(() => void refreshRef.current('interval'), REFRESH_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => schedule(true);
+    schedule(false);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   useEffect(() => {

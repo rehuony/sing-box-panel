@@ -4,8 +4,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -118,17 +116,7 @@ func (handler *Handler) fleetStatus(w http.ResponseWriter, request *http.Request
 		writeProblem(w, request, http.StatusInternalServerError, "fleet_status_unavailable", "Fleet status unavailable", "The nodes' metrics could not be encoded.")
 		return
 	}
-	digest := sha256.Sum256(body)
-	etag := quoteETag(hex.EncodeToString(digest[:16]))
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, no-cache")
-	if noneMatchHits(request.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(append(body, '\n'))
+	writeSnapshotJSON(w, request, body)
 }
 
 // fleetStreamLifetime ends each fleet stream so the client reauthenticates.

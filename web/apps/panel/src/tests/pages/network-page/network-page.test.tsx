@@ -75,6 +75,27 @@ describe('network page', () => {
     await waitFor(() => expect(mark).toHaveAttribute('aria-pressed', 'false'));
   });
 
+  it('starts reading probes only when the saved network has a link', async () => {
+    const client = createMockApiClient();
+    client.getNetwork.mockResolvedValueOnce(testNetwork).mockResolvedValue({
+      ...testNetwork, links: [{ from: testNode.id, to: remoteExit.id }],
+    });
+    vi.useFakeTimers();
+    try {
+      render(
+        <TestRouter initialEntries={['/network']}>
+          <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+        </TestRouter>,
+      );
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(client.getNetworkProbes).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(client.getNetworkProbes).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lists what shares a mark, opens the panel of what is picked there, and Escape closes it', async () => {
     const user = userEvent.setup();
     const place = { city: { en: 'Tokyo' }, latitude: 35.7, longitude: 139.7 };
@@ -651,6 +672,32 @@ describe('network page', () => {
     await user.click(library.getByText('East'));
     await user.click(library.getByRole('button', { name: `Add ${inbound.display_name} to canvas` }));
     expect(library.getByRole('button', { name: `Locate ${inbound.display_name}` })).toBeVisible();
+  });
+
+  it('reads lists only for sets on competing lines of the same unit', async () => {
+    const version = '2026-12-01T00:00:00Z';
+    const names = ['Ads', 'Media', 'Games', 'Unused'];
+    const client = createMockApiClient({
+      getRules: async () => ({
+        updated_at: version,
+        lists: names.map(source => ({ source, entry_count: 2, fetched_at: version })),
+        sets: names.map(id => ({ id, name: id, icon: 'layers', lines: [{ kind: 'list', value: id }] })),
+      }),
+      getRouting: async () => ({
+        groups: [], updated_at: version,
+        tables: [
+          { unit: 'client', lines: [{ sets: ['Ads'], target: 'reject' }, { sets: ['Media'], target: testNode.id }], rest: 'direct' },
+          { unit: testNode.id, lines: [{ sets: ['Media', 'Games'], target: 'reject' }], rest: 'direct' },
+        ],
+      }),
+    });
+    render(
+      <TestRouter initialEntries={['/network?set=Media#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    expect(await screen.findByText('On Client, 2 entries are also in Ads and go to Reject')).toBeVisible();
+    expect(client.getRuleListEntries.mock.calls.map(([source]) => source).sort()).toEqual(['Ads', 'Media']);
   });
 
   function renderSharedDestination(entry = '/network#network-topology') {

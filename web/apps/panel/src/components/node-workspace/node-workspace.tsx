@@ -100,10 +100,10 @@ function NodeScope({ node }: { node: FleetNode }) {
   const client = useApiClient();
   const cache = useQueryClient();
   const scoped = useMemo(() => withQueryInvalidation(client.forNode(node.id), cache), [client, cache, node.id]);
-  // The settings window's form waits for the node's settings; reading them on
-  // entering the node lets it open with the window instead of after it.
+  // Warm a cold cache on entry. The settings window still checks the current
+  // revision on every visit, even when the form can open immediately.
   useEffect(() => {
-    void cache.prefetchQuery(queries.nodeSettings(scoped));
+    void cache.prefetchQuery({ ...queries.nodeSettings(scoped), staleTime: Infinity });
   }, [cache, scoped]);
   return (
     <CurrentNodeContext value={viewNode}>

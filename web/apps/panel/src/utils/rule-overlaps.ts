@@ -92,16 +92,21 @@ function containsNet(outer: Net, inner: Net): boolean {
     && masked(inner.start, outer.bits, outer.v6 ? 128 : 32) === outer.start;
 }
 
-function netKey(v6: boolean, start: bigint, bits: number): string {
-  return `${v6 ? 6 : 4}:${start}/${bits}`;
+/** The domain itself and every parent that a suffix could match. */
+function parents(domain: string): string[] {
+  const names = [domain];
+  for (let at = domain.indexOf('.'); at >= 0; at = domain.indexOf('.', at + 1)) names.push(domain.slice(at + 1));
+  return names;
 }
 
-/** The names a domain stands under: itself, then each parent, as a suffix would match it. */
-function parents(domain: string): string[] {
-  const out = [domain];
-  for (let at = domain.indexOf('.'); at >= 0; at = domain.indexOf('.', at + 1)) out.push(domain.slice(at + 1));
-  return out;
+/** Compute the search keys once for all the sources compared with this entry. */
+function lookup(entry: Entry, source?: Bucket) {
+  const names = entry.kind === 'domain' || entry.kind === 'domain_suffix' ? parents(entry.value) : [];
+  const net = entry.kind === 'ip_cidr' ? source?.addresses.get(entry) ?? readNet(entry.value) : null;
+  return { entry, names, net };
 }
+
+type Lookup = ReturnType<typeof lookup>;
 
 /**
  * The matches of one source, indexed so a match can ask what in it covers
@@ -114,8 +119,10 @@ export class Bucket {
   private readonly keywords: string[] = [];
   /** Every name a domain or suffix match stands under. */
   private readonly under = new Set<string>();
-  private readonly netKeys = new Set<string>();
-  /** Ranges by family, sorted by start. */
+  /** Address entries in source order, for search and comparison. */
+  readonly addresses = new Map<Entry, Net>();
+  /** Only the prefix lengths present in each family can cover another range. */
+  private readonly prefixes = { v4: new Map<number, Set<bigint>>(), v6: new Map<number, Set<bigint>>() };
   private readonly nets: { v4: Net[]; v6: Net[] } = { v4: [], v6: [] };
 
   constructor(entries: Entry[]) {
@@ -123,11 +130,8 @@ export class Bucket {
     for (const entry of entries) {
       switch (entry.kind) {
         case 'domain':
-          this.domains.add(entry.value);
-          for (const name of parents(entry.value)) this.under.add(name);
-          break;
         case 'domain_suffix':
-          this.suffixes.add(entry.value);
+          (entry.kind === 'domain' ? this.domains : this.suffixes).add(entry.value);
           for (const name of parents(entry.value)) this.under.add(name);
           break;
         case 'domain_keyword':
@@ -136,7 +140,14 @@ export class Bucket {
         case 'ip_cidr': {
           const net = readNet(entry.value);
           if (!net) break;
-          this.netKeys.add(netKey(net.v6, net.start, net.bits));
+          this.addresses.set(entry, net);
+          const prefixes = net.v6 ? this.prefixes.v6 : this.prefixes.v4;
+          let starts = prefixes.get(net.bits);
+          if (!starts) {
+            starts = new Set();
+            prefixes.set(net.bits, starts);
+          }
+          starts.add(net.start);
           (net.v6 ? this.nets.v6 : this.nets.v4).push(net);
           break;
         }
@@ -147,25 +158,37 @@ export class Bucket {
     this.nets.v6.sort(order);
   }
 
+  /** A whole list can be skipped when it holds only unrelated kinds of matches. */
+  canOverlap(other: Bucket): boolean {
+    return (!!(this.under.size || this.keywords.length) && !!(other.under.size || other.keywords.length))
+      || (this.nets.v4.length > 0 && other.nets.v4.length > 0)
+      || (this.nets.v6.length > 0 && other.nets.v6.length > 0);
+  }
+
   /** Whether a match here takes all that this entry does. */
-  covers(entry: Entry): boolean {
+  covers({ entry, names, net }: Lookup): boolean {
     if (entry.kind === 'ip_cidr') {
-      const net = readNet(entry.value);
-      if (!net || this.netKeys.size === 0) return false;
+      if (!net) return false;
+      const prefixes = net.v6 ? this.prefixes.v6 : this.prefixes.v4;
       const width = net.v6 ? 128 : 32;
-      for (let bits = net.bits; bits >= 0; bits--) {
-        if (this.netKeys.has(netKey(net.v6, masked(net.start, bits, width), bits))) return true;
+      for (const [bits, starts] of prefixes) {
+        if (bits <= net.bits && starts.has(masked(net.start, bits, width))) return true;
       }
       return false;
     }
-    if (this.keywords.some(word => entry.value.includes(word))) return true;
-    if (entry.kind === 'domain_keyword') return false;
+    for (const word of this.keywords) {
+      if (entry.value.includes(word)) return true;
+    }
     if (entry.kind === 'domain' && this.domains.has(entry.value)) return true;
-    return parents(entry.value).some(name => this.suffixes.has(name));
+    if (this.suffixes.size === 0) return false;
+    for (const name of names) {
+      if (this.suffixes.has(name)) return true;
+    }
+    return false;
   }
 
   /** Whether this entry takes something a match here does. */
-  takesFrom(entry: Entry): boolean {
+  takesFrom({ entry, net }: Lookup): boolean {
     switch (entry.kind) {
       case 'domain':
         return this.domains.has(entry.value);
@@ -174,9 +197,9 @@ export class Bucket {
       case 'domain_keyword':
         return this.entries.some(each => each.kind !== 'ip_cidr' && each.value.includes(entry.value));
       case 'ip_cidr': {
-        const net = readNet(entry.value);
         if (!net) return false;
         const nets = net.v6 ? this.nets.v6 : this.nets.v4;
+        if (!nets.length) return false;
         const end = net.start + (1n << BigInt((net.v6 ? 128 : 32) - net.bits));
         let low = 0;
         let high = nets.length;
@@ -193,24 +216,26 @@ export class Bucket {
     }
   }
 
-  /** The matches here a domain or an address hits. */
-  hits(target: { domain?: string; address?: Net }): Entry[] {
-    const out: Entry[] = [];
+  /** Yield in source order, even when only the first few results will be displayed. */
+  * hits(target: ReturnType<typeof readTarget>, word: string): Iterable<Entry> {
+    if (target?.address) {
+      for (const [entry, net] of this.addresses) {
+        if (containsNet(net, target.address)) yield entry;
+      }
+      return;
+    }
     for (const entry of this.entries) {
-      if (target.address) {
-        if (entry.kind !== 'ip_cidr') continue;
-        const net = readNet(entry.value);
-        if (net && containsNet(net, target.address)) out.push(entry);
+      if (!target) {
+        if (entry.value.includes(word)) yield entry;
         continue;
       }
       const domain = target.domain!;
       if ((entry.kind === 'domain' && entry.value === domain)
         || (entry.kind === 'domain_suffix' && (domain === entry.value || domain.endsWith(`.${entry.value}`)))
         || (entry.kind === 'domain_keyword' && domain.includes(entry.value))) {
-        out.push(entry);
+        yield entry;
       }
     }
-    return out;
   }
 }
 
@@ -223,9 +248,10 @@ export interface SetMatches {
 
 /** Resolve a shared row only on navigation. Prefer an exact match even in a later source. */
 export function findOverlap(row: Entry, other: SetMatches): Entry | undefined {
+  const query = lookup(row);
   let first: Bucket | undefined;
   for (const { bucket } of other.buckets) {
-    if (!bucket.covers(row) && !bucket.takesFrom(row)) continue;
+    if (!bucket.covers(query) && !bucket.takesFrom(query)) continue;
     const exact = bucket.entries.find(entry => entry.kind === row.kind && entry.value === row.value);
     if (exact) return exact;
     first ??= bucket;
@@ -233,15 +259,18 @@ export function findOverlap(row: Entry, other: SetMatches): Entry | undefined {
   if (!first) return;
   if (row.kind === 'ip_cidr') {
     // The bucket matched this range. Compare each candidate once, without walking all its parent prefixes.
-    const net = readNet(row.value)!;
-    return first.entries.find((entry) => {
-      if (entry.kind !== 'ip_cidr') return false;
-      const candidate = readNet(entry.value);
-      return candidate && (containsNet(net, candidate) || containsNet(candidate, net));
-    });
+    const net = query.net!;
+    for (const [entry, candidate] of first.addresses) {
+      if (containsNet(net, candidate) || containsNet(candidate, net)) return entry;
+    }
+    return;
   }
   const single = new Bucket([row]);
-  return first.entries.find(entry => entry.kind !== 'ip_cidr' && (single.covers(entry) || single.takesFrom(entry)));
+  return first.entries.find((entry) => {
+    if (entry.kind === 'ip_cidr') return false;
+    const candidate = lookup(entry);
+    return single.covers(candidate) || single.takesFrom(candidate);
+  });
 }
 
 /**
@@ -250,9 +279,9 @@ export function findOverlap(row: Entry, other: SetMatches): Entry | undefined {
  */
 export interface EntryRow extends Entry {
   /** The other sets that cover it or that it covers, by key. */
-  also: string[];
+  also?: string[];
   /** Another source of the same set that covers it. */
-  repeat: string | null;
+  repeat?: string;
 }
 
 export interface SetAnalysis {
@@ -262,31 +291,57 @@ export interface SetAnalysis {
 }
 
 /** Compares one set's matches with its own other sources and with every other set. */
-export function analyse(set: SetMatches, others: readonly SetMatches[]): SetAnalysis {
+function analyse(set: SetMatches, others: readonly SetMatches[]): SetAnalysis {
   const shared = new Map<string, number>();
   const rows: EntryRow[] = [];
   for (const { bucket, source } of set.buckets) {
+    const compared = others.map(({ key, buckets }) => ({
+      key, buckets: buckets.filter(each => bucket.canOverlap(each.bucket)),
+    })).filter(other => other.buckets.length);
+    const siblings = set.buckets.filter(each => each.source !== source && bucket.canOverlap(each.bucket));
     for (const entry of bucket.entries) {
-      const also: string[] = [];
-      for (const other of others) {
-        if (other.buckets.some(each => each.bucket.covers(entry) || each.bucket.takesFrom(entry))) {
-          also.push(other.key);
-          shared.set(other.key, (shared.get(other.key) ?? 0) + 1);
+      const query = lookup(entry, bucket);
+      let also: string[] | undefined;
+      for (const { key, buckets } of compared) {
+        for (const each of buckets) {
+          if (!each.bucket.covers(query) && !each.bucket.takesFrom(query)) continue;
+          (also ??= []).push(key);
+          shared.set(key, (shared.get(key) ?? 0) + 1);
+          break;
         }
       }
-      const repeat = set.buckets.find(each => each.source !== source && each.bucket.covers(entry))?.source ?? null;
-      rows.push({ ...entry, also, repeat });
+      const repeat = siblings.find(each => each.bucket.covers(query))?.source;
+      // Most rows do not overlap. Keep the original entries for those rows.
+      rows.push(also || repeat !== undefined ? { ...entry, also, repeat } : entry);
     }
   }
   return { rows, shared };
+}
+
+/** Reuse visited sets only within the same snapshot of drafts and downloaded lists. */
+export function analysesFor(matches: ReadonlyMap<string, SetMatches>) {
+  const visited = new Map<string, SetAnalysis>();
+  return (key: string) => {
+    const set = matches.get(key);
+    if (!set) return null;
+    let result = visited.get(key);
+    if (!result) {
+      result = analyse(set, [...matches.values()].filter(other => other !== set));
+      visited.set(key, result);
+    }
+    return result;
+  };
 }
 
 /** How many of one set's matches an earlier set already takes. */
 export function shadowed(set: SetMatches, earlier: SetMatches): number {
   let count = 0;
   for (const { bucket } of set.buckets) {
+    const compared = earlier.buckets.filter(each => bucket.canOverlap(each.bucket));
+    if (!compared.length) continue;
     for (const entry of bucket.entries) {
-      if (earlier.buckets.some(each => each.bucket.covers(entry))) count++;
+      const query = lookup(entry, bucket);
+      if (compared.some(each => each.bucket.covers(query))) count++;
     }
   }
   return count;

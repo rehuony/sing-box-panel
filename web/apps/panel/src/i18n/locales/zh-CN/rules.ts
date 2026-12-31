@@ -48,8 +48,11 @@ export const rules = {
   copied_other: '已复制 {{count}} 行',
   duplicate: '创建副本',
   copyName: '{{name}} 副本',
-  delete: '删除',
-  pendingDelete: '保存后将删除“{{name}}”',
+  deleteTitle: '删除规则集“{{name}}”？',
+  deleteDescription: '分流将不再使用此规则集。删除后无法撤销。',
+  deleteDraft: '此规则集尚未保存。删除后将丢弃这份草稿。',
+  deleteStale: '规则已在别处更改，请核对后重新删除',
+  deleteFailed: '规则集未删除',
   tabs: { label: '规则集视图', entries: '条目', sources: '来源', text: '规则定义' },
   entries: {
     clearFilters: '清除筛选',

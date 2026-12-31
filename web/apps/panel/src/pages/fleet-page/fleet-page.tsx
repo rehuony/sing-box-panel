@@ -115,7 +115,12 @@ export function FleetPage({ sectionTabs }: {
   const phone = usePhoneLayout();
   const status = useQuery({ ...queries.fleetStatus(client), enabled: visible });
   const statusError = useHeldQueryError(status);
-  const update = useQuery(queries.systemUpdate(client));
+  // The shell follows updates. Returning to this tab only needs the panel version.
+  const release = useQuery({
+    ...queries.systemUpdate(client),
+    refetchOnMount: false,
+    select: update => update.current_version,
+  }).data ?? null;
   const fleetView = useFleetView(useShallow(store => ({
     search: store.search,
     selected: store.selected,
@@ -150,7 +155,6 @@ export function FleetPage({ sectionTabs }: {
     toggle(id, range ? useFleetView.getState().visible : undefined);
   }, [toggle]);
   const refresh = () => void status.refetch();
-  const release = update.data?.current_version ?? null;
   // Until the fleet loads, its counts are unknown rather than zero.
   const loaded = status.data !== undefined;
   const fleet = items.length > 0;

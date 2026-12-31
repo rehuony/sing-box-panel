@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from '@shared/components/ui/alert-dialog';
 
-import type { NetworkInbound } from '@/api/api-client';
+import type { FleetStatus, NetworkInbound } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { ipv4 } from '@/utils/traffic-target';
@@ -35,6 +35,10 @@ const protocols = [
   { value: 'vless', label: 'VLESS · REALITY / Vision' },
   { value: 'shadowsocks', label: 'Shadowsocks 2022 · AES-128-GCM' },
 ] as const;
+
+function peerNames(fleet: FleetStatus) {
+  return Object.fromEntries(fleet.items.map(({ node }) => [node.id, node.name]));
+}
 
 function draftOf(inbound: NetworkInbound) {
   return {
@@ -69,7 +73,7 @@ export function NodeNetworkCard({ inbound, picker, senders }: {
   const { t } = useTranslation();
   const client = useApiClient();
   const cache = useQueryClient();
-  const fleet = useQuery(queries.fleetStatus(client));
+  const { data: names } = useQuery({ ...queries.fleetStatus(client), enabled: senders.length > 0, select: peerNames });
   const saved = draftOf(inbound);
   const [draft, setDraft] = useState(saved);
   const [confirm, setConfirm] = useState(false);
@@ -77,11 +81,10 @@ export function NodeNetworkCard({ inbound, picker, senders }: {
   const [message, setMessage] = useState('');
   const changed = (field: Field) => draft[field] !== saved[field];
   const unsaved = (Object.keys(saved) as Field[]).filter(changed).length;
-  const names = new Map(fleet.data?.items.map(({ node }) => [node.id, node.name]));
   const rotations = [
     { value: 'keep', label: t('network.inbound.keep') },
     { value: 'all', label: t('network.inbound.rotateAll') },
-    ...senders.map(id => ({ value: id, label: t('network.inbound.rotatePeer', { name: names.get(id) ?? id }) })),
+    ...senders.map(id => ({ value: id, label: t('network.inbound.rotatePeer', { name: names?.[id] ?? id }) })),
   ];
   const reset = () => {
     setDraft(saved);
@@ -194,7 +197,7 @@ export function NodeNetworkCard({ inbound, picker, senders }: {
             <AlertDialogDescription>
               {changed('protocol') || draft.rotation === 'all'
                 ? t('network.inbound.renewAll')
-                : changed('rotation') && t('network.inbound.renewPeer', { name: names.get(draft.rotation) ?? draft.rotation })}
+                : changed('rotation') && t('network.inbound.renewPeer', { name: names?.[draft.rotation] ?? draft.rotation })}
               {inbound.in_use && t('network.inbound.interruption', { count: senders.length })}
             </AlertDialogDescription>
           </AlertDialogHeader>

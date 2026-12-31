@@ -45,12 +45,16 @@ function find(
   }
   for (const set of sets) {
     const held: Entry[] = [];
+    let count = 0;
     for (const { bucket } of matches.get(set.key)?.buckets ?? []) {
-      held.push(...(target ? bucket.hits(target) : bucket.entries.filter(entry => entry.value.includes(word))));
+      for (const entry of bucket.hits(target, word)) {
+        if (count < PER_SET) held.push(entry);
+        count++;
+      }
     }
-    if (held.length === 0) continue;
-    out.push({ kind: 'head', label: t(target ? 'rules.find.matches' : 'rules.find.found', { name: set.name, count: held.length }) });
-    for (const entry of held.slice(0, PER_SET)) out.push({ kind: 'entry', set, entry });
+    if (!count) continue;
+    out.push({ kind: 'head', label: t(target ? 'rules.find.matches' : 'rules.find.found', { name: set.name, count }) });
+    for (const entry of held) out.push({ kind: 'entry', set, entry });
   }
   return out;
 }

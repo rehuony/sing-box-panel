@@ -1,8 +1,13 @@
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@shared/components/ui/tabs';
 
+import type { SubscriptionClient } from '@/api/api-client';
+
 import { useHashTab } from '@/hooks/use-hash-tab';
+import { useApiClient } from '@/api/api-client-context';
+import { usePageVisible } from '@/hooks/use-page-visible';
 import { StripDivider, TitleStrip } from '@/components/title-strip';
 import { WorkspaceToolbarActions } from '@/components/workspace-toolbar';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
@@ -14,6 +19,30 @@ const SubscriptionProfilePanel = lazy(() => import('./subscription-profile-panel
   .then(module => ({ default: module.SubscriptionProfilePanel })));
 
 const AREAS = ['keys', 'profile'] as const;
+
+/** Request the selected file while the editor loads, only on the configuration tab. */
+function SubscriptionPreview({ active, toolbarTarget }: { active: boolean; toolbarTarget: HTMLElement | null }) {
+  const client = useApiClient();
+  const visible = usePageVisible();
+  const [previewClient, setPreviewClient] = useState<SubscriptionClient>('sing-box');
+  const preview = useQuery({
+    queryKey: ['preview', previewClient],
+    queryFn: ({ signal }) => client.previewSubscription(previewClient, signal),
+    enabled: active && visible,
+    staleTime: 5_000,
+  });
+  return (
+    <Suspense fallback={<SubscriptionContentState loading />}>
+      <SubscriptionProfilePanel
+        active={active}
+        onClientChange={setPreviewClient}
+        preview={preview}
+        previewClient={previewClient}
+        toolbarTarget={toolbarTarget}
+      />
+    </Suspense>
+  );
+}
 
 /**
  * The subscriptions window: the keys that may download the subscription,
@@ -42,9 +71,7 @@ export function SubscriptionsPage() {
         <div className='flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]'>
           <TabsContent className='min-h-0 flex-1 overflow-auto' value='keys'><SubscriptionTokenPanel list={tokens} active={area === 'keys'} toolbarTarget={toolbarTarget} /></TabsContent>
           <TabsContent className='min-h-0 flex-1' value='profile'>
-            <Suspense fallback={<SubscriptionContentState loading />}>
-              <SubscriptionProfilePanel active={area === 'profile'} toolbarTarget={toolbarTarget} />
-            </Suspense>
+            <SubscriptionPreview active={area === 'profile'} toolbarTarget={toolbarTarget} />
           </TabsContent>
         </div>
       </Tabs>

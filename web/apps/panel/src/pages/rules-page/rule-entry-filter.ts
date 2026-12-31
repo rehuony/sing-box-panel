@@ -13,7 +13,7 @@ export interface EntryFilter {
 export const noFilter: EntryFilter = { query: '', kind: '', source: null, overlap: '' };
 
 function hasOverlap(row: EntryRow) {
-  return row.also.length > 0 || row.repeat !== null;
+  return !!row.also || row.repeat !== undefined;
 }
 
 /** Counts stay based on the whole set as the user combines filters. */
@@ -40,6 +40,6 @@ export function filterRows(rows: readonly EntryRow[], filter: EntryFilter): Entr
   const query = filter.query.trim().toLowerCase();
   return rows.filter(row => (filter.source === null || row.source === filter.source)
     && (!filter.kind || row.kind === filter.kind)
-    && (filter.overlap === '' || (filter.overlap === '*' ? hasOverlap(row) : row.also.includes(filter.overlap)))
+    && (filter.overlap === '' || (filter.overlap === '*' ? hasOverlap(row) : row.also?.includes(filter.overlap)))
     && (!query || row.value.includes(query)));
 }

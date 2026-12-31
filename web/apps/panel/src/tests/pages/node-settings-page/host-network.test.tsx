@@ -42,8 +42,7 @@ async function setup(status = reading) {
   );
   expect(api.getHostNetwork).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Host network' }));
-  await screen.findByRole('switch', { name: 'Route host traffic' });
-  const editor = EditorView.findFromDOM(screen.getByRole('textbox', { name: 'Kernel settings' }))!;
+  const editor = EditorView.findFromDOM(await screen.findByRole('textbox', { name: 'Kernel settings' }))!;
   const edit = (text: string) => act(() => {
     editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
   });

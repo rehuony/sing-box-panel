@@ -8,7 +8,7 @@ import '@/i18n';
 import { queries } from '@/api/queries';
 import { fleetWords } from '@/utils/fleet-summary';
 import { useBackdrop } from '@/components/backdrop';
-import { preloadPage } from '@/routes/page-loaders';
+import { StatusLine } from '@/components/status-line';
 import { workspacePath } from '@/utils/shell-windows';
 import { useApiClient } from '@/api/api-client-context';
 import { useFleetView } from '@/stores/fleet-view.store';
@@ -16,9 +16,7 @@ import { LoadingState } from '@/components/loading-state';
 import { ViewErrorBoundary } from '@/components/route-error';
 import { useAuthSession } from '@/stores/auth-session.store';
 import { EnrollmentDialog } from '@/components/enrollment-dialog';
-import { useReloadOnPanelVersion } from '@/hooks/use-panel-update';
 import { useCommandSession } from '@/stores/command-session.store';
-import { StatusLine, useShellScope } from '@/components/status-line';
 import { useEnrollmentDialog } from '@/stores/enrollment-dialog.store';
 
 import { useFleetStream } from './use-fleet-stream';
@@ -89,16 +87,11 @@ export function AppShell() {
   useFleetWords();
   useCommandShortcut();
   useSessionScopedState();
-  useReloadOnPanelVersion();
   const { session } = useAuthSession();
-  const shell = useShellScope();
   const location = useLocation();
   const workspace = workspacePath(location.pathname);
   const mainRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    preloadPage('nodes');
-  }, []);
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     mainRef.current?.focus({ preventScroll: true });
@@ -122,7 +115,7 @@ export function AppShell() {
           </ViewErrorBoundary>
         </main>
       </ScrollArea>
-      <StatusLine shell={shell} />
+      <StatusLine />
       <EnrollmentDialog />
     </div>
   );

@@ -39,9 +39,26 @@ function compareNodes(left: NodeStatus, right: NodeStatus): number {
  */
 export function applyFleetFrame(current: FleetStatus | undefined, frame: FleetStreamFrame): FleetStatus {
   if (frame.reset || !current) return { items: frame.items };
-  const replaced = new Set([...frame.removed, ...frame.items.map(item => item.node.id)]);
-  const items = current.items.filter(item => !replaced.has(item.node.id)).concat(frame.items);
-  return { items: items.sort(compareNodes) };
+  // Most frames only change readings. Keep the existing order unless a
+  // node joined or changed its name.
+  const changed = new Map(frame.items.map(item => [item.node.id, item]));
+  const removed = new Set(frame.removed);
+  const items: NodeStatus[] = [];
+  let renamed = false;
+  for (const item of current.items) {
+    if (removed.has(item.node.id)) continue;
+    const next = changed.get(item.node.id);
+    if (next) {
+      changed.delete(item.node.id);
+      if (item.node.name !== next.node.name) renamed = true;
+    }
+    items.push(next ?? item);
+  }
+  if (renamed || changed.size > 0) {
+    items.push(...changed.values());
+    items.sort(compareNodes);
+  }
+  return { items };
 }
 
 /** Whether the fleet stream stayed down, so the fleet's live values no longer update. */

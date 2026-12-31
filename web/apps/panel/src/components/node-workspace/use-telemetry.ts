@@ -140,10 +140,14 @@ export function useTelemetryStore(online: boolean): TelemetryStore {
   const visible = usePageVisible();
   const [store] = useState(createTelemetryStore);
   const needsDashboard = useStore(store, s => s.dashboardSubscribers > 0);
+  const recentLoadedRef = useRef(false);
 
   useEffect(() => {
     if (!online) return;
-    return () => store.setState(noReadings);
+    return () => {
+      recentLoadedRef.current = false;
+      store.setState(noReadings);
+    };
   }, [online, store]);
 
   useEffect(() => {
@@ -158,20 +162,13 @@ export function useTelemetryStore(online: boolean): TelemetryStore {
   }, [client, store, revision, visible, online]);
 
   useEffect(() => {
-    if (!online) return;
-    // Keep live samples flowing across tab switches; only history pauses below.
-    let previous: TrafficSample | null = null;
-    let receivedAt = Date.now();
-    let ratesExpireAt = 0;
-    let interrupted = store.getState().liveTail.length > 0;
-    store.setState({ rates: emptyRates });
-    // The window opens with the node's stored samples of the last two minutes
-    // and the spans in which its core did not run, older than anything the
-    // stream has brought, so re-entering a node or reloading shows what came
-    // before.
+    if (!online || !visible || !needsDashboard || recentLoadedRef.current) return;
+    // On the first visit to the overview, fill the part of its two-minute
+    // window that predates the live stream, including spans with no core.
     const recent = new AbortController();
     void client.getRecentMetrics(recent.signal).then(({ idle, samples }) => {
       if (recent.signal.aborted) return;
+      recentLoadedRef.current = true;
       const tail = store.getState().liveTail;
       const first = tail[0]?.at ?? Number.POSITIVE_INFINITY;
       const stored = [...samples.map(storedPoint), ...idle.flatMap(idlePoints)]
@@ -180,6 +177,17 @@ export function useTelemetryStore(online: boolean): TelemetryStore {
         .filter((point, index, points) => index === 0 || point.at !== points[index - 1]!.at);
       if (stored.length) store.setState({ liveTail: [...stored, ...tail] });
     }).catch(() => undefined);
+    return () => recent.abort();
+  }, [client, store, online, visible, needsDashboard]);
+
+  useEffect(() => {
+    if (!online) return;
+    // Keep live samples flowing across tab switches; only history pauses.
+    let previous: TrafficSample | null = null;
+    let receivedAt = Date.now();
+    let ratesExpireAt = 0;
+    let interrupted = store.getState().liveTail.length > 0;
+    store.setState({ rates: emptyRates });
     const stop = followStream(signal => client.streamMetrics(signal), event => {
       receivedAt = Date.now();
       const state = store.getState();
@@ -232,7 +240,6 @@ export function useTelemetryStore(online: boolean): TelemetryStore {
       }
     }, 1000);
     return () => {
-      recent.abort();
       stop();
       clearInterval(freshness);
     };

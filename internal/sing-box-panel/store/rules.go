@@ -185,10 +185,11 @@ func (s *Store) DueRuleLists(ctx context.Context, at time.Time) ([]RuleList, err
 // ErrRuleListNotFound means the rule sets name no such remote list.
 var ErrRuleListNotFound = errors.New("rule list not found")
 
+const ruleListContentColumns = `source, content, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at`
+
 // RuleListContent reads one remote list with its content.
 func (s *Store) RuleListContent(ctx context.Context, source string) (RuleList, error) {
-	lists, err := readRuleLists(ctx, s.db, true, `SELECT source, content, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at
-	    FROM rule_lists WHERE source = ?`, source)
+	lists, err := readRuleLists(ctx, s.db, true, `SELECT `+ruleListContentColumns+` FROM rule_lists WHERE source = ?`, source)
 	if err != nil {
 		return RuleList{}, err
 	}
@@ -204,7 +205,7 @@ func (s *Store) RuleListContents(ctx context.Context) ([]RuleList, error) {
 }
 
 func readRuleListContents(ctx context.Context, q queryer) ([]RuleList, error) {
-	return readRuleLists(ctx, q, true, `SELECT source, content, entry_count, fetched_at, last_attempt_at, last_error, next_refresh_at FROM rule_lists ORDER BY source`)
+	return readRuleLists(ctx, q, true, `SELECT `+ruleListContentColumns+` FROM rule_lists ORDER BY source`)
 }
 
 func (s *Store) readRuleLists(ctx context.Context, content bool, query string, args ...any) ([]RuleList, error) {
