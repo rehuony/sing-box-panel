@@ -150,8 +150,9 @@ export function SourceList({
   }, [added, highlight]);
   function state(source: string): { text: string; warn: boolean } {
     const status = statuses.get(source);
-    if (status?.last_error) return { text: t('rules.list.failed', { reason: listFailure(status.last_error, t) }), warn: true };
-    if (!status?.fetched_at) return { text: t('rules.list.pending'), warn: true };
+    if (!status) return { text: t('rules.noLists'), warn: false };
+    if (status.last_error) return { text: t('rules.list.failed', { reason: listFailure(status.last_error, t) }), warn: true };
+    if (!status.fetched_at) return { text: t('rules.list.pending'), warn: false };
     return { text: t('rules.sources.updated', { time: formatDateTime(status.fetched_at, locale) }), warn: false };
   }
   return (

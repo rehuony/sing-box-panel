@@ -5,21 +5,24 @@ export const DIRECT = 'direct';
 export const REJECT = 'reject';
 const GROUP_PREFIX = 'group_';
 
-/** The routing being edited: its groups and its tables, without a version. */
+/** Explicitly placed cards, reusable groups and routing tables, without a version. */
 export interface Plan {
+  nodes?: string[];
   groups: RoutingGroup[];
   tables: RoutingTable[];
 }
 
 export type End = typeof DIRECT | typeof REJECT;
+export const isEnd = (id: string): id is End => id === DIRECT || id === REJECT;
 export type PlaceKind = 'client' | 'fleet' | 'imported' | 'group';
 
 /** What stands on the sheet: the client, a node in no group, or a group. */
 export interface Place {
   id: string;
   name: string;
+  /** The managed host of a manual inbound. */
+  host?: string;
   kind: PlaceKind;
-  /** An imported node's protocol. */
   protocol?: string;
   relayOnly?: boolean;
   /** A group's. */
@@ -27,13 +30,20 @@ export interface Place {
   issue?: 'missing' | 'unavailable';
 }
 
-/** The nodes the panel knows, by id: the fleet's and the imported ones. */
+/** Fleet hosts and the pool entries that can be chosen independently. */
 export interface Catalog {
   missingSets?: ReadonlySet<string>;
   /** References recovered from the saved document, never offered as destinations. */
   issues?: ReadonlyMap<string, 'missing' | 'unavailable'>;
   fleet: ReadonlyMap<string, { name: string; relayOnly?: boolean }>;
-  imported: ReadonlyMap<string, { name: string; protocol: string; source: string }>;
+  imported: ReadonlyMap<string, {
+    name: string;
+    protocol: string;
+    source: string;
+    sourceID?: string;
+    host?: string;
+    address?: string;
+  }>;
 }
 
 /** A unit's own direct or reject, drawn as a stub beside it. */
@@ -76,7 +86,7 @@ export interface Walk {
 }
 
 /** Why a unit cannot send traffic to a place; empty when it can. */
-export type Refusal = '' | 'self' | 'client' | 'stub' | 'loop' | 'entry';
+export type Refusal = '' | 'self' | 'client' | 'stub' | 'loop' | 'entry' | 'inbound';
 
 function randomID(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -84,7 +94,12 @@ function randomID(): string {
 }
 
 export const newGroupID = () => GROUP_PREFIX + randomID();
-export const newTerminalID = (end: End) => stubID(`pending:${randomID()}`, end);
+
+/** A built-in from the library or a group always gets its own unbound card. */
+export const newCardID = (id: string) => isEnd(id) ? stubID(`pending:${randomID()}`, id) : id;
+
+/** Only a loose terminal can become a group member. Bound ones belong to their route. */
+export const memberID = (id: string) => id.startsWith('pending:') ? stubOf(id)!.end : id;
 
 export const isGroupID = (id: string) => id.startsWith(GROUP_PREFIX);
 
@@ -105,7 +120,8 @@ export class RoutingGraph {
     this.plan = plan;
     this.catalog = catalog;
     this.groups = new Map(plan.groups.map(group => [group.id, group]));
-    this.member = new Map(plan.groups.flatMap(group => group.members.map(id => [id, group] as const)));
+    this.member = new Map(plan.groups.flatMap(group =>
+      group.members.filter(id => !isEnd(id)).map(id => [id, group] as const)));
     this.tables = new Map(plan.tables.map(table => [table.unit, table]));
   }
 
@@ -124,7 +140,7 @@ export class RoutingGraph {
       if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'fleet', ...node });
     }
     for (const [id, node] of this.catalog.imported) {
-      if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'imported', name: node.name, protocol: node.protocol });
+      if (!this.member.has(id) && !this.catalog.issues?.has(id)) out.push({ id, kind: 'imported', ...node });
     }
     for (const group of this.plan.groups) out.push({ id: group.id, kind: 'group', name: group.name, group });
     return out;
@@ -144,7 +160,7 @@ export class RoutingGraph {
     const fleet = this.catalog.fleet.get(id);
     if (fleet) return { id, kind: 'fleet', ...fleet };
     const imported = this.catalog.imported.get(id);
-    return imported ? { id, kind: 'imported', name: imported.name, protocol: imported.protocol } : undefined;
+    return imported ? { id, kind: 'imported', ...imported } : undefined;
   }
 
   /** A node's name, in a group or not. */
@@ -155,7 +171,8 @@ export class RoutingGraph {
   /** Whether a place routes traffic: the client, a fleet node in no group, a group of fleet nodes. */
   routes(id: string): boolean {
     const place = this.place(id);
-    return place !== undefined && (place.kind === 'client' || place.kind === 'fleet' || (place.group?.kind === 'fleet' && (place.group.members.length > 0 || this.tables.has(id))));
+    if (place?.kind === 'client' || place?.kind === 'fleet') return true;
+    return place?.group?.kind === 'fleet' && (place.group.members.some(member => !isEnd(member)) || this.tables.has(id));
   }
 
   table(unit: string): RoutingTable {
@@ -250,11 +267,29 @@ export class RoutingGraph {
     return this.plan.tables.every(table => visit(table.unit));
   }
 
+  /** A saved client route to a whole host still publishes all its inbounds. */
+  clientHosts(): Set<string> {
+    const members = this.next(CLIENT).flatMap(id => this.group(id)?.members ?? [id]);
+    return new Set(members.filter(id => this.catalog.fleet.has(id)));
+  }
+
+  clientOnly(id: string) {
+    return (this.group(id)?.members ?? [id]).some(member => this.catalog.imported.get(member)?.host);
+  }
+
   /** Why a unit cannot send traffic to a place. */
   why(from: string, to: string): Refusal {
     if (from === to) return 'self';
     if (to === CLIENT) return 'client';
-    if (from === CLIENT && (this.groups.get(to)?.members ?? [to]).some(id => this.catalog.fleet.get(id)?.relayOnly)) return 'entry';
+    const members = this.groups.get(to)?.members ?? [to];
+    if (from === CLIENT) {
+      // Keep previously saved whole-host routes editable. New client routes
+      // choose an individual inbound, never all credentials on the host.
+      if (members.some(id => this.catalog.fleet.has(id)) && !this.next(CLIENT).includes(to)) return 'entry';
+      if (members.some(id => this.catalog.fleet.get(id)?.relayOnly)) return 'entry';
+    } else if (this.clientOnly(to)) {
+      return 'inbound';
+    }
     const stub = stubOf(to);
     if (stub) return stub.unit === from ? '' : 'stub';
     return this.reaches(to, from) ? 'loop' : '';
@@ -262,7 +297,7 @@ export class RoutingGraph {
 
   /** Saved routes and explicitly placed cards, including standalone rules to built-in exits. */
   onSheet(keep: ReadonlySet<string>): Set<string> {
-    const visible = new Set(keep);
+    const visible = new Set([...this.plan.nodes ?? [], ...keep]);
     for (const line of this.allLines()) {
       if (line.quiet) continue;
       visible.add(line.unit);
@@ -277,11 +312,13 @@ export class RoutingGraph {
     return lines.filter(line => (!line.quiet || explicit?.has(line.to)) && (stubOf(line.to) || on.has(line.to)));
   }
 
-  /** An empty group can take either kind until it has routing of its own. */
-  accepts(group: RoutingGroup, node: Place): boolean {
-    if (node.relayOnly && this.next(CLIENT).includes(group.id)) return false;
+  /** Reusable built-ins do not decide which kind of node may join a group. */
+  accepts(group: RoutingGroup, node: Place | End): boolean {
+    if (typeof node === 'string') return !group.members.includes(node) && (node !== REJECT || group.mode === 'select');
+    if (node.kind === 'fleet' && this.next(CLIENT).includes(group.id)) return false;
+    if (node.host && this.allLines().some(line => line.unit !== CLIENT && line.target === group.id)) return false;
     return !node.issue && (node.kind === 'fleet' || node.kind === 'imported')
-      && (group.kind === node.kind || (group.members.length === 0 && !this.tables.has(group.id)));
+      && (group.kind === node.kind || (group.members.every(isEnd) && !this.tables.has(group.id)));
   }
 
   /** Where one set's traffic goes; a set a place does not name follows its rest. */
@@ -300,6 +337,11 @@ export class RoutingGraph {
     const places = new Set([CLIENT]);
     const routes: Stop[][] = [];
     const go = (id: string, trail: Stop[], depth: number) => {
+      const host = this.catalog.imported.get(id)?.host;
+      if (host) {
+        id = this.groupOf(host)?.id ?? host;
+        places.add(id);
+      }
       if (depth > 16 || !this.routes(id)) {
         routes.push(trail);
         return;
@@ -357,7 +399,7 @@ export function tidyPlan(plan: Plan): Plan {
     tables.push({ unit: table.unit, lines, rest: table.rest });
   }
   tables.sort((a, b) => Number(b.unit === CLIENT) - Number(a.unit === CLIENT));
-  return { groups: plan.groups, tables };
+  return { groups: plan.groups, tables, ...(plan.nodes?.length && { nodes: plan.nodes }) };
 }
 
 /** Redirect matching destinations in one pass, preserving rule order. */
@@ -440,21 +482,25 @@ export function reorderLine(plan: Plan, unit: string, from: number, to: number):
  * existing group's other members, just because a card was dropped on it.
  */
 export function groupNodes(
-  plan: Plan, catalog: Catalog, members: readonly string[], id: string, name: string,
+  plan: Plan, catalog: Catalog, cards: readonly string[], id: string, name: string,
 ): Plan | null {
-  const selected = new Set(members);
+  const members = cards.map(memberID);
+  // A built-in can belong to several groups. Never redirect a unit's own direct or reject.
+  const selected = new Set(members.filter(member => !isEnd(member)));
   const next = copy(plan);
   let group = next.groups.find(each => each.id === id);
   if (!group) {
-    group = { id, name, kind: 'fleet', mode: 'urltest', members: [] };
+    const mode = !members.length || members.some(isEnd) ? 'select' : 'urltest';
+    group = { id, name, kind: 'imported', mode, members: [] };
     next.groups.push(group);
   }
+  const empty = group.members.every(isEnd) && !next.tables.some(table => table.unit === id);
   const incoming = next.tables.filter(table => selected.has(table.unit));
   if (incoming.length) {
-    if (incoming.length > 1 || group.members.length || next.tables.some(table => table.unit === id)) return null;
+    if (incoming.length > 1 || !empty) return null;
     incoming[0]!.unit = id;
   }
-  if (!group.members.length && members.length) group.kind = catalog.fleet.has(members[0]!) ? 'fleet' : 'imported';
+  if (empty) group.kind = members.some(member => catalog.fleet.has(member)) ? 'fleet' : 'imported';
   group.members.push(...members);
   swap(next, selected, id);
   return tidyPlan(next);
@@ -468,13 +514,13 @@ export function leave(plan: Plan, group: string, member: string): Plan {
   return next;
 }
 
-/** A group goes: its first member takes its place, lines and table; the others stand on their own. */
+/** Only a real node can inherit a group's routes. Without one, fail closed. */
 export function ungroup(plan: Plan, group: string): { plan: Plan; first: string | null } {
   const next = copy(plan);
   const found = next.groups.find(each => each.id === group);
   if (!found) return { plan, first: null };
   next.groups = next.groups.filter(each => each !== found);
-  const [first] = found.members;
+  const first = found.members.find(member => !isEnd(member));
   const own = next.tables.find(each => each.unit === group);
   if (first) {
     swap(next, new Set([group]), first);

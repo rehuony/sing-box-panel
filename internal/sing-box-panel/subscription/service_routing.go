@@ -13,29 +13,35 @@ import (
 )
 
 // stateWorld is what a routing may name in state: its rule sets, the fleet
-// nodes and the pool's imported nodes.
+// nodes and the pool's client proxies.
 func stateWorld(state store.PublicSubscriptionState, sets []RuleSet) routingWorld {
+	world := routingWorld{
+		sets: map[string]bool{}, fleet: map[string]bool{}, relayOnly: map[string]bool{},
+		proxies: map[string]bool{}, entries: map[string]string{},
+	}
+	for _, set := range sets {
+		world.sets[set.ID] = true
+	}
 	// A management session and a dedicated inter-node listener are not proxy
 	// inbounds. Only the verified, applied manual inbounds enter the pool.
-	published := make(map[string]bool)
-	imported := []string{}
-	for _, node := range state.Pool {
-		if node.SourceID != "" {
-			imported = append(imported, node.ID)
-		} else if publishableOutbound(node.Protocol) {
-			published[node.NodeID] = true
-		}
-	}
-	fleet := make([]string, 0, len(state.Nodes))
+	public := make(map[string]bool)
 	for _, node := range state.Nodes {
 		if node.AppliedRevisionID != "" && networkHost(node) != "" {
-			fleet = append(fleet, node.ID)
+			world.fleet[node.ID] = true
+			world.relayOnly[node.ID] = true
+			public[node.ID] = publicHost(node) != ""
 		}
 	}
-	world := newRoutingWorld(sets, fleet, imported)
-	for _, node := range state.Nodes {
-		if world.fleet[node.ID] && (!published[node.ID] || publicHost(node) == "") {
-			world.relayOnly[node.ID] = true
+	for _, node := range state.Pool {
+		if node.SourceID != "" {
+			world.proxies[node.ID] = true
+		} else if publishableOutbound(node.Protocol) {
+			// The pool preserves previous addresses during a temporary loss.
+			world.entries[node.ID] = node.NodeID
+			if public[node.NodeID] {
+				world.proxies[node.ID] = true
+				delete(world.relayOnly, node.NodeID)
+			}
 		}
 	}
 	return world
@@ -53,14 +59,17 @@ func (document routingDocument) references(world routingWorld, nodes []store.Net
 	}
 	missing, unavailable, sets := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	check := func(id string) {
-		if id == UnitClient || id == TargetDirect || id == TargetReject || world.fleet[id] || world.imported[id] {
+		if id == UnitClient || builtinTarget(id) || world.fleet[id] || world.proxies[id] {
 			return
 		}
-		if temporary[id] {
+		if temporary[id] || world.entries[id] != "" {
 			unavailable[id] = true
 		} else {
 			missing[id] = true
 		}
+	}
+	for _, id := range document.Nodes {
+		check(id)
 	}
 	for _, table := range document.Tables {
 		check(table.Unit)
@@ -94,7 +103,7 @@ func (document routingDocument) references(world routingWorld, nodes []store.Net
 		slices.Sort(out)
 		return out
 	}
-	return &RoutingReferences{Groups: document.Groups, Tables: document.Tables,
+	return &RoutingReferences{Nodes: document.Nodes, Groups: document.Groups, Tables: document.Tables,
 		MissingNodes: ids(missing), MissingSets: ids(sets), Unavailable: ids(unavailable)}
 }
 
@@ -143,9 +152,14 @@ func (saved routingDocument) editWorld(world routingWorld, nodes []store.Network
 	}
 	unavailable := make(map[string]bool, len(refs.Unavailable))
 	world.fleet = maps.Clone(world.fleet)
+	world.proxies = maps.Clone(world.proxies)
 	for _, id := range refs.Unavailable {
 		unavailable[id] = true
-		world.fleet[id] = true
+		if world.entries[id] != "" {
+			world.proxies[id] = true
+		} else {
+			world.fleet[id] = true
+		}
 	}
 	for _, group := range next.Groups {
 		for _, id := range group.Members {
@@ -195,7 +209,7 @@ func (application *Service) SaveRouting(ctx context.Context, request SaveRouting
 	if err != nil {
 		return Routing{}, err
 	}
-	document, err := prepareRouting(request.Groups, request.Tables, allowed)
+	document, err := prepareRouting(request.Nodes, request.Groups, request.Tables, allowed)
 	if err != nil {
 		return Routing{}, err
 	}

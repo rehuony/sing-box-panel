@@ -11,8 +11,8 @@ import type { NetModel } from './network-model';
 import { StateMark } from './map-mark';
 import { useNodeState } from './use-node-state';
 import { cityOf, placeOf } from './network-model';
-import { ArrowIcon, SetIcon } from './routing-icons';
 import { panelRow, rowClass, toneText } from './panel-text';
+import { ArrowIcon, ProxyIcon, SetIcon } from './routing-icons';
 import { CLIENT, DIRECT, isGroupID, REJECT } from './routing-graph';
 import { CarrierDetail, Detail, Details, Name, PanelBody, PanelHead } from './panel-parts';
 
@@ -46,6 +46,8 @@ export function RouteChain({ hops, model, nameOf, onStop, opens, splits }: Way) 
     if (id === DIRECT || id === REJECT) return <ArrowIcon kind={id} />;
     if (isGroupID(id)) return <Layers2 aria-hidden='true' />;
     const node = model.nodes.get(id);
+    const manual = model.inbounds.has(id);
+    if (manual || node?.imported) return <ProxyIcon manual={manual} />;
     return <StateMark className='size-3!' tone={id === CLIENT ? 'user' : node ? stateOf(node).tone : 'imported'} />;
   };
   return (

@@ -59,10 +59,28 @@ describe('rules page', () => {
     ]);
   });
 
-  it('adds mixed rules to a new set and saves only that set from a library batch', async () => {
+  it('saves the whole library selection, follows the downloads and keeps other edits local', async () => {
     const user = userEvent.setup();
     const client = mount();
-    await screen.findByRole('button', { name: /^Streaming/ });
+    await user.click(await screen.findByRole('button', { name: 'Remove netflix.com' }));
+    const sources = ['geosite:telegram', 'geoip:telegram', 'geosite:github'];
+    client.saveRules.mockImplementationOnce(async ({ sets }) => {
+      const saved = {
+        sets: sets.map((set, index) => ({ ...set, id: set.id ?? `rule_set_${index}` })),
+        updated_at: '2026-08-26T08:00:00Z',
+      };
+      client.getRules.mockResolvedValue({
+        ...saved,
+        lists: [
+          ...testRules.lists,
+          ...sources.map(source => ({ source, entry_count: 1, fetched_at: saved.updated_at })),
+        ],
+      });
+      return { ...saved, lists: [...testRules.lists, ...sources.map(source => ({ source, entry_count: 0 }))] };
+    });
+    client.getRuleListEntries.mockImplementation(async source => ({
+      source, lines: [{ kind: 'domain', value: `${source.split(':')[1]}.example` }],
+    }));
     await user.click(screen.getByRole('button', { name: 'New rule set' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Add from the library' }));
     const library = await screen.findByRole('dialog', { name: 'Add from the library' });
@@ -74,8 +92,20 @@ describe('rules page', () => {
     expect(within(library).queryByRole('checkbox', { name: 'Telegram' })).not.toBeInTheDocument();
     await user.click(within(library).getByRole('checkbox', { name: 'GitHub' }));
     await user.click(within(library).getByRole('button', { name: 'Add 2' }));
-    // The last set added opens with one subscription and no custom rules.
     const pane = within(await screen.findByRole('region', { name: 'GitHub' }));
+    expect(client.saveRules).toHaveBeenCalledWith({ sets: [
+      ...testRules.sets,
+      { name: 'Telegram', icon: 'telegram', lines: [{ kind: 'list', value: 'geosite:telegram' }, { kind: 'list', value: 'geoip:telegram' }] },
+      { name: 'GitHub', icon: 'github', lines: [{ kind: 'list', value: 'geosite:github' }] },
+    ] }, testRules.updated_at);
+    expect(pane.getByText('Reading the subscribed lists')).toBeVisible();
+    expect(await pane.findByText('github.example', {}, { timeout: 3000 })).toBeVisible();
+    expect(client.refreshRuleLists).not.toHaveBeenCalled();
+    expect(client.saveRules).toHaveBeenCalledOnce();
+    for (const source of sources) {
+      expect(client.getRuleListEntries).toHaveBeenCalledWith(source, expect.any(AbortSignal));
+    }
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     for (const heading of ['Type', 'Entry', 'Overlap', 'Source']) {
       expect(pane.getByText(heading)).toBeVisible();
     }
@@ -89,21 +119,46 @@ describe('rules page', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
     expect(screen.getByRole('button', { name: /^GitHub/, current: true })).toBeVisible();
-    const [input, version] = vi.mocked(client.saveRules).mock.calls[0];
-    expect(version).toBe(testRules.updated_at);
-    expect(input.sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'GitHub']);
-    expect(input.sets[2].id).toBeUndefined();
-    expect(input.sets[2].lines).toEqual([
+    const [input, version] = client.saveRules.mock.calls[1];
+    expect(version).toBe('2026-08-26T08:00:00Z');
+    expect(input.sets.map(set => set.name)).toEqual(['Streaming', 'Direct', 'Telegram', 'GitHub']);
+    expect(input.sets[3].id).toBe('rule_set_3');
+    expect(input.sets[3].lines).toEqual([
       { kind: 'list', value: 'geosite:github' },
       { kind: 'list', value: 'geoip:github' },
       { kind: 'domain_suffix', value: 'gist.example.com' },
     ]);
 
-    await user.click(screen.getByRole('button', { name: /^Telegram/ }));
-    await user.click(screen.getByRole('button', { name: 'Revert changes' }));
-    expect(screen.queryByRole('button', { name: /^Telegram/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^GitHub/ })).toBeVisible();
-    expect(client.saveRules).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: /^Streaming/ }));
+    expect(screen.getByRole('button', { name: 'Revert changes' })).toBeEnabled();
+  });
+
+  it('refreshes all lists from the rail even with a custom-only set open, including a failed first download', async () => {
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    const source = 'geosite:github';
+    client.getRules.mockResolvedValue({
+      ...testRules,
+      sets: [...testRules.sets, { id: 'github', icon: 'github', name: 'GitHub', lines: [{ kind: 'list', value: source }] }],
+      lists: [...testRules.lists, { source, entry_count: 0, last_error: 'http_status_502' }],
+    });
+    const fetched_at = '2026-08-26T09:00:00Z';
+    client.refreshRuleLists.mockResolvedValue([source, 'geosite:netflix'].map(source => ({ source, entry_count: 1, fetched_at })));
+    mount(client);
+    await user.click(await screen.findByRole('button', { name: /^GitHub/ }));
+    expect(await screen.findByText('Download failed · The server answered 502')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Direct/ }));
+    client.getRuleListEntries.mockClear().mockImplementation(async source => ({
+      source, fetched_at, lines: [{ kind: 'domain', value: source === 'geosite:github' ? 'github.com' : 'updated.example' }],
+    }));
+    await user.click(screen.getByRole('button', { name: /Update 2 lists across all rule sets/ }));
+    expect(client.refreshRuleLists).toHaveBeenCalledWith([]);
+    await waitFor(() => expect(client.getRuleListEntries).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: /^Direct/, current: true })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^GitHub/ }));
+    expect(await screen.findByText('github.com')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Streaming/ }));
+    expect(await screen.findByText('updated.example')).toBeVisible();
   });
 
   it('locates a source and clears filters after adding a rule or requesting all entries', async () => {

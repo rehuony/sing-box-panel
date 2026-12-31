@@ -188,7 +188,8 @@ func TestRepresentativeHTTPResponsesConformToOpenAPI(t *testing.T) {
 	// to the fleet node, which sends it on to the other imported node.
 	fleetNode := testutil.PublishNode(t, database, "contract-entry", testutil.InboundDocument, "", "203.0.113.22")
 	routing := serveConformingRequest(t, router, handler, http.MethodGet, "/api/v1/routing", "", http.StatusOK, true, nil)
-	routingBody := `{"groups":[{"id":"group_contract","name":"Contract","kind":"imported","mode":"urltest","members":["` + pool.Items[1].ID + `"]}],
+	routingBody := `{"nodes":["group_contract","` + pool.Items[0].ID + `"],
+		"groups":[{"id":"group_contract","name":"Contract","kind":"imported","mode":"urltest","members":["` + pool.Items[1].ID + `"]}],
 		"tables":[{"unit":"client","lines":[{"target":"group_contract","sets":["` + ruleSets.Sets[0].ID + `"]}],"rest":"` + fleetNode + `"},
 		{"unit":"` + fleetNode + `","lines":[],"rest":"` + pool.Items[0].ID + `"}]}`
 	serveConformingRequest(t, router, handler, http.MethodPut, "/api/v1/routing", routingBody, http.StatusOK, true,

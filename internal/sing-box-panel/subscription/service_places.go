@@ -172,6 +172,11 @@ func (application *Service) NetworkPlaces(ctx context.Context, exits ...string) 
 		}
 		places.Nodes = append(places.Nodes, placed)
 	}
+	for _, id := range input.routing.Nodes {
+		for _, member := range input.router.members(id) {
+			placeExit(member)
+		}
+	}
 	for _, table := range input.routing.Tables {
 		for _, target := range table.targets() {
 			for _, member := range input.router.members(target) {
@@ -308,6 +313,10 @@ func (input networkInput) trace(matches []RuleMatch) []NetworkTraceStep {
 			}
 		}
 		steps = append(steps, step)
+		if owner := input.router.entries[step.Target]; owner != "" {
+			unit = input.router.unitOf(owner)
+			continue
+		}
 		if !input.router.routes(step.Target) {
 			break
 		}

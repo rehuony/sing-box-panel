@@ -141,17 +141,17 @@ export function useRulesDraft(saved: Rules | undefined) {
   }
 
   const save = useMutation({
-    mutationFn: ({ input, version }: { input: RulesSave['sets']; key: string; version: string }) => write(input, version),
+    mutationFn: ({ input, version }: { input: RulesSave['sets']; key?: string; version: string }) => write(input, version),
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: ['routing'] });
     },
     onError: async (error, { key }) => {
       if (error instanceof ApiRequestError && error.status === 412) {
-        toast.add({ title: t('rules.stale'), type: 'warning' });
+        toast.add({ title: t(key ? 'rules.stale' : 'rules.libraryStale'), type: 'warning' });
         try {
           const latest = await cache.fetchQuery({ ...queries.rules(client), staleTime: 0 });
           const original = latest.sets.find(each => each.id === key);
-          if (original) acknowledge(key, original);
+          if (original) acknowledge(original.id, original);
         } catch (readError) {
           toastFailure(t('rules.loadFailed'), readError);
         }
@@ -160,6 +160,14 @@ export function useRulesDraft(saved: Rules | undefined) {
       toastFailure(t('rules.saveFailed'), error);
     },
   });
+
+  /** Save a library selection in one write, leaving all local edits in their slots. */
+  function addLibrary(added: RulesSave['sets'], onSaved: (id: string) => void) {
+    if (!saved || save.isPending || order.isPending) return;
+    save.mutate({ input: [...saved.sets, ...added], version: saved.updated_at }, {
+      onSuccess: result => onSaved(result.sets.at(-1)!.id),
+    });
+  }
 
   function saveSet(set: DraftSet, onSaved: (id: string | null) => void) {
     const edit = edits.get(set.key);
@@ -229,6 +237,7 @@ export function useRulesDraft(saved: Rules | undefined) {
     discard,
     save: saveSet,
     updateSet,
+    addLibrary,
     addSets,
     moveSet,
   };

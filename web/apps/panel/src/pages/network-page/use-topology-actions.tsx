@@ -16,14 +16,17 @@ import type { NetModel, TopologyPick } from './network-model';
 import { place } from './topology-workspace';
 import { conflictsOf, totalOf } from './routing-conflicts';
 import { usePlaceMeta, usePlaceName } from './topology-names';
-import { GroupIcon, RestIcon, SetIcon } from './routing-icons';
+import { ArrowIcon, GroupIcon, PlaceMark, RestIcon, SetIcon } from './routing-icons';
 import {
   CLIENT,
   DIRECT,
   dropSet,
   groupNodes,
+  isEnd,
   leave,
+  memberID,
   moveLine,
+  newCardID,
   newGroupID,
   REJECT,
   reorderLine,
@@ -117,9 +120,19 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
       toast.add({ title: t('network.canvas.groupLimit'), type: 'warning' });
       return false;
     }
+    if (next.groups.some(group => group.mode === 'urltest' && group.members.includes(REJECT))) {
+      toast.add({ title: t('network.topology.rejectSelect'), type: 'warning' });
+      return false;
+    }
     const candidate = new RoutingGraph(next, catalog);
-    if (candidate.lines(CLIENT).some(line => candidate.why(CLIENT, line.to) === 'entry' && graph.why(CLIENT, line.to) !== 'entry')) {
+    const previousHosts = graph.clientHosts();
+    if ([...candidate.clientHosts()].some(id => !previousHosts.has(id))) {
       toast.add({ title: t('network.topology.why.entry'), type: 'warning' });
+      return false;
+    }
+    const lines = candidate.allLines();
+    if (lines.some(line => line.unit !== CLIENT && candidate.clientOnly(line.target))) {
+      toast.add({ title: t('network.topology.why.inbound'), type: 'warning' });
       return false;
     }
     if (!candidate.acyclic()) {
@@ -129,6 +142,10 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
     // A change and all of its visual consequences are one undo step.
     const remaining = new Set(next.tables.map(table => table.unit));
     const include = graph.plan.tables.filter(table => !remaining.has(table.unit)).map(table => table.unit);
+    // Picking a destination from the panel also places it on the canvas.
+    for (const line of lines) {
+      if (!isEnd(line.target) && !on.has(line.target)) include.push(line.target);
+    }
     draft.edit(current => place({ ...current, plan: next }, {
       ...changes, include: [...include, ...changes?.include ?? []],
     }));
@@ -209,18 +226,25 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
     addLine: (anchor, unit, value) => lineMenu(anchor, unit, value),
     addMember: (anchor, id) => {
       const group = graph.group(id)!;
+      const exits = ([DIRECT, REJECT] as const).filter(end => graph.accepts(group, end));
       const fits = graph.places().filter(place => graph.accepts(group, place));
-      if (fits.length === 0) {
+      if (!exits.length && !fits.length) {
         toast.add({ title: t('network.topology.noJoinable'), type: 'warning' });
         return;
       }
-      const section = (kind: Place['kind'], head: string): MenuEntry[] => {
-        const found = fits.filter(place => place.kind === kind);
-        if (found.length === 0) return [];
-        return [{ head }, ...found.map(place => ({ label: place.name, trail: metaOf(model, place), value: place.id }))];
+      const section = (head: string, places: Place[]): MenuEntry[] => {
+        if (!places.length) return [];
+        return [{ head }, ...places.map(place => ({
+          icon: <PlaceMark place={place} />, label: place.name, trail: metaOf(model, place), value: place.id,
+        }))];
       };
       openMenu(anchor, {
-        entries: [...section('fleet', t('network.topology.kind.mine')), ...section('imported', t('network.topology.kind.imported'))],
+        entries: [
+          ...exits.map(end => ({ icon: <ArrowIcon kind={end} />, label: nameOf(end), value: end })),
+          ...section(t('network.topology.kind.mine'), fits.filter(place => place.kind === 'fleet')),
+          ...section(t('network.topology.kind.inbound'), fits.filter(place => place.host)),
+          ...section(t('network.topology.kind.imported'), fits.filter(place => place.kind === 'imported' && !place.host)),
+        ],
         label: t('network.panel.addMember'),
         onPick: member => joinInto(member, id),
       });
@@ -268,15 +292,16 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
     leave: (group, member) => {
       const next = leave(graph.plan, group, member);
       const box = positions.get(group);
+      const card = newCardID(member);
       if (!commit(next, {
-        include: [member],
+        include: [card],
         positions: kept && box
-          ? new Map(kept).set(member, { x: box.x, y: box.y + sheet.cardHeight(group) + 32 })
+          ? new Map(kept).set(card, { x: box.x, y: box.y + sheet.cardHeight(group) + 32 })
           : kept,
       })) {
         return;
       }
-      toast.add({ title: t('network.topology.left', { group: graph.nameOf(group), node: graph.nameOf(member) }), type: 'success' });
+      toast.add({ title: t('network.topology.left', { group: graph.nameOf(group), node: nameOf(member) }), type: 'success' });
     },
     menu: (anchor, spec) => openMenu(anchor, spec),
     model,
@@ -292,7 +317,7 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
       const group = graph.group(id)!;
       const result = ungroup(graph.plan, id);
       if (!commit(result.plan, {
-        include: group.members, remove: new Set([id]),
+        include: group.members.map(newCardID), remove: new Set([id]),
         positions: kept && result.first && kept.has(id) ? new Map(kept).set(result.first, kept.get(id)!) : kept,
       })) {
         return;
@@ -321,7 +346,11 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
   };
 
   function joinInto(id: string, into: string) {
-    const name = graph.nameOf(into);
+    const { name, members } = graph.group(into)!;
+    if (members.includes(memberID(id))) {
+      toast.add({ title: t('network.topology.alreadyMember', { group: name, node: nameOf(id) }), type: 'info' });
+      return;
+    }
     const next = groupNodes(graph.plan, catalog, [id], into, name);
     if (!next) {
       toast.add({ title: t('network.canvas.joinRoutes'), type: 'warning' });
@@ -329,7 +358,7 @@ export function useTopologyActions({ draft, graph, model, onCloseRoute, onPick, 
     }
     if (!commit(next, { include: [into], remove: new Set([id]) })) return;
     onPick({ id: into, kind: 'node' });
-    toast.add({ title: t('network.topology.joined', { group: name, node: graph.nameOf(id) }), type: 'success' });
+    toast.add({ title: t('network.topology.joined', { group: name, node: nameOf(id) }), type: 'success' });
   }
 
   function createGroup(ids: string[] = []) {

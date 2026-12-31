@@ -6,6 +6,8 @@ import { ArrowUpRight, Check, SearchX } from 'lucide-react';
 import { ScrollArea } from '@shared/components/ui/scroll-area';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@shared/components/ui/dialog';
 
+import type { RulesSave } from '@/api/api-client';
+
 import { RegionState } from '@/components/region-state';
 import { SearchField } from '@/components/search-field';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
@@ -18,10 +20,11 @@ import { RULE_LIBRARY } from './rule-library';
  * Adds rule sets from the library, several at once. A set whose name the
  * list already uses cannot be picked, even when its sources differ.
  */
-export function RuleLibraryDialog({ onAdd, onClose, taken }: {
+export function RuleLibraryDialog({ busy, onAdd, onClose, taken }: {
+  busy: boolean;
   /** Names the list uses, compared ignoring case. */
   taken: readonly string[];
-  onAdd: (sets: { set: LibrarySet; name: string }[]) => void;
+  onAdd: (sets: RulesSave['sets']) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -30,6 +33,8 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const used = useMemo(() => new Set(taken.map(name => name.toLowerCase())), [taken]);
   const nameOf = (set: LibrarySet) => t(`rules.library.${set.key}`);
+  // A reload after a version conflict can reserve a name while the dialog is open.
+  const selected = RULE_LIBRARY.filter(set => picked.has(set.key) && !used.has(nameOf(set).toLowerCase()));
   const query = search.trim().toLowerCase();
   const shown = RULE_LIBRARY.filter(set => nameOf(set).toLowerCase().includes(query)
     || set.key.includes(query) || set.lines.some(line => line.value.includes(query)));
@@ -45,7 +50,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   function renderSet(set: LibrarySet) {
     const name = nameOf(set);
     const reserved = used.has(name.toLowerCase());
-    const checked = picked.has(set.key);
+    const checked = !reserved && picked.has(set.key);
     const icon = ruleSetIcon(set.icon);
     const sources = set.lines.map(line => line.value);
     return (
@@ -57,7 +62,7 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
           'grid min-h-16.5 min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] content-start items-center gap-x-2 gap-y-0.5 px-2 py-1.5 text-start text-sm ring-1 ring-border transition-colors outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary max-sm:content-center max-sm:px-3',
           checked ? 'bg-accent' : 'enabled:hover:bg-[var(--color-hover)]',
         )}
-        disabled={reserved}
+        disabled={reserved || busy}
         key={set.key}
         onClick={() => toggle(set.key)}
         role='checkbox'
@@ -86,10 +91,11 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
   }
 
   return (
-    <Dialog open onOpenChange={open => !open && onClose()}>
+    <Dialog open onOpenChange={open => !open && !busy && onClose()}>
       <DialogContent
         className='flex w-[calc(100%-2rem)] flex-col'
         initialFocus={type => type === 'touch' ? true : searchRef.current}
+        showCloseButton={!busy}
         size='workspace'
       >
         <DialogHeader>
@@ -125,14 +131,14 @@ export function RuleLibraryDialog({ onAdd, onClose, taken }: {
           </ScrollArea>
         </div>
         <DialogFooter className='flex-nowrap'>
-          <Button onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
+          <Button disabled={busy} onClick={onClose} type='button' variant='outline'>{t('common.cancel')}</Button>
           <Button
-            onClick={() => onAdd(RULE_LIBRARY
-              .filter(set => picked.has(set.key))
-              .map(set => ({ set, name: nameOf(set) })))}
+            aria-busy={busy || undefined}
+            disabled={busy || !selected.length}
+            onClick={() => onAdd(selected.map(set => ({ name: nameOf(set), icon: set.icon, lines: set.lines })))}
             type='button'
           >
-            {picked.size > 0 ? t('rules.addCount', { count: picked.size }) : t('rules.addSetsAction')}
+            {selected.length > 0 ? t('rules.addCount', { count: selected.length }) : t('rules.addSetsAction')}
           </Button>
         </DialogFooter>
       </DialogContent>

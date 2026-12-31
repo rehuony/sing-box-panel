@@ -22,6 +22,7 @@ import { HostRouteDialog } from '@/components/host-route-dialog';
 import { useHeldQueryError } from '@/hooks/use-held-query-error';
 import { StripAction, StripDivider, TitleStrip } from '@/components/title-strip';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
+import { nodeAddress, nodeOrigin } from '@/pages/nodes-page/subscription-node-pool';
 
 import type { Catalog } from './routing-graph';
 import type { Focus, RouteFocus, TopologyPick } from './network-model';
@@ -87,12 +88,15 @@ export function NetworkPage() {
     const ids = new Set(network.data?.eligible_nodes);
     return (fleet.data?.items ?? []).filter(each => ids.has(each.node.id));
   }, [fleet.data, network.data?.eligible_nodes]);
+  // The pool may retain the last known addresses of temporarily unavailable hosts.
+  const entries = useMemo(() => new Set(network.data?.client_entries), [network.data?.client_entries]);
+  const proxies = useMemo(() => pool.data?.items.filter(node =>
+    node.origin.kind === 'source' || entries.has(node.origin.node_id!)), [entries, pool.data]);
   const catalog = useMemo<Catalog>(() => {
     const issues = new Map([
       ...routing.data?.unresolved?.missing_nodes.map(id => [id, 'missing'] as const) ?? [],
       ...routing.data?.unresolved?.unavailable.map(id => [id, 'unavailable'] as const) ?? [],
     ]);
-    const entries = new Set(network.data?.client_entries);
     const names = new Map(eligible.map(({ node }) => [node.id, { name: node.name, relayOnly: !entries.has(node.id) }]));
     // The fleet still knows the name of a node whose proxy entry is gone.
     for (const { node } of fleet.data?.items ?? []) {
@@ -102,18 +106,24 @@ export function NetworkPage() {
       issues,
       missingSets: new Set(routing.data?.unresolved?.missing_sets),
       fleet: names,
-      imported: new Map((pool.data?.items ?? []).filter(each => each.origin.kind === 'source').map(each => [
-        each.id, { name: each.display_name, protocol: each.protocol, source: each.origin.source_name ?? '' },
+      imported: new Map((proxies ?? []).map(each => [
+        each.id, {
+          name: each.display_name, protocol: each.protocol, source: nodeOrigin(each),
+          host: each.origin.node_id, sourceID: each.origin.source_id, address: nodeAddress(each),
+        },
       ])),
     };
-  }, [eligible, fleet.data, network.data?.client_entries, pool.data, routing.data?.unresolved]);
+  }, [eligible, entries, fleet.data, proxies, routing.data?.unresolved]);
   const draft = useRoutingDraft(routing.data);
   const graph = useMemo(() => (draft.plan ? new RoutingGraph(draft.plan, catalog) : null), [catalog, draft.plan]);
   const preview = useMemo(() => graph && draft.dirty ? projectRouting(graph) : undefined, [graph, draft.dirty]);
   const exits = useMemo(() => {
     if (!preview || !places.data) return [];
     const known = new Set(places.data.nodes.map(node => node.node_id));
-    return [...preview.targets].filter(id => catalog.imported.has(id) && !known.has(id)).sort();
+    return [...preview.targets].filter((id) => {
+      const proxy = catalog.imported.get(id);
+      return proxy && !proxy.host && !known.has(id);
+    }).sort();
   }, [catalog.imported, places.data, preview]);
   const extra = useQuery({
     ...queries.networkExitPlaces(client, exits),
@@ -136,10 +146,10 @@ export function NetworkPage() {
     ? mergeNetworkPlaces([places.data, extra.data])
     : places.data, [places.data, extra.data]);
   const model = useMemo(() => buildModel({
-    fleet: eligible, network: network.data, places: allPlaces, pool: pool.data?.items, preview,
+    fleet: eligible, network: network.data, places: allPlaces, pool: proxies, preview,
     probes: probes.data, routing: routing.data, sets: rules.data?.sets, tokens: tokens.data,
   }), [
-    allPlaces, eligible, network.data, pool.data, preview,
+    allPlaces, eligible, network.data, proxies, preview,
     probes.data, routing.data, rules.data, tokens.data,
   ]);
 
@@ -212,6 +222,8 @@ export function NetworkPage() {
     if (view === 'map' && mapGraph) {
       if (route?.kind === 'trace') {
         setFocus(route);
+      } else if (pick?.kind === 'node' && model.inbounds.has(pick.id)) {
+        setFocus({ kind: 'node', id: model.inbounds.get(pick.id)!.origin.node_id! });
       } else if (pick?.kind === 'node' && model.nodes.has(pick.id)) {
         setFocus(pick);
       } else if (pick && (pick.kind === 'node' ? mapGraph.group(pick.id) : linksByLine(mapGraph, model.links).has(pick.key))) {
@@ -266,6 +278,8 @@ export function NetworkPage() {
     } else {
       const node = model.order.find(id => model.nodes.get(id)!.name.toLowerCase() === name);
       if (node) return focusMap({ id: node, kind: 'node' });
+      const inbound = proxies?.find(each => each.origin.kind === 'inbound' && each.display_name.toLowerCase() === name);
+      if (inbound) return focusMap({ id: inbound.origin.node_id!, kind: 'node' });
       const user = model.users.find(each => each.key.label.toLowerCase() === name);
       if (user) return focusMap({ id: user.id, kind: 'user' });
     }

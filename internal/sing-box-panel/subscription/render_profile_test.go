@@ -78,6 +78,8 @@ func testProfileInput(nodes []RenderNode) ProfileInput {
 func TestProfileRoutesEveryClientByItsTable(t *testing.T) {
 	nodes := testProfilePool(t)
 	input := testProfileInput(nodes)
+	input.Groups[0].Mode = GroupSelect
+	input.Groups[0].Members = []string{TargetReject, nodes[2].ID, TargetDirect, nodes[3].ID}
 
 	result, err := RenderProfile(nodes, RenderFormatSingBox, input)
 	if err != nil {
@@ -95,12 +97,16 @@ func TestProfileRoutesEveryClientByItsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := map[string][]any{}
+	block := false
 	for _, outbound := range singBox.Outbounds {
-		if outbound["type"] == "urltest" {
+		switch outbound["type"] {
+		case "block":
+			block = outbound["tag"] == "REJECT"
+		case "urltest", "selector":
 			groups[outbound["tag"].(string)] = outbound["outbounds"].([]any)
 		}
 	}
-	if len(groups) != 2 || len(groups["Entry"]) != 2 || len(groups["Exits"]) != 2 || singBox.Route.Final != "Entry" {
+	if !block || len(groups) != 2 || len(groups["Entry"]) != 2 || !slices.Equal(groups["Exits"], []any{"REJECT", "US", "direct", "UK"}) || singBox.Route.Final != "Entry" {
 		t.Fatalf("sing-box groups = %v, final %q", groups, singBox.Route.Final)
 	}
 	if len(singBox.Route.RuleSet) != 1 || singBox.Route.RuleSet[0]["download_detour"] != "direct" || singBox.Route.RuleSet[0]["http_client"] != nil ||
@@ -137,7 +143,8 @@ func TestProfileRoutesEveryClientByItsTable(t *testing.T) {
 	if err := yaml.Unmarshal(result.Content, &mihomo); err != nil {
 		t.Fatal(err)
 	}
-	if len(mihomo.Groups) != 2 || mihomo.Groups[0]["name"] != "Exits" || mihomo.Groups[1]["type"] != "url-test" {
+	if len(mihomo.Groups) != 2 || mihomo.Groups[0]["name"] != "Exits" || mihomo.Groups[1]["type"] != "url-test" ||
+		!slices.Equal(mihomo.Groups[0]["proxies"].([]any), []any{"REJECT", "US", "DIRECT", "UK"}) {
 		t.Fatalf("mihomo groups = %v", mihomo.Groups)
 	}
 	if provider := mihomo.Providers["AI  chat"]; provider["behavior"] != "classical" || provider["url"] != "https://panel.example/sub/KEY/rules/ai.list" {
@@ -155,7 +162,7 @@ func TestProfileRoutesEveryClientByItsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	loon := string(result.Content)
-	for _, want := range []string{"Entry = url-test,", "https://panel.example/sub/KEY/rules/ai.list,policy=Exits,tag=AI  chat,enabled=true",
+	for _, want := range []string{"Entry = url-test,", "Exits = select,REJECT,US,DIRECT,UK", "https://panel.example/sub/KEY/rules/ai.list,policy=Exits,tag=AI  chat,enabled=true",
 		"DOMAIN-KEYWORD", "FINAL,Entry", "disable-stun = true", "bypass-tun = "} {
 		if want == "DOMAIN-KEYWORD" {
 			if strings.Contains(loon, want) {
@@ -176,7 +183,11 @@ func TestProfileChoicesShapeEachClient(t *testing.T) {
 	nodes := testProfilePool(t)
 	input := testProfileInput(nodes)
 	input.DirectDNS, input.LANDirect, input.BlockSTUN = "system", false, false
-	input.Groups = []RoutingGroup{{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupSelect, Members: []string{"node-Osaka"}}}
+	input.Nodes = []string{"group_speed"}
+	input.Groups = []RoutingGroup{
+		{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupSelect, Members: []string{"node-Osaka"}},
+		{ID: "group_speed", Name: "Speed", Kind: GroupImported, Mode: GroupURLTest, Members: []string{nodes[2].ID}},
+	}
 	input.Table = RoutingTable{Unit: UnitClient, Lines: []RoutingLine{{"node-Tokyo", []string{"ai"}}}, Rest: "group_entry"}
 
 	result, err := RenderProfile(nodes, RenderFormatSingBox, input)
@@ -203,7 +214,8 @@ func TestProfileChoicesShapeEachClient(t *testing.T) {
 	if direct, _ := mihomo.DNS["direct-nameserver"].([]any); len(direct) != 1 || direct[0] != "system" {
 		t.Fatalf("mihomo direct DNS = %v", mihomo.DNS["direct-nameserver"])
 	}
-	if mihomo.Groups[0]["type"] != "select" || len(mihomo.Groups[0]["proxies"].([]any)) != 1 || strings.Contains(strings.Join(mihomo.Rules, "\n"), "192.168.0.0/16") {
+	if len(mihomo.Groups) != 2 || mihomo.Groups[0]["type"] != "select" || len(mihomo.Groups[0]["proxies"].([]any)) != 1 ||
+		mihomo.Groups[1]["name"] != "Speed" || mihomo.Groups[1]["type"] != "url-test" || strings.Contains(strings.Join(mihomo.Rules, "\n"), "192.168.0.0/16") {
 		t.Fatalf("mihomo = %v, %v", mihomo.Groups, mihomo.Rules)
 	}
 	result, err = RenderProfile(nodes, RenderFormatLoon, input)

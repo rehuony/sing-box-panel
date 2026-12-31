@@ -47,14 +47,18 @@ const (
 	maximumTables       = 512
 )
 
-// RoutingGroup is a policy group: fleet nodes, or imported nodes, that
-// traffic reaches as one. A fleet group's members share its table.
+// RoutingGroup holds fleet nodes or proxies, plus direct and (for a
+// selector) reject. Only actual fleet members share the group's table.
 type RoutingGroup struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Kind    string   `json:"kind"`
 	Mode    string   `json:"mode"`
 	Members []string `json:"members"`
+}
+
+func builtinTarget(id string) bool {
+	return id == TargetDirect || id == TargetReject
 }
 
 // RoutingLine sends the traffic its rule sets match to Target.
@@ -74,6 +78,7 @@ type RoutingTable struct {
 // Routing is the network's routing. Tables holds the client's table first,
 // then the tables of fleet nodes and fleet groups that send traffic on.
 type Routing struct {
+	Nodes      []string           `json:"nodes,omitempty"`
 	Groups     []RoutingGroup     `json:"groups"`
 	Tables     []RoutingTable     `json:"tables"`
 	UpdatedAt  time.Time          `json:"updated_at"`
@@ -84,6 +89,7 @@ type Routing struct {
 // the document hides references. Keep the original lines separate from the
 // effective routes: a missing target and an intentional reject can merge.
 type RoutingReferences struct {
+	Nodes        []string       `json:"nodes,omitempty"`
 	Groups       []RoutingGroup `json:"groups"`
 	Tables       []RoutingTable `json:"tables"`
 	MissingNodes []string       `json:"missing_nodes"`
@@ -94,6 +100,7 @@ type RoutingReferences struct {
 // SaveRoutingRequest replaces the routing read at ExpectedUpdatedAt, which
 // the request's If-Match names.
 type SaveRoutingRequest struct {
+	Nodes             []string       `json:"nodes,omitempty"`
 	Groups            []RoutingGroup `json:"groups"`
 	Tables            []RoutingTable `json:"tables"`
 	Cleanup           []string       `json:"cleanup,omitempty"`
@@ -102,37 +109,29 @@ type SaveRoutingRequest struct {
 
 // routingDocument is how the routing is stored.
 type routingDocument struct {
+	// Nodes records explicit placements. Older documents without it
+	// publish only the destinations of the client table.
+	Nodes  []string       `json:"nodes,omitempty"`
 	Groups []RoutingGroup `json:"groups"`
 	Tables []RoutingTable `json:"tables"`
 }
 
 // routingWorld is what a routing may name: the rule sets, the fleet nodes and
-// the pool's imported nodes.
+// the pool's imported nodes and individual manual inbounds.
 type routingWorld struct {
 	relayOnly map[string]bool
 	sets      map[string]bool
 	fleet     map[string]bool
-	imported  map[string]bool
-}
-
-func newRoutingWorld(sets []RuleSet, fleet []string, imported []string) routingWorld {
-	world := routingWorld{relayOnly: map[string]bool{}, sets: map[string]bool{}, fleet: map[string]bool{}, imported: map[string]bool{}}
-	for _, set := range sets {
-		world.sets[set.ID] = true
-	}
-	for _, id := range fleet {
-		world.fleet[id] = true
-	}
-	for _, id := range imported {
-		world.imported[id] = true
-	}
-	return world
+	proxies   map[string]bool
+	// entries maps a manual inbound to its owner, even while unavailable.
+	entries map[string]string
 }
 
 // router answers questions about one routing: which group a node belongs
 // to, what a unit's table is, and what kind of place a target is.
 type router struct {
 	relayOnly map[string]bool
+	entries   map[string]string
 	groups    map[string]RoutingGroup
 	tables    map[string]RoutingTable
 	member    map[string]string
@@ -143,11 +142,13 @@ type router struct {
 
 func newRouter(routing routingDocument, world routingWorld) router {
 	r := router{groups: map[string]RoutingGroup{}, tables: map[string]RoutingTable{}, member: map[string]string{},
-		relayOnly: world.relayOnly, fleet: world.fleet, order: routing.Groups, ordered: routing.Tables}
+		relayOnly: world.relayOnly, entries: world.entries, fleet: world.fleet, order: routing.Groups, ordered: routing.Tables}
 	for _, group := range routing.Groups {
 		r.groups[group.ID] = group
 		for _, member := range group.Members {
-			r.member[member] = group.ID
+			if !builtinTarget(member) {
+				r.member[member] = group.ID
+			}
 		}
 	}
 	for _, table := range routing.Tables {
@@ -183,13 +184,12 @@ func (r router) routes(target string) bool {
 	return r.fleet[target] && !grouped
 }
 
-// members are the nodes traffic to target reaches: a group's members, or the
-// node itself.
+// members expands a group to its choices, including any local policies.
 func (r router) members(target string) []string {
 	if group, found := r.groups[target]; found {
 		return group.Members
 	}
-	if target == TargetDirect || target == TargetReject {
+	if builtinTarget(target) {
 		return nil
 	}
 	return []string{target}
@@ -224,14 +224,17 @@ func (table RoutingTable) targets() []string {
 // prepareRouting checks a routing against world and returns it in the form
 // it is stored: tables that send everything direct are left out, and the
 // client's table comes first.
-func prepareRouting(groups []RoutingGroup, tables []RoutingTable, world routingWorld) (routingDocument, error) {
+func prepareRouting(nodes []string, groups []RoutingGroup, tables []RoutingTable, world routingWorld) (routingDocument, error) {
+	if len(nodes) > MaximumNodes {
+		return routingDocument{}, policyError("nodes", "too_many_nodes")
+	}
 	if len(groups) > maximumGroups {
 		return routingDocument{}, policyError("groups", "too_many_groups")
 	}
 	if len(tables) > maximumTables {
 		return routingDocument{}, policyError("tables", "too_many_tables")
 	}
-	document := routingDocument{Groups: make([]RoutingGroup, 0, len(groups)), Tables: []RoutingTable{}}
+	document := routingDocument{Nodes: slices.Clone(nodes), Groups: make([]RoutingGroup, 0, len(groups)), Tables: []RoutingTable{}}
 	ids := map[string]bool{}
 	names := map[string]bool{}
 	member := map[string]string{}
@@ -256,7 +259,7 @@ func prepareRouting(groups []RoutingGroup, tables []RoutingTable, world routingW
 		switch group.Kind {
 		case GroupFleet:
 		case GroupImported:
-			known = world.imported
+			known = world.proxies
 		default:
 			return routingDocument{}, policyError(path+".kind", "invalid_value")
 		}
@@ -265,6 +268,13 @@ func prepareRouting(groups []RoutingGroup, tables []RoutingTable, world routingW
 		}
 		for memberIndex, id := range group.Members {
 			memberPath := fmt.Sprintf("%s.members[%d]", path, memberIndex)
+			if builtinTarget(id) {
+				// A reject can never pass a health check.
+				if id == TargetReject && group.Mode != GroupSelect || slices.Contains(group.Members[:memberIndex], id) {
+					return routingDocument{}, policyError(memberPath, "invalid_members")
+				}
+				continue
+			}
 			if !known[id] {
 				return routingDocument{}, policyError(memberPath, "unknown_node")
 			}
@@ -276,18 +286,33 @@ func prepareRouting(groups []RoutingGroup, tables []RoutingTable, world routingW
 		group.Members = slices.Clone(group.Members)
 		document.Groups = append(document.Groups, group)
 	}
+	placed := make(map[string]bool, len(nodes))
+	for i, id := range nodes {
+		switch {
+		case !ids[id] && !world.proxies[id] && !world.fleet[id]:
+			return routingDocument{}, policyError(fmt.Sprintf("nodes[%d]", i), "unknown_node")
+		case member[id] != "":
+			return routingDocument{}, policyError(fmt.Sprintf("nodes[%d]", i), "node_grouped")
+		case placed[id]:
+			return routingDocument{}, policyError(fmt.Sprintf("nodes[%d]", i), "duplicate_node")
+		}
+		placed[id] = true
+	}
 	r := newRouter(routingDocument{Groups: document.Groups}, world)
 	place := func(target, unit, path string) error {
 		switch {
 		case unit == UnitClient && !r.clientTarget(target):
 			return policyError(path, "entry_required")
-		case target == TargetDirect || target == TargetReject:
+		case unit != UnitClient && slices.ContainsFunc(r.members(target), func(id string) bool { return world.entries[id] != "" }):
+			// A peer must use the receiver's dedicated network listener.
+			return policyError(path, "unknown_target")
+		case builtinTarget(target):
 			return nil
 		case target == unit:
 			return policyError(path, "self_target")
 		case ids[target]:
 			return nil
-		case world.fleet[target] || world.imported[target]:
+		case world.fleet[target] || world.proxies[target]:
 			if _, grouped := member[target]; grouped {
 				return policyError(path, "node_grouped")
 			}
@@ -409,11 +434,11 @@ func (document routingDocument) resolve(world routingWorld, updatedAt time.Time)
 	for _, group := range document.Groups {
 		known := world.fleet
 		if group.Kind == GroupImported {
-			known = world.imported
+			known = world.proxies
 		}
 		members := []string{}
 		for _, id := range group.Members {
-			if known[id] {
+			if known[id] || builtinTarget(id) {
 				members = append(members, id)
 			}
 		}
@@ -426,8 +451,13 @@ func (document routingDocument) resolve(world routingWorld, updatedAt time.Time)
 	}
 	r := newRouter(routingDocument{Groups: routing.Groups}, world)
 	present := func(target string) bool {
-		return target == TargetDirect || target == TargetReject || groups[target] ||
-			(world.fleet[target] || world.imported[target]) && r.member[target] == ""
+		return builtinTarget(target) || groups[target] ||
+			(world.fleet[target] || world.proxies[target]) && r.member[target] == ""
+	}
+	for _, id := range document.Nodes {
+		if present(id) {
+			routing.Nodes = append(routing.Nodes, id)
+		}
 	}
 	client := RoutingTable{Unit: UnitClient, Lines: []RoutingLine{}, Rest: TargetDirect}
 	for _, table := range document.Tables {
@@ -469,5 +499,5 @@ func (document routingDocument) resolve(world routingWorld, updatedAt time.Time)
 }
 
 func (routing Routing) document() routingDocument {
-	return routingDocument{Groups: routing.Groups, Tables: routing.Tables}
+	return routingDocument{Nodes: routing.Nodes, Groups: routing.Groups, Tables: routing.Tables}
 }

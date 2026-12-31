@@ -23,6 +23,11 @@ const remoteExit = {
   origin: { kind: 'source', source_id: 'sub_1' }, updated_at: '2026-12-01T00:00:00Z',
 } as const;
 
+const inbound = {
+  ...remoteExit, display_name: `${testNode.name} · East`, origin_name: 'East',
+  origin: { kind: 'inbound' as const, node_id: testNode.id, node_name: testNode.name, inbound_tag: 'East' },
+};
+
 const withoutFleet = {
   getFleetStatus: async () => ({ items: [] }),
   getNetwork: async () => ({ ...testNetwork, eligible_nodes: [], client_entries: [] }),
@@ -197,6 +202,69 @@ describe('network page', () => {
     expect(screen.getByRole('group', { name: 'Users and nodes on the map' })).toBeVisible();
   });
 
+  it('places one manual inbound independently of the relay and keeps one location for the host', async () => {
+    const user = userEvent.setup();
+    const version = '2026-12-01T00:00:00Z';
+    const items = ['East', 'West'].map(name => ({
+      id: `sn_${name}`, display_name: name, origin_name: name, protocol: 'vless', updated_at: version,
+      origin: { kind: 'inbound' as const, node_id: testNode.id, node_name: testNode.name, inbound_tag: name },
+    }));
+    const client = createMockApiClient({
+      getRouting: async () => ({ groups: [], tables: [], nodes: [testNode.id], updated_at: version }),
+      listSubscriptionNodes: async () => ({ items, node_publications: [], diagnostics: [] }),
+      getNetworkPlaces: async () => ({
+        geo: {}, nodes: [{ node_id: testNode.id, place: { city: { en: 'Tokyo' }, latitude: 35, longitude: 139 } }], users: [],
+      }),
+    });
+    render(
+      <TestRouter initialEntries={['/network#network-topology']}>
+        <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
+      </TestRouter>,
+    );
+    const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    expect(library.getByRole('button', { name: `Locate ${testNode.name}` })).toBeVisible();
+    expect(library.queryByRole('button', { name: `Add ${testNode.name} to canvas` })).not.toBeInTheDocument();
+    const search = library.getByRole('searchbox');
+    const available = within(library.getByRole('heading', { name: 'Available' }).closest('section')!);
+    await user.click(await available.findByRole('button', { name: `Collapse ${testNode.name} inbounds` }));
+    expect(library.queryByRole('button', { name: 'Add East to canvas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    await user.type(search, 'east');
+    expect(library.getByText(testNode.name)).toBeVisible();
+    expect(library.queryByRole('button', { name: 'Add West to canvas' })).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(library.getByRole('button', { name: 'Add East to canvas' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(library.getByRole('button', { name: 'Locate East' })).toBeVisible();
+    const details = within(screen.getByRole('complementary', { name: 'East' }));
+    expect(details.getByText('Standalone node')).toBeVisible();
+    expect(details.getByText('Not configured')).toBeVisible();
+    await user.clear(search);
+    await user.click(library.getByRole('button', { name: `Expand ${testNode.name} inbounds` }));
+    expect(library.getByRole('button', { name: 'Add West to canvas' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Redo' }));
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith({
+      nodes: [testNode.id, 'sn_East'], groups: [], tables: [],
+    }, version));
+    await user.click(library.getByRole('button', { name: 'Locate East' }));
+    const entry = await screen.findByRole('complementary', { name: 'East' });
+    expect(within(entry).getByRole('link')).toHaveAttribute('href', `/nodes/${testNode.id}/configuration?inbound=East`);
+    await user.click(screen.getByRole('tab', { name: 'Map' }));
+    const panel = await screen.findByRole('complementary', { name: testNode.name });
+    expect(panel).toHaveTextContent('East');
+    expect(panel).toHaveTextContent('West');
+    expect(screen.queryByRole('button', { name: /^East, Tokyo/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Topology' }));
+    await user.click(screen.getByRole('button', { name: 'Remove East from canvas' }));
+    await user.click(screen.getByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(client.saveRouting).toHaveBeenLastCalledWith({
+      nodes: [testNode.id], groups: [], tables: [],
+    }, expect.any(String)));
+  });
+
   it('routes a rule set from a manually placed client to an imported exit without a managed node', async () => {
     const user = userEvent.setup();
     const version = '2026-12-01T00:00:00Z';
@@ -230,7 +298,6 @@ describe('network page', () => {
     await user.click(canvas.getByRole('button', { name: 'Connect from Client' }));
     fireEvent.click(canvas.getByRole('button', { name: /^Remote exit/ }));
     const rule = await screen.findByRole('menuitem', { name: /^Streaming/ });
-    expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
     await user.click(rule);
     expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
@@ -258,6 +325,7 @@ describe('network page', () => {
     expect(await screen.findByRole('button', { name: 'Saving' })).toBeDisabled();
     expect(client.saveRouting).toHaveBeenCalledWith({
       groups: [],
+      nodes: ['sn_exit'],
       tables: [{ unit: 'client', lines: [{ sets: ['rule_set_streaming'], target: 'sn_exit' }], rest: 'direct' }],
     }, version);
     pending.resolve();
@@ -411,7 +479,10 @@ describe('network page', () => {
     );
     const canvas = within(await screen.findByRole('group', { name: 'Nodes in the network' }));
     const pending = await canvas.findByRole('button', { name: `${testNode.name}, Inbound temporarily unavailable` });
-    fireEvent.click(pending);
+    const library = within(screen.getByRole('region', { name: 'Node library' }));
+    expect(library.getByRole('button', { name: 'Locate sn_gone' })).toBeVisible();
+    expect(library.queryByRole('button', { name: 'Add sn_gone to canvas' })).not.toBeInTheDocument();
+    await user.click(library.getByRole('button', { name: `Locate ${testNode.name}` }));
     const details = await screen.findByRole('complementary', { name: testNode.name });
     expect(details).toHaveTextContent('Inbound temporarily unavailable');
     expect(within(details).queryByRole('button', { name: 'Add line' })).not.toBeInTheDocument();
@@ -426,6 +497,9 @@ describe('network page', () => {
     await clean();
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clean up' }));
     expect(missing()).not.toBeInTheDocument();
+    expect(library.queryByText('sn_gone')).not.toBeInTheDocument();
+    expect(library.getByRole('button', { name: `Locate ${testNode.name}` })).toBeVisible();
+    expect(library.queryByRole('button', { name: `Add ${testNode.name} to canvas` })).not.toBeInTheDocument();
     expect(pending).toBeVisible();
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
     expect(missing()).toBeVisible();
@@ -439,11 +513,16 @@ describe('network page', () => {
     }, version));
   });
 
-  it('lists matching managed nodes before imports and moves an added exit to On canvas', async () => {
+  it('lists matching hosts before imports and moves keyboard focus with an exit to On canvas', async () => {
     const user = userEvent.setup();
-    const imported = { ...remoteExit, display_name: `A-${testNode.name}` };
+    const imported = {
+      ...remoteExit, display_name: `A-${testNode.name}`, origin: { ...remoteExit.origin, source_name: 'Provider A' },
+    };
+    const other = {
+      ...remoteExit, id: 'sn_other', origin: { ...remoteExit.origin, source_id: 'sub_2', source_name: 'Provider B' },
+    };
     const client = createMockApiClient({
-      listSubscriptionNodes: async () => ({ items: [imported], node_publications: [], diagnostics: [] }),
+      listSubscriptionNodes: async () => ({ items: [imported, other], node_publications: [], diagnostics: [] }),
     });
     render(
       <TestRouter initialEntries={['/network#network-topology']}>
@@ -453,25 +532,45 @@ describe('network page', () => {
     const library = within(await screen.findByRole('region', { name: 'Node library' }));
     const section = (name: string) => within(library.getByRole('heading', { name }).closest('section')!);
     const addExit = `Add ${imported.display_name} to canvas`;
+    await user.click(await library.findByText('Provider A'));
+    expect(library.queryByRole('button', { name: addExit })).not.toBeInTheDocument();
+    await user.click(library.getByText(other.display_name));
+    expect(library.getByRole('button', { name: `Add ${other.display_name} to canvas` })).toBeVisible();
     await user.type(library.getByRole('searchbox'), testNode.name);
-    await section('Available').findByRole('button', { name: addExit });
+    const exit = section('Available').getByRole('button', { name: addExit });
+    expect(library.getByText('Provider A')).toBeVisible();
+    expect(library.queryByText('Provider B')).not.toBeInTheDocument();
     await user.keyboard('{ArrowDown}');
-    expect(section('Available').getByRole('button', { name: `Add ${testNode.name} to canvas` })).toHaveFocus();
-    await user.keyboard('{ArrowDown}{Enter}');
-    expect(section('On canvas').getByRole('button', { name: `Locate ${imported.display_name}` })).toHaveFocus();
-    await user.click(screen.getByRole('button', { name: `Remove ${imported.display_name} from canvas` }));
+    const addHost = `Add ${testNode.name} to canvas`;
+    expect(library.getByRole('button', { name: addHost })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(exit).toHaveFocus();
+    await user.keyboard('{Enter}');
+    const locate = `Locate ${imported.display_name}`;
+    expect(section('On canvas').getByRole('button', { name: locate })).toHaveFocus();
+    expect(section('Available').queryByRole('button', { name: addExit })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove from canvas' }));
+    expect(library.queryByRole('button', { name: locate })).not.toBeInTheDocument();
     expect(section('Available').getByRole('button', { name: addExit })).toBeVisible();
+    await user.clear(library.getByRole('searchbox'));
+    expect(library.getByRole('button', { name: 'Expand Provider A nodes' })).toBeVisible();
   });
 
-  it('keeps the library filter and locates a placed node after reopening the library', async () => {
+  it('folds a host without placing it and keeps the filter when reopening the library', async () => {
     const user = userEvent.setup();
-    const client = createMockApiClient();
+    const client = createMockApiClient({
+      listSubscriptionNodes: async () => ({ items: [inbound], node_publications: [], diagnostics: [] }),
+    });
     render(
       <TestRouter initialEntries={['/network#network-topology']}>
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
       </TestRouter>,
     );
     const library = within(await screen.findByRole('region', { name: 'Node library' }));
+    await library.findByText('East');
+    await user.click(library.getByText(testNode.name));
+    expect(library.queryByText('East')).not.toBeInTheDocument();
+    expect(library.getByRole('button', { name: `Add ${testNode.name} to canvas` })).toBeVisible();
     const search = library.getByRole('searchbox');
     await user.type(search, 'no-such-node');
     expect(library.getByText('No matching nodes')).toBeVisible();
@@ -485,7 +584,7 @@ describe('network page', () => {
     expect(await screen.findByRole('complementary')).toHaveTextContent(testNode.name);
   });
 
-  it('keeps an empty group created in the library in the draft until it has members', async () => {
+  it('requires members before saving a new group and lets it mix built-ins with a node', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();
     render(
@@ -497,17 +596,28 @@ describe('network page', () => {
     const group = await screen.findByRole('complementary', { name: 'Group 1' });
     await user.click(screen.getByRole('button', { name: 'Apply changes' }));
     expect(client.saveRouting).not.toHaveBeenCalled();
-    await user.click(within(group).getByRole('button', { name: 'Add member' }));
-    await user.click(await screen.findByRole('menuitem', { name: new RegExp(`^${testNode.name}`) }));
+    for (const name of ['Direct', 'Reject', new RegExp(`^${testNode.name}`)]) {
+      await user.click(within(group).getByRole('button', { name: 'Add member' }));
+      await user.click(await screen.findByRole('menuitem', { name }));
+    }
+    // Start on the member name, away from the leading icon or the remove action.
+    const row = within(group).getByRole('button', { name: 'Reorder Reject' });
+    Object.defineProperty(row.parentElement!, 'offsetHeight', { value: 32 });
+    fireEvent.pointerDown(within(row).getByText('Reject'), { clientY: 48, button: 0 });
+    fireEvent.pointerMove(window, { clientY: 80 });
+    fireEvent.pointerUp(window, { clientY: 80 });
+    await user.click(within(group).getByRole('button', { name: 'Remove Direct from the group' }));
+    expect(screen.getByRole('button', { name: 'Remove Direct from canvas' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Apply changes' }));
     await waitFor(() => expect(client.saveRouting).toHaveBeenCalledWith(expect.objectContaining({
-      groups: [expect.objectContaining({ kind: 'fleet', members: [testNode.id] })],
+      groups: [expect.objectContaining({ kind: 'fleet', mode: 'select', members: [testNode.id, 'reject'] })],
     }), expect.any(String)));
   });
 
   it('folds group members independently of opening the routing panel', async () => {
     const user = userEvent.setup();
     const client = createMockApiClient({
+      listSubscriptionNodes: async () => ({ items: [inbound], node_publications: [], diagnostics: [] }),
       getRouting: async () => ({
         groups: [{ id: 'group_far', kind: 'fleet', members: [testNode.id], mode: 'urltest', name: 'Far' }],
         tables: [{ lines: [], rest: 'group_far', unit: 'client' }],
@@ -519,15 +629,28 @@ describe('network page', () => {
         <ThemeProvider><ApiClientProvider client={client}><NetworkPage /></ApiClientProvider></ThemeProvider>
       </TestRouter>,
     );
-    const fold = await screen.findByRole('button', { name: 'Collapse Far members' });
-    expect(screen.getByText(testNode.name)).toBeVisible();
+    const canvas = within(await screen.findByRole('group', { name: 'Nodes in the network' }));
+    const fold = await canvas.findByRole('button', { name: 'Collapse Far members' });
+    const library = within(screen.getByRole('region', { name: 'Node library' }));
+    const search = library.getByRole('searchbox');
+    await user.type(search, testNode.name);
+    expect(library.getByRole('button', { name: 'Locate Far' })).toBeVisible();
+    expect(library.getByText(/Fastest/)).toBeVisible();
+    expect(library.queryByRole('button', { name: /Far members$/ })).not.toBeInTheDocument();
+    await user.clear(search);
+    expect(canvas.getByText(testNode.name)).toBeVisible();
     await user.click(fold);
-    expect(screen.queryByText(testNode.name)).not.toBeInTheDocument();
+    expect(canvas.queryByText(testNode.name)).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     await user.keyboard('{Enter}');
-    expect(screen.getByText(testNode.name)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /^Far,/ }));
+    expect(canvas.getByText(testNode.name)).toBeVisible();
+    fireEvent.click(canvas.getByRole('button', { name: /^Far,/ }));
     expect(await screen.findByRole('complementary')).toBeVisible();
+    // Only the host belongs to Far. Its entry can still be placed independently.
+    expect(library.queryByRole('button', { name: `Add ${testNode.name} to canvas` })).not.toBeInTheDocument();
+    await user.click(library.getByText('East'));
+    await user.click(library.getByRole('button', { name: `Add ${inbound.display_name} to canvas` }));
+    expect(library.getByRole('button', { name: `Locate ${inbound.display_name}` })).toBeVisible();
   });
 
   function renderSharedDestination(entry = '/network#network-topology') {

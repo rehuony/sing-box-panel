@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -35,7 +36,8 @@ type ProfileInput struct {
 	LANDirect bool      `json:"lan_direct"`
 	BlockSTUN bool      `json:"block_stun"`
 	Sets      []RuleSet `json:"sets"`
-	// Table is the client's table, and Groups the groups it may name.
+	// Nodes holds the canvas placements, independent of the client's table.
+	Nodes  []string       `json:"nodes,omitempty"`
 	Table  RoutingTable   `json:"table"`
 	Groups []RoutingGroup `json:"groups"`
 	// NodeNames names the fleet nodes: a client reaches one through a group
@@ -61,9 +63,8 @@ var defaultHealthCheck = struct {
 }{"https://www.gstatic.com/generate_204", 300, 50}
 
 // RenderProfile renders a subscription for a client from the pool, in pool
-// order. It publishes only the places the client's table sends traffic to:
-// a fleet node's inbounds, which hand the traffic on by the node's own table,
-// an imported node, or a group of either. It performs no I/O.
+// order. It publishes placed proxies and groups as well as the destinations
+// of the client's table. Only the table routes traffic. It performs no I/O.
 func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) (RenderResult, error) {
 	if format != RenderFormatSingBox && format != RenderFormatMihomo && format != RenderFormatLoon {
 		return RenderResult{}, policyError("client", "unsupported_client")
@@ -114,18 +115,23 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 	if format != RenderFormatSingBox {
 		exits[TargetDirect] = "DIRECT"
 	}
+	needsBlock := false
 	for _, place := range places {
 		members := []string{}
 		for _, id := range place.members {
-			if name := b.names[id]; name != "" {
+			if builtinTarget(id) {
+				members = append(members, exits[id])
+				needsBlock = needsBlock || id == TargetReject
+			} else if name := b.names[id]; name != "" {
 				members = append(members, name)
 			}
 		}
 		switch {
+		case len(members) == 1 && !strings.HasPrefix(place.target, groupIDPrefix):
+			// Only an implicit group of a node's inbounds may collapse.
+			exits[place.target] = members[0]
 		case place.group:
 			exits[place.target] = b.group(place.name, place.mode, members)
-		case len(members) == 1:
-			exits[place.target] = members[0]
 		default:
 			exits[place.target] = "REJECT"
 		}
@@ -157,6 +163,10 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 	case RenderFormatSingBox:
 		outbounds := append([]map[string]any{}, native...)
 		outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
+		if needsBlock {
+			// A selector needs a tagged outbound, unlike a reject rule.
+			outbounds = append(outbounds, map[string]any{"type": "block", "tag": exits[TargetReject]})
+		}
 		outbounds = append(outbounds, b.groups...)
 		if final == "REJECT" {
 			b.rules = append(b.rules, map[string]any{"action": "reject"})
@@ -194,9 +204,8 @@ func RenderProfile(nodes []RenderNode, format RenderFormat, input ProfileInput) 
 		Diagnostics: diagnostics, PreviewDiagnostics: previewDiagnostics(diagnostics, append(append([]outbound{}, values...), skipped...)), carried: carried}, nil
 }
 
-// clientPlace is a place the client's table sends traffic to that the client
-// reaches through nodes: the pool nodes it publishes for it, and, when it is
-// a group, the name and kind of the group they form.
+// clientPlace records the published nodes and, when they form a group,
+// its name and mode.
 type clientPlace struct {
 	target  string
 	members []string
@@ -205,23 +214,20 @@ type clientPlace struct {
 	mode    string
 }
 
-// clientPlaces returns the places the client's table names, in the order it
-// names them. A fleet node is the inbounds it publishes: a fastest-first
-// group named after the node when it publishes several. A group holds its
-// members' nodes in its own mode.
+// clientPlaces puts routed destinations first, preserving their names and
+// order. A direct route to a fleet node still reaches all its inbounds.
+// Placing a fleet node or fleet group alone publishes none of them.
 func clientPlaces(nodes []RenderNode, input ProfileInput) []clientPlace {
 	inbounds := map[string][]string{}
-	imported := map[string]bool{}
+	pool := map[string]bool{}
 	for _, node := range nodes {
-		switch {
-		case node.FleetNodeID != "" && publishableOutbound(node.Protocol):
+		pool[node.ID] = true
+		if node.FleetNodeID != "" && publishableOutbound(node.Protocol) {
 			inbounds[node.FleetNodeID] = append(inbounds[node.FleetNodeID], node.ID)
-		case node.SourceID != "":
-			imported[node.ID] = true
 		}
 	}
 	reach := func(id string) []string {
-		if imported[id] {
+		if pool[id] || builtinTarget(id) {
 			return []string{id}
 		}
 		return inbounds[id]
@@ -230,9 +236,25 @@ func clientPlaces(nodes []RenderNode, input ProfileInput) []clientPlace {
 	for _, group := range input.Groups {
 		groups[group.ID] = group
 	}
+	targets := input.Table.targets()
+	routed := make(map[string]bool, len(targets))
+	for _, id := range targets {
+		routed[id] = true
+	}
+	for _, id := range input.Nodes {
+		group, grouped := groups[id]
+		if routed[id] || !grouped && !pool[id] {
+			continue
+		}
+		// A fleet group may retain only built-ins after its last host leaves.
+		if group.Kind == GroupFleet && slices.ContainsFunc(group.Members, func(member string) bool { return !builtinTarget(member) }) {
+			continue
+		}
+		targets = append(targets, id)
+	}
 	places := []clientPlace{}
-	for _, target := range input.Table.targets() {
-		if target == TargetDirect || target == TargetReject {
+	for _, target := range targets {
+		if builtinTarget(target) {
 			continue
 		}
 		place := clientPlace{target: target}
@@ -269,6 +291,9 @@ func clientPublished(nodes []RenderNode, places []clientPlace) map[string]bool {
 	}
 	for _, place := range places {
 		for _, id := range place.members {
+			if builtinTarget(id) {
+				continue
+			}
 			for id != "" && !published[id] {
 				published[id] = true
 				node := byID[id]
@@ -459,17 +484,11 @@ func clientName(name, fallback string) string {
 	return name
 }
 
-// group emits a group of the members that the output carries and returns
-// its name, the only member's name when it has one, or REJECT when it has
-// none.
+// group emits a group of the members the output carries and returns its
+// name, or REJECT when none survived conversion.
 func (b *profileBuilder) group(name, kind string, members []string) string {
-	switch len(members) {
-	case 0:
+	if len(members) == 0 {
 		return "REJECT"
-	case 1:
-		if kind != "select" {
-			return members[0]
-		}
 	}
 	var result map[string]any
 	if b.format == RenderFormatSingBox {

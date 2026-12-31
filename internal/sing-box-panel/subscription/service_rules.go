@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rehuony/sing-box-panel/internal/database"
@@ -131,18 +132,7 @@ func (application *Service) RefreshRuleLists(ctx context.Context, sources []stri
 			return nil, policyError(fmt.Sprintf("sources[%d]", index), "unknown_list")
 		}
 	}
-	results := make(chan error, len(sources))
-	for _, source := range sources {
-		go func() {
-			err := application.refreshRuleList(ctx, source)
-			application.telemetry.RecordOperation(ctx, "rules.refresh", "Rule list download", err, telemetry.OperationLogContext{})
-			results <- err
-		}()
-	}
-	for range sources {
-		<-results
-	}
-	if err := ctx.Err(); err != nil {
+	if err := application.downloadRuleLists(ctx, sources); err != nil {
 		return nil, err
 	}
 	rules, err := application.Rules(ctx)
@@ -173,14 +163,32 @@ func (application *Service) RefreshDueRuleLists(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, list := range due {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		err := application.refreshRuleList(ctx, list.Source)
-		application.telemetry.RecordOperation(ctx, "rules.refresh", "Rule list download", err, telemetry.OperationLogContext{})
+	sources := make([]string, len(due))
+	for i, list := range due {
+		sources[i] = list.Source
 	}
-	return nil
+	return application.downloadRuleLists(ctx, sources)
+}
+
+// Hold each slot through parsing and storage so large lists cannot pile up
+// waiting for policy validation.
+func (application *Service) downloadRuleLists(ctx context.Context, sources []string) error {
+	var downloads sync.WaitGroup
+	for _, source := range sources {
+		select {
+		case application.refreshSlots <- struct{}{}:
+		case <-ctx.Done():
+			downloads.Wait()
+			return ctx.Err()
+		}
+		downloads.Go(func() {
+			defer func() { <-application.refreshSlots }()
+			err := application.refreshRuleList(ctx, source)
+			application.telemetry.RecordOperation(ctx, "rules.refresh", "Rule list download", err, telemetry.OperationLogContext{})
+		})
+	}
+	downloads.Wait()
+	return ctx.Err()
 }
 
 func (application *Service) refreshRuleList(ctx context.Context, source string) error {
@@ -210,15 +218,8 @@ func (application *Service) refreshRuleList(ctx context.Context, source string) 
 	return err
 }
 
-// fetchRuleList downloads a list under the panel's source network policy,
-// at most three downloads at a time.
+// fetchRuleList downloads a list under the panel's source network policy.
 func (application *Service) fetchRuleList(ctx context.Context, url string) ([]byte, error) {
-	select {
-	case application.refreshSlots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-application.refreshSlots }()
 	effective, err := application.settings.EffectiveSettings(ctx)
 	if err != nil {
 		return nil, err

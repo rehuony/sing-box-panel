@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,95 @@ import (
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/telemetry"
 	"github.com/rehuony/sing-box-panel/internal/sing-box-panel/testutil"
 )
+
+func TestCanvasPublishesOnlyPlacedProxiesWithoutRouting(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	host := testutil.PublishNode(t, db, "edge", `{"inbounds":[
+		{"type":"socks","tag":"one","listen":"::","listen_port":1080},
+		{"type":"socks","tag":"two","listen":"::","listen_port":1081},
+		{"type":"socks","tag":"private","listen":"::","listen_port":1082}]}`, "edge.example", "")
+	if _, err := db.SaveNodeSettings(ctx, host, 2, store.NodeSettings{
+		PublicHost: "edge.example", Traffic: store.NodeTrafficSettings{QuotaGiB: new(int64(5)), PeriodMonths: 1, ResetDay: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	createFileSource(t, app, "import", "socks5://imported.example:1080#Exit\nsocks5://single.example:1080#Single\nsocks5://unused.example:1080#Unused")
+	_, pool := poolSummary(t, app)
+	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := RoutingGroup{ID: "group_choice", Name: "Choice", Kind: GroupImported, Mode: GroupSelect,
+		Members: []string{pool["edge · one"].ID, pool["Exit"].ID}}
+	initial, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := SaveRoutingRequest{ExpectedUpdatedAt: initial.UpdatedAt, Groups: []RoutingGroup{group},
+		Nodes: []string{host, group.ID, pool["edge · two"].ID, pool["Single"].ID}}
+	if _, err := app.SaveRouting(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	current, err := app.Routing(ctx)
+	if err != nil || !slices.Equal(current.Nodes, request.Nodes) || current.Tables[0].Rest != TargetDirect {
+		t.Fatalf("reloaded routing = %+v, %v", current, err)
+	}
+	for client, final := range map[store.SubscriptionFormat]string{
+		"sing-box": `"final": "direct"`, "mihomo": "MATCH,DIRECT", "loon": "FINAL,DIRECT",
+	} {
+		preview, err := app.PreviewSubscription(ctx, client, "https://panel.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		download, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: string(client), Origin: "https://panel.example"})
+		if err != nil || string(download.Body) != preview.Content || download.NodeCount != 4 {
+			t.Fatalf("%s: preview %d, download %d, %v", client, preview.NodeCount, download.NodeCount, err)
+		}
+		if download.Traffic.TotalBytes != 5<<30 {
+			t.Errorf("%s: two inbounds share one host quota, got %d", client, download.Traffic.TotalBytes)
+		}
+		for _, want := range []string{"edge · one", "edge · two", "imported.example", "single.example", "Choice", final} {
+			if !strings.Contains(preview.Content, want) {
+				t.Errorf("%s missing %q", client, want)
+			}
+		}
+		if strings.Contains(preview.Content, "edge · private") || strings.Contains(preview.Content, "unused.example") {
+			t.Errorf("%s exposed an unplaced node", client)
+		}
+	}
+	// Removing the cards alone leaves the library and routing intact.
+	request.ExpectedUpdatedAt, request.Nodes = current.UpdatedAt, []string{host}
+	if _, err := app.SaveRouting(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := app.PreviewSubscription(ctx, "sing-box", "https://panel.example")
+	if err != nil || removed.NodeCount != 0 || strings.Contains(removed.Content, "Choice") {
+		t.Fatalf("removed proxies still published: %d, %v", removed.NodeCount, err)
+	}
+}
+
+func TestPlacedBuiltinGroupNeedsNoProxy(t *testing.T) {
+	ctx := t.Context()
+	_, app := newPoolTestApplication(t)
+	key, err := app.CreateSubscriptionToken(ctx, CreateSubscriptionTokenRequest{Label: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := RoutingGroup{ID: "group_policy", Name: "Policy", Kind: GroupFleet, Mode: GroupSelect, Members: []string{TargetDirect, TargetReject}}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: current.UpdatedAt,
+		Nodes: []string{group.ID}, Groups: []RoutingGroup{group}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := app.PublicSubscription(ctx, PublicSubscriptionRequest{Token: key.Token, Client: "loon"})
+	if err != nil || result.NodeCount != 0 || !strings.Contains(string(result.Body), "Policy = select,DIRECT,REJECT") {
+		t.Fatalf("pure policy group: %s, %v", result.Body, err)
+	}
+}
 
 func TestPublicSubscriptionTrafficSumsEveryNodesOwnPeriod(t *testing.T) {
 	ctx := t.Context()

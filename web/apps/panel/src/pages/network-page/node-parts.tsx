@@ -11,6 +11,7 @@ import type { NetNode } from './network-model';
 import { StateMark } from './map-mark';
 import { toneText } from './panel-text';
 import { placeOf } from './network-model';
+import { ProxyIcon } from './routing-icons';
 import { useNodeState } from './use-node-state';
 import { CarrierDetail, Detail, Details, PanelHead } from './panel-parts';
 
@@ -21,7 +22,7 @@ export function NodeHead({ node, onClose }: { node: NetNode; onClose: () => void
   return (
     <PanelHead
       address={node.address}
-      mark={<StateMark tone={tone} />}
+      mark={node.imported ? <ProxyIcon manual={false} /> : <StateMark tone={tone} />}
       onClose={onClose}
       open={node.imported ? undefined : nodeWindowPath(node.id, 'overview')}
       place={node.place ? placeOf(node.place, i18n.language) : null}

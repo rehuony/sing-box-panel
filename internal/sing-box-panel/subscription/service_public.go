@@ -227,8 +227,8 @@ func (application *Service) renderState(ctx context.Context, state store.PublicS
 		return RenderResult{}, nil, err
 	}
 	// Even after losing the last exit, clients must receive its replacement
-	// reject rule. An unconfigured panel still has no subscription to deliver.
-	if state.TokenID != "" && len(state.Pool) == 0 && !slices.Contains(input.Table.targets(), TargetReject) {
+	// reject rule. A group of built-in actions needs no pool nodes either.
+	if state.TokenID != "" && len(state.Pool) == 0 && !slices.Contains(input.Table.targets(), TargetReject) && len(clientPlaces(nil, input)) == 0 {
 		return RenderResult{}, nil, store.ErrNoAppliedBundle
 	}
 	format := RenderFormat(client)
@@ -271,7 +271,7 @@ func profileInput(state store.PublicSubscriptionState, ruleBase string) (Profile
 	}
 	return ProfileInput{
 		DirectDNS: state.Profile.DirectDNS, LANDirect: state.Profile.LANDirect, BlockSTUN: state.Profile.BlockSTUN,
-		Sets: rules.Sets, Table: routing.Tables[0], Groups: routing.Groups, NodeNames: names, RuleBase: ruleBase,
+		Sets: rules.Sets, Nodes: routing.Nodes, Table: routing.Tables[0], Groups: routing.Groups, NodeNames: names, RuleBase: ruleBase,
 	}, nil
 }
 

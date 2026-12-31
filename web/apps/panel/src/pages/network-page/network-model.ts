@@ -15,7 +15,7 @@ import type {
 
 import type { Plan, RoutingGraph, Walk } from './routing-graph';
 
-import { CLIENT, DIRECT, REJECT, stubOf } from './routing-graph';
+import { CLIENT, DIRECT, isEnd, REJECT, stubOf } from './routing-graph';
 
 /** A fleet node, or an imported node of the pool. */
 export interface NetNode {
@@ -83,6 +83,8 @@ export interface NetModel {
   users: NetUser[];
   sets: Map<string, RuleSet>;
   nodes: Map<string, NetNode>;
+  /** Manual proxy entries share their host's one location and live readings. */
+  inbounds: Map<string, SubscriptionNode>;
 }
 
 export function syncError(state: Network['pending'][string]) {
@@ -112,9 +114,10 @@ export const SITE = 'site';
 export const linkKey = (from: string, to: string) => `${from}>${to}`;
 
 /** The nodes a routing names: what a unit or target stands for, a group its members. */
-function nodesOf(routing: Plan | undefined, id: string): string[] {
+function nodesOf(routing: Plan | undefined, id: string, model?: NetModel): string[] {
   const group = routing?.groups.find(each => each.id === id);
-  return group ? group.members : [id];
+  const members = (group?.members ?? [id]).filter(member => !isEnd(member));
+  return model ? members.map(member => model.inbounds.get(member)?.origin.node_id ?? member) : members;
 }
 
 /** The nodes traffic from the clients reaches, as the saved routing sends it. */
@@ -131,6 +134,9 @@ function reached(routing: Routing | undefined): Set<string> {
       for (const id of nodesOf(routing, target)) seen.add(id);
       stack.push(target);
     }
+  }
+  for (const id of routing?.nodes ?? []) {
+    for (const member of nodesOf(routing, id)) seen.add(member);
   }
   return seen;
 }
@@ -149,12 +155,12 @@ export function linksByLine(graph: RoutingGraph, links: readonly NetLink[]) {
 
 /** Expand both ends like the panel's network tables. Clients have no measured hop. */
 export function projectRouting(graph: RoutingGraph) {
-  const targets = new Set<string>();
+  const targets = new Set(graph.plan.nodes?.flatMap(id => nodesOf(graph.plan, id)));
   const links: { from: string; to: string }[] = [];
   for (const line of graph.allLines()) {
     if (line.target === DIRECT || line.target === REJECT) continue;
     for (const to of graph.group(line.target)?.members ?? [line.target]) {
-      if (graph.catalog.issues?.has(to)) continue;
+      if (isEnd(to) || graph.catalog.issues?.has(to)) continue;
       targets.add(to);
       if (line.unit === CLIENT) continue;
       for (const from of graph.group(line.unit)?.members ?? [line.unit]) {
@@ -189,9 +195,13 @@ export function buildModel({ fleet, network, places, pool, preview, probes, rout
       online: status.node.state === 'online', place: where?.place, status,
     });
   }
-  // Imported nodes the routing uses stand on the map; the others only in the topology's library.
+  const inbounds = new Map<string, SubscriptionNode>();
   for (const each of pool ?? []) {
-    if (each.origin.kind !== 'source' || !used.has(each.id)) continue;
+    if (each.origin.kind === 'inbound') {
+      inbounds.set(each.id, each);
+      continue;
+    }
+    if (!used.has(each.id)) continue;
     const where = placed.get(each.id);
     nodes.set(each.id, {
       address: where?.address, id: each.id, imported: true, name: each.display_name, online: true,
@@ -240,7 +250,7 @@ export function buildModel({ fleet, network, places, pool, preview, probes, rout
     if (key) users.push({ address: each.address, id: userID(key.id), key, place: each.place });
   }
   return {
-    links: [...links.values()], nodes, order: [...nodes.keys()], users,
+    inbounds, links: [...links.values()], nodes, order: [...nodes.keys()], users,
     sets: new Map((sets ?? []).map(each => [each.id, each])),
   };
 }
@@ -283,8 +293,8 @@ function traceScene(model: NetModel, routing: Plan | undefined, trace: NetworkTr
   const scene: Scene = { links: new Set(), places: new Set() };
   const last = trace.steps.at(-1);
   for (const step of trace.steps) {
-    const from = step.unit === CLIENT ? [] : nodesOf(routing, step.unit);
-    const to = step.target === DIRECT || step.target === REJECT ? [] : nodesOf(routing, step.target);
+    const from = step.unit === CLIENT ? [] : nodesOf(routing, step.unit, model);
+    const to = nodesOf(routing, step.target, model);
     for (const id of [...from, ...to]) {
       if (model.nodes.has(id)) scene.places.add(id);
     }
@@ -295,8 +305,8 @@ function traceScene(model: NetModel, routing: Plan | undefined, trace: NetworkTr
     }
   }
   if (trace.place && last && last.target !== REJECT) {
-    let exits = nodesOf(routing, last.target);
-    if (last.target === DIRECT) exits = last.unit === CLIENT ? [] : nodesOf(routing, last.unit);
+    let exits = nodesOf(routing, last.target, model);
+    if (last.target === DIRECT) exits = last.unit === CLIENT ? [] : nodesOf(routing, last.unit, model);
     for (const exit of exits) {
       if (!model.nodes.has(exit)) continue;
       scene.places.add(SITE);
@@ -328,13 +338,13 @@ export function sceneOf(model: NetModel, routing: Plan | undefined, focus: Focus
   if (!focus || focus.kind === 'user') return null;
   if (focus.kind === 'selection') {
     if (focus.pick.kind === 'node') {
-      const members = nodesOf(routing, focus.pick.id).filter(id => model.nodes.has(id));
+      const members = nodesOf(routing, focus.pick.id, model).filter(id => model.nodes.has(id));
       const scene = sceneAround(model, new Set(members));
       return members.some(id => model.nodes.get(id)?.place) || scene.links.size ? scene : null;
     }
     const [unit, target] = focus.pick.key.split('>') as [string, string];
-    const from = new Set(nodesOf(routing, unit));
-    const to = new Set(nodesOf(routing, target));
+    const from = new Set(nodesOf(routing, unit, model));
+    const to = new Set(nodesOf(routing, target, model));
     const places = [...from, ...to].filter(id => model.nodes.has(id));
     if (!places.some(id => model.nodes.get(id)?.place)) return null;
     return sceneWith(model.links.filter(link => from.has(link.from) && to.has(link.to)), places);
