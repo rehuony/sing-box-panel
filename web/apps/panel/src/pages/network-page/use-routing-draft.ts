@@ -38,7 +38,7 @@ function signatures(plan: Plan): Map<string, string> {
   return out;
 }
 
-/** Only routing or membership changes need applying. Local placement stays on the canvas. */
+/** Only routing and membership can affect a managed host's traffic. */
 function changedUnits(plan: Plan, saved: Plan): string[] {
   const a = signatures(plan);
   const b = signatures(saved);
@@ -71,7 +71,12 @@ export function useRoutingDraft(saved: Routing | undefined) {
   const previous = draft?.original;
   const plan = current?.plan;
   const changes = useMemo(() => plan && previous ? changedUnits(plan, previous) : [], [plan, previous]);
-  const dirty = changes.length > 0;
+  const dirty = useMemo(() => {
+    if (!plan || !previous) return false;
+    const nodes = new Set(plan.nodes);
+    const saved = previous.nodes ?? [];
+    return changes.length > 0 || saved.length !== nodes.size || saved.some(id => !nodes.has(id));
+  }, [changes, plan, previous]);
 
   // A local move must never turn a newer remote document into a draft.
   if (draft && initial && !dirty && draft.original !== initial.original) {
@@ -86,6 +91,7 @@ export function useRoutingDraft(saved: Routing | undefined) {
     onSuccess: (routing) => {
       cache.setQueryData(['routing'], routing);
       void cache.invalidateQueries({ queryKey: ['network'] });
+      void cache.invalidateQueries({ queryKey: ['preview'] });
       const original = tidyPlan(routing.unresolved ?? routing);
       setDraft(value => value && {
         base: routing.updated_at, original, redo: [], undo: [],

@@ -249,6 +249,41 @@ func TestNetworkRoutesByEachUnitsTable(t *testing.T) {
 	}
 }
 
+func TestNetworkGroupsShareLocalPoliciesWithoutCreatingLinks(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	entry := testutil.PublishNode(t, db, "entry", testutil.InboundDocument, "entry.example", "")
+	current, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := RoutingGroup{ID: "group_local", Name: "Local", Kind: GroupImported, Mode: GroupSelect, Members: []string{TargetReject, TargetDirect}}
+	for _, invalid := range []RoutingGroup{
+		{ID: local.ID, Name: local.Name, Kind: local.Kind, Mode: GroupURLTest, Members: local.Members},
+		{ID: local.ID, Name: local.Name, Kind: local.Kind, Mode: GroupSelect, Members: []string{TargetDirect, TargetDirect}},
+	} {
+		var policy *PolicyError
+		if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: current.UpdatedAt,
+			Groups: []RoutingGroup{invalid}}); !errors.As(err, &policy) || policy.Code != "invalid_members" {
+			t.Fatalf("invalid group %+v: %v", invalid, err)
+		}
+	}
+	fleet := RoutingGroup{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupURLTest, Members: []string{entry, TargetDirect}}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: current.UpdatedAt,
+		Groups: []RoutingGroup{fleet, local}, Tables: []RoutingTable{{Unit: UnitClient, Rest: fleet.ID}, {Unit: fleet.ID, Rest: local.ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	network, err := app.Network(ctx)
+	if err != nil || len(network.Links) != 0 || len(network.Inbounds) != 0 {
+		t.Fatalf("unexpected network: %+v, %v", network, err)
+	}
+	composed, err := app.ComposeNetwork(ctx, entry, []byte(`{"outbounds":[{"type":"direct","tag":"manual"}]}`))
+	if err != nil || !strings.Contains(string(composed), `"outbounds":["sbp:reject","sbp:direct"]`) ||
+		!strings.Contains(string(composed), `"tag":"sbp:reject","type":"block"`) || !strings.Contains(string(composed), `"tag":"sbp:direct","type":"direct"`) {
+		t.Fatalf("group on node: %s, %v", composed, err)
+	}
+}
+
 func TestNetworkPlacesKeepsTheNodesAddressAndLocationTogether(t *testing.T) {
 	ctx := t.Context()
 	db, app := newPoolTestApplication(t)
@@ -412,6 +447,44 @@ func TestOnlyClientEntriesRequirePublishedManualInbounds(t *testing.T) {
 	}
 }
 
+func TestManualInboundRoutesAtItsOwner(t *testing.T) {
+	ctx := t.Context()
+	db, app := newPoolTestApplication(t)
+	host := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "edge.example", "")
+	if err := app.SyncPool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, pool := poolSummary(t, app)
+	id := pool["edge · vless-in"].ID
+	current, err := app.Routing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only clients can dial a manual inbound, even through a group.
+	proxies := RoutingGroup{ID: "group_proxy", Name: "Proxy", Kind: GroupImported, Mode: GroupSelect, Members: []string{id}}
+	for _, request := range []SaveRoutingRequest{
+		{Tables: []RoutingTable{{Unit: host, Rest: id}}},
+		{Tables: []RoutingTable{{Unit: host, Rest: proxies.ID}}, Groups: []RoutingGroup{proxies}},
+	} {
+		request.ExpectedUpdatedAt = current.UpdatedAt
+		var policy *PolicyError
+		if _, err := app.SaveRouting(ctx, request); !errors.As(err, &policy) || policy.Code != "unknown_target" {
+			t.Fatalf("manual inbound used for peer traffic: %v", err)
+		}
+	}
+	group := RoutingGroup{ID: "group_entry", Name: "Entry", Kind: GroupFleet, Mode: GroupSelect, Members: []string{host}}
+	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: current.UpdatedAt,
+		Nodes: []string{id, group.ID}, Groups: []RoutingGroup{group},
+		Tables: []RoutingTable{{Unit: UnitClient, Rest: id}, {Unit: group.ID, Rest: TargetReject}}}); err != nil {
+		t.Fatal(err)
+	}
+	trace, err := app.TraceNetwork(ctx, "example.org")
+	want := []NetworkTraceStep{{Unit: UnitClient, Target: id}, {Unit: group.ID, Target: TargetReject}}
+	if err != nil || !slices.Equal(trace.Steps, want) {
+		t.Fatalf("manual inbound trace = %+v, %v", trace.Steps, err)
+	}
+}
+
 func TestManagedDefaultRejectsWhenTheExitDisappears(t *testing.T) {
 	ctx := t.Context()
 	db, app := newPoolTestApplication(t)
@@ -450,12 +523,17 @@ func TestRoutingCleanupProtectsAnUnavailableHost(t *testing.T) {
 	ctx := t.Context()
 	db, app := newPoolTestApplication(t)
 	id := testutil.PublishNode(t, db, "edge", testutil.InboundDocument, "edge.example", "")
+	if err := app.SyncPool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, pool := poolSummary(t, app)
+	entry := pool["edge · vless-in"].ID
 	version, err := app.Routing(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: version.UpdatedAt,
-		Tables: []RoutingTable{{Unit: UnitClient, Rest: id}}}); err != nil {
+		Nodes: []string{entry}, Tables: []RoutingTable{{Unit: UnitClient, Rest: id}}}); err != nil {
 		t.Fatal(err)
 	}
 	host := func(value string) {
@@ -473,11 +551,16 @@ func TestRoutingCleanupProtectsAnUnavailableHost(t *testing.T) {
 	host("")
 	view, err := app.Routing(ctx)
 	if err != nil || view.Tables[0].Rest != TargetReject || view.Unresolved == nil ||
-		!slices.Equal(view.Unresolved.Unavailable, []string{id}) || len(view.Unresolved.MissingNodes) != 0 {
+		!slices.Equal(view.Unresolved.Unavailable, []string{id, entry}) || len(view.Unresolved.MissingNodes) != 0 ||
+		len(view.Nodes) != 0 || !slices.Equal(view.Unresolved.Nodes, []string{entry}) {
 		t.Fatalf("temporary loss: %+v, %v", view, err)
 	}
+	preview, err := app.PreviewSubscription(ctx, "sing-box", "https://panel.example")
+	if err != nil || preview.NodeCount != 0 || strings.Contains(preview.Content, "edge.example") {
+		t.Fatalf("unavailable entry published: %d, %v", preview.NodeCount, err)
+	}
 	// Saving an unrelated edit must not turn a temporary failure into a permanent rejection.
-	saved, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: view.UpdatedAt, Tables: view.Unresolved.Tables})
+	saved, err := app.SaveRouting(ctx, SaveRoutingRequest{ExpectedUpdatedAt: view.UpdatedAt, Nodes: view.Unresolved.Nodes, Tables: view.Unresolved.Tables})
 	if err != nil || saved.Tables[0].Rest != TargetReject {
 		t.Fatalf("while unavailable: %+v, %v", saved, err)
 	}
@@ -487,7 +570,7 @@ func TestRoutingCleanupProtectsAnUnavailableHost(t *testing.T) {
 		t.Fatalf("stale cleanup: %v", err)
 	}
 	live, err := app.Routing(ctx)
-	if err != nil || live.Unresolved != nil || live.Tables[0].Rest != id {
+	if err != nil || live.Unresolved != nil || live.Tables[0].Rest != id || !slices.Equal(live.Nodes, []string{entry}) {
 		t.Fatalf("after recovery: %+v, %v", live, err)
 	}
 }
@@ -674,9 +757,10 @@ func TestLostClientEntryDoesNotEraseItsSavedRouteOrStopRelaying(t *testing.T) {
 		{Unit: "other", Rest: "entry"},
 		{Unit: "entry", Rest: TargetReject},
 	}}
-	world := newRoutingWorld(nil, []string{"entry", "other", "new"}, nil)
-	world.relayOnly["entry"] = true
-	world.relayOnly["new"] = true
+	world := routingWorld{
+		fleet:     map[string]bool{"entry": true, "other": true, "new": true},
+		relayOnly: map[string]bool{"entry": true, "new": true},
+	}
 	effective := previous.resolve(world, time.Now())
 	r := newRouter(effective.document(), world)
 	if r.table(UnitClient).Rest != TargetReject || r.table("other").Rest != "entry" || r.table("entry").Rest != TargetReject {

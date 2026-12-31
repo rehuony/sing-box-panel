@@ -14,6 +14,7 @@ import type { EntryRow, SetAnalysis } from '@/utils/rule-overlaps';
 import { OWN } from '@/utils/rule-overlaps';
 import { IconAction } from '@/components/icon-action';
 import { ruleSetIcon } from '@/constants/rule-set-icons';
+import { LoadingState } from '@/components/loading-state';
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
 import type { DraftSet } from './use-rules-draft';
@@ -21,6 +22,7 @@ import type { EntryCounts, EntryFilter } from './rule-entry-filter';
 
 import { LINE_KINDS } from './rule-lines';
 import { SourceIcon } from './rule-sources';
+import { listFailure } from './list-failure';
 import { entryKey } from './rule-entry-filter';
 import { RuleEntryEditor } from './rule-entry-editor';
 
@@ -284,14 +286,15 @@ function Overlaps({ onOverlap, others, row }: {
 
 /** Keep the active input mounted even when the virtual window scrolls past it. */
 export function EntryTable({
-  added, analysis, clearFilters, counts, filter, filteredCount, highlight, lines, loading, onEdit, onEditing, onLocate,
-  onFilter, onOverlap, onRemove, rows, sets, sourceName, sources,
+  added, analysis, clearFilters, counts, downloadError, filter, filteredCount, highlight, lines, loading,
+  onEdit, onEditing, onFilter, onLocate, onOverlap, onRemove, rows, sets, sourceName, sources,
 }: {
   added: ReadonlySet<string>;
   clearFilters: ReactNode;
   sources: readonly string[];
   onFilter: (filter: EntryFilter) => void;
   counts: EntryCounts;
+  downloadError?: string;
   analysis: SetAnalysis | null;
   filter: EntryFilter;
   filteredCount: string | null;
@@ -333,7 +336,8 @@ export function EntryTable({
   }
 
   let state: ReactNode = null;
-  if (!analysis || (loading && total === 0)) state = <SubscriptionContentState loading />;
+  if (!analysis || (loading && total === 0)) state = <LoadingState className='min-h-40 flex-1' fullScreen={false} label={t('rules.entries.loading')} />;
+  else if (!total && downloadError) state = <SubscriptionContentState kind='rules' title={t('rules.list.failed', { reason: listFailure(downloadError, t) })} />;
   else if (rows.length === 0) state = <SubscriptionContentState kind={total ? 'search' : 'rules'} title={t(total ? 'rules.entries.noMatch' : 'rules.entries.none')} />;
   return (
     <>

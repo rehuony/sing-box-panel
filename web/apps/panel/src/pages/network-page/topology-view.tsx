@@ -1,8 +1,8 @@
 import type { KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 
+import { X } from 'lucide-react';
 import { cn } from '@shared/lib/utils';
 import { createPortal } from 'react-dom';
-import { Network, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ReactFlowProvider } from '@xyflow/react';
 import { toast } from '@shared/components/ui/toast-manager';
@@ -11,7 +11,6 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react
 import type { Rules } from '@/api/api-client';
 
 import { IconAction } from '@/components/icon-action';
-import { RegionState } from '@/components/region-state';
 import { useCommandSession } from '@/stores/command-session.store';
 
 import type { CanvasMode } from './topology-tools';
@@ -34,7 +33,7 @@ import { useLineName, usePlaceName } from './topology-names';
 import { fly, land, mayLight, newLights } from './link-lights';
 import { CleanupDialog, TopologyTools } from './topology-tools';
 import { cleanWorkspace, deleteSelection, place } from './topology-workspace';
-import { CLIENT, DIRECT, newTerminalID, REJECT, requiredRest, stubOf } from './routing-graph';
+import { CLIENT, isEnd, memberID, newCardID, requiredRest, stubOf } from './routing-graph';
 import { arrange, HD, heightOf, keepPlaces, layoutSheet, lineCourses, MR, widthOf } from './topology-layout';
 
 function nodeFocus(lines: readonly Line[], id: string) {
@@ -66,7 +65,7 @@ export interface TopologyControls {
   zoomOut: () => void;
   createGroup: () => void;
   place: (id: string) => void;
-  startPlacement: (event: ReactPointerEvent<HTMLButtonElement>, value: string, onDrag: () => void) => void;
+  startPlacement: (event: ReactPointerEvent, value: string, onDrag: () => void) => void;
 }
 
 interface TopologyProps {
@@ -101,7 +100,7 @@ function WorkspaceView({
   const seenRef = useRef(new Map<string, string>());
   const eatClickRef = useRef(false);
   const workspace = draft.workspace!;
-  const { keep, kept } = workspace;
+  const { kept } = workspace;
   const [preview, setPreview] = useState<{
     id: string;
     x: number;
@@ -313,31 +312,34 @@ function WorkspaceView({
     if (stubOf(id)) return connectTerminal(id);
     onPick(pick?.kind === 'node' && pick.id === id ? null : { id, kind: 'node' });
   };
-  const libraryID = (value: string) => value === DIRECT || value === REJECT ? newTerminalID(value) : value;
   const addToSheet = (id: string, box?: Box) => {
     clear();
     if (on.has(id)) {
+      if (stubOf(id)) return camera.locate(id);
       onPick({ id, kind: 'node' });
       if (pick?.kind === 'node' && pick.id === id) camera.locate(id);
       return;
     }
-    if (!box) camera.revealRef.current = id;
-    else camera.navigate();
+    if (box) camera.navigate();
+    else if (id === CLIENT || stubOf(id)) camera.revealRef.current = id;
+    else onPick({ id, kind: 'node' });
     draft.edit(current => place(current, { include: [id], positions: box ? new Map(positions).set(id, box) : kept }));
   };
 
   // Only an explicit drop on a compatible group changes membership.
-  const groupAt = (event: globalThis.MouseEvent | TouchEvent, id: string) => {
+  const groupAt = (event: globalThis.MouseEvent | TouchEvent, id: string, released = false) => {
     const pointer = 'changedTouches' in event ? event.changedTouches[0]! : event;
-    const node = graph.place(id);
-    if (!node || (node.kind !== 'fleet' && node.kind !== 'imported')) return null;
+    const member = memberID(id);
+    const node = isEnd(member) ? member : graph.place(id);
+    if (!node) return null;
     const under = document.elementsFromPoint(pointer.clientX, pointer.clientY);
     for (const element of under) {
       if (element.hasAttribute('data-overlay')) return null;
       const target = element.getAttribute('data-card');
       if (!target || target === id) continue;
       const group = graph.group(target);
-      return group && graph.accepts(group, node) ? target : null;
+      // Reject invalid drops with a reason instead of covering the group with the terminal.
+      return group && ((released && typeof node === 'string') || graph.accepts(group, node)) ? target : null;
     }
     return null;
   };
@@ -347,7 +349,7 @@ function WorkspaceView({
     const pointer = 'changedTouches' in event ? event.changedTouches[0]! : event;
     if (!dropTarget(pointer)) return false;
     const first = moved.keys().next().value!;
-    const group = moved.size === 1 && groupAt(event, first);
+    const group = moved.size === 1 && groupAt(event, first, true);
     if (group) {
       clear();
       joinInto(first, group);
@@ -435,9 +437,9 @@ function WorkspaceView({
     });
   };
 
-  const startPlacement = (event: ReactPointerEvent<HTMLButtonElement>, value: string, onDrag: () => void) => {
+  const startPlacement = (event: ReactPointerEvent, value: string, onDrag: () => void) => {
     if (gestureRef.current) return;
-    const id = libraryID(value);
+    const id = newCardID(value);
     const x0 = event.clientX;
     const y0 = event.clientY;
     const dropBox = (move: PointerEvent) => {
@@ -458,7 +460,7 @@ function WorkspaceView({
       const under = dropTarget(end);
       if (!under) return;
 
-      const into = groupAt(end, id);
+      const into = groupAt(end, id, true);
       if (into) joinInto(id, into);
       else if (!under.closest('[data-card],[data-stub]')) addToSheet(id, dropBox(end));
       else toast.add({ title: t('network.topology.incompatibleGroup'), type: 'warning' });
@@ -479,7 +481,7 @@ function WorkspaceView({
     tidy,
     zoomIn: () => camera.zoom(1.25),
     zoomOut: () => camera.zoom(0.8),
-    place: value => addToSheet(libraryID(value)),
+    place: value => addToSheet(newCardID(value)),
     startPlacement,
     createGroup: () => {
       clear();
@@ -581,7 +583,7 @@ function WorkspaceView({
   const roving = pick?.kind === 'node' && on.has(pick.id) ? pick.id : on.values().next().value;
   const renderCard = (id: string, ghost = false) => {
     const end = stubOf(id)?.end;
-    const canRemove = !ghost && !wire && !connected.has(id) && keep.has(id);
+    const canRemove = !ghost && !wire && !connected.has(id) && (id !== CLIENT || workspace.keep.has(id));
     const onRemove = canRemove ? () => remove(new Set([id]), new Set()) : undefined;
     const pressed = selectedCards.has(id) || (pick?.kind === 'node' && pick.id === id);
     const refused = !!wire && wire !== id && !canConnect(wire, id);
@@ -656,9 +658,11 @@ function WorkspaceView({
       onOpen: event => openLine(event, line.key),
     });
   });
-  const groupKinds = new Set([...selectedCards].map(id => graph.place(id)?.kind));
-  const canGroup = selectedCards.size > 1 && !selectedLines.size && groupKinds.size === 1
-    && (groupKinds.has('fleet') || groupKinds.has('imported')) && ![...selectedCards].some(id => graph.catalog.issues?.has(id));
+  const members = new Set([...selectedCards].map(memberID));
+  const groupKinds = new Set([...members].filter(id => !isEnd(id)).map(id => graph.place(id)?.kind));
+  const canGroup = selectedCards.size > 1 && !selectedLines.size && members.size === selectedCards.size
+    && (!groupKinds.size || (groupKinds.size === 1 && (groupKinds.has('fleet') || groupKinds.has('imported'))))
+    && ![...selectedCards].some(id => graph.catalog.issues?.has(id));
 
   return (
     <div
@@ -739,7 +743,6 @@ function WorkspaceView({
             }}
           />
         </div>
-        {!on.size && !preview && <RegionState className='pointer-events-none absolute inset-0' icon={Network} title={t('network.topology.start')} />}
         <TopologyTools
           controls={controlsRef}
           zoomRef={zoomRef}
@@ -781,7 +784,7 @@ function WorkspaceView({
           </ViewBar>
         )}
         {pick || route
-          ? <TopologyPanel actions={actions} key={pick?.kind === 'line' ? pick.key : pick?.id} pick={pick} route={route} />
+          ? <TopologyPanel actions={actions} key={pick?.kind === 'line' ? pick.key : pick?.id} onRemove={removeSelected} pick={pick} route={route} />
           : null}
         {menu
           ? (

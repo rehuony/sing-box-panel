@@ -79,6 +79,7 @@ export function TopologyPicker({ actions, choice, onBack }: {
     ];
     const group: Option[] = [];
     const fleet: Option[] = [];
+    const inbounds: Option[] = [];
     const imported: Option[] = [];
     for (const place of graph.places()) {
       if (place.kind === 'client' || place.id === unit || (place.id !== current && graph.why(unit, place.id))) continue;
@@ -94,11 +95,19 @@ export function TopologyPicker({ actions, choice, onBack }: {
         group.push({ ...option, trail: t('network.topology.groupTrail', { count: place.group.members.length, mode: option.trail }) });
       } else if (place.kind === 'fleet') {
         fleet.push(option);
+      } else if (place.host) {
+        inbounds.push(option);
       } else {
         imported.push(option);
       }
     }
-    groups.push({ items }, { items: group, title: t('network.topology.kind.group') }, { items: fleet, title: t('network.topology.kind.mine') }, { items: imported, title: t('network.topology.kind.imported') });
+    groups.push(
+      { items },
+      { items: group, title: t('network.topology.kind.group') },
+      { items: fleet, title: t('network.topology.kind.mine') },
+      { items: inbounds, title: t('network.topology.kind.inbound') },
+      { items: imported, title: t('network.topology.kind.imported') },
+    );
   }
   const query = search.trim().toLowerCase();
   const visible = groups.map(({ items, title }) => ({

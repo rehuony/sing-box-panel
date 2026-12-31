@@ -6,7 +6,7 @@ import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { Entry } from '@/utils/rule-overlaps';
-import type { RuleLine, Rules } from '@/api/api-client';
+import type { RuleLine, RuleListStatus, Rules, RulesSave } from '@/api/api-client';
 
 import { queries } from '@/api/queries';
 import { affectedHosts } from '@/utils/host-routing';
@@ -24,7 +24,6 @@ import { listsOf, ownOf, useRuleSetMatches } from '@/hooks/use-rule-set-matches'
 import { SubscriptionContentState } from '@/components/subscription-content-state';
 
 import type { RuleTab } from './rule-set-pane';
-import type { LibrarySet } from './rule-library';
 import type { DraftSet } from './use-rules-draft';
 
 import { RuleFind } from './rule-find';
@@ -37,6 +36,10 @@ import { RuleImportDialog } from './rule-import-dialog';
 import { RuleLibraryDialog } from './rule-library-dialog';
 
 const card = 'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border bg-[var(--color-surface-translucent)]';
+
+function waitingForDownload(list: RuleListStatus) {
+  return !list.fetched_at && !list.last_error;
+}
 
 /** A name not yet used, numbered after the first. */
 function freeName(base: string, taken: readonly string[]): string {
@@ -70,8 +73,12 @@ export function RulesPage() {
   const navigate = useNavigate();
   const visible = usePageVisible();
   const [confirmation, setConfirmation] = useState<{ names: string[]; apply: () => void } | null>(null);
-  // The lists' download state changes on its own; the sets are read again while in view.
-  const rules = useQuery({ ...queries.rules(client), enabled: visible, refetchInterval: visible ? 30_000 : false });
+  // Saving schedules the first download. Follow its result without starting a second download.
+  const rules = useQuery({
+    ...queries.rules(client),
+    enabled: visible,
+    refetchInterval: ({ state }) => visible && (state.data?.lists.some(waitingForDownload) ? 1_000 : 30_000),
+  });
   const rulesError = useHeldQueryError(rules);
   const rulesLoading = rules.isPending && !rulesError;
   const [tab, setTab] = useState<RuleTab>('entries');
@@ -86,7 +93,6 @@ export function RulesPage() {
   // A blank set opens with its name ready to type.
   const [naming, setNaming] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'library' | 'import' | null>(null);
-  const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(() => new Set());
 
   const sets = useMemo(() => new Map(draft.sets.map(set => [set.key, set])), [draft.sets]);
   const current = sets.has(selected ?? '') ? selected! : draft.sets[0]?.key ?? null;
@@ -110,8 +116,8 @@ export function RulesPage() {
 
   const refresh = useMutation({
     mutationFn: (sources: string[]) => client.refreshRuleLists(sources),
-    onMutate: sources => setRefreshing(new Set(sources.length > 0 ? sources : statuses.keys())),
-    onSuccess: (lists, sources) => {
+    onSuccess: async (lists, sources) => {
+      await cache.cancelQueries({ queryKey: ['rules'], exact: true });
       cache.setQueryData<Rules>(['rules'], value => value && { ...value, lists });
       const asked = sources.length > 0 ? sources : lists.map(list => list.source);
       const failed = lists.filter(list => asked.includes(list.source) && list.last_error).length;
@@ -119,8 +125,11 @@ export function RulesPage() {
       else toast.add({ title: t('rules.refreshed', { count: asked.length }), type: 'success' });
     },
     onError: error => toastFailure(t('rules.refreshFailed'), error),
-    onSettled: () => setRefreshing(new Set()),
   });
+  const pending = new Set(rules.data?.lists.filter(waitingForDownload).map(list => list.source));
+  const refreshing = refresh.isPending
+    ? new Set(refresh.variables.length ? refresh.variables : statuses.keys())
+    : pending;
 
   /** Whether the text being edited lets the view leave it. */
   function canLeave(): boolean {
@@ -165,18 +174,12 @@ export function RulesPage() {
     setNaming(null);
   }
 
-  function addLibrary(picked: { set: LibrarySet; name: string }[]) {
-    if (picked.length === 0) {
-      toast.add({ title: t('rules.pickFirst'), type: 'warning' });
-      return;
-    }
-    setDialog(null);
-    const names = [...taken];
-    addSets(picked.map(({ name, set: source }) => {
-      const free = freeName(name, names);
-      names.push(free);
-      return { key: crypto.randomUUID(), id: '', name: free, icon: source.icon, lines: source.lines };
-    }));
+  function addLibrary(picked: RulesSave['sets']) {
+    draft.addLibrary(picked, (id) => {
+      setDialog(null);
+      setTab('entries');
+      openPane(id, null);
+    });
   }
 
   function addBlank() {
@@ -247,7 +250,7 @@ export function RulesPage() {
         entryCount={count(set)}
         highlight={shownFocus?.entry ?? null}
         key={`${set.key}:${shownFocus?.token ?? 0}`}
-        loading={loading}
+        loading={loading || listsOf(set).some(source => pending.has(source))}
         onChange={(patch, invalid) => {
           setSelected(set.key);
           draft.updateSet(set, patch, invalid);
@@ -283,7 +286,7 @@ export function RulesPage() {
       <h1 className='sr-only'>{t('nav.rules')}</h1>
       <TitleStrip>
         <RuleFind
-          loading={loading}
+          loading={loading || pending.size > 0}
           matches={matches}
           onPick={(key, entry) => canLeave() && openPane(key, entry)}
           sets={draft.sets}
@@ -296,6 +299,7 @@ export function RulesPage() {
               <RuleSetRail
                 count={count}
                 current={current}
+                downloading={pending.size}
                 failed={[...statuses.values()].filter(list => list.last_error).length}
                 lastFetched={lastFetched}
                 listCount={statuses.size}
@@ -308,7 +312,7 @@ export function RulesPage() {
                 }}
                 onPick={pick}
                 onRefresh={() => !refresh.isPending && refresh.mutate([])}
-                refreshing={refresh.isPending && refreshing.size === statuses.size}
+                refreshing={refresh.isPending}
                 saving={draft.saving}
                 sets={draft.sets}
               />
@@ -327,7 +331,14 @@ export function RulesPage() {
           )}
         </div>
       </div>
-      {dialog === 'library' ? <RuleLibraryDialog onAdd={addLibrary} onClose={() => setDialog(null)} taken={taken} /> : null}
+      {dialog === 'library' && (
+        <RuleLibraryDialog
+          busy={draft.saving || draft.sorting}
+          onAdd={addLibrary}
+          onClose={() => setDialog(null)}
+          taken={taken}
+        />
+      )}
       {dialog === 'import'
         ? (
             <RuleImportDialog

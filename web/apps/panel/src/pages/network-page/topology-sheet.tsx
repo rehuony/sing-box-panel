@@ -3,16 +3,17 @@ import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 import { cn } from '@shared/lib/utils';
 import { useTranslation } from 'react-i18next';
 import { Handle, Position } from '@xyflow/react';
-import { ArrowUpRight, Ban, Check, ChevronDown, Globe, Layers2, Plus, Server, Users, X } from 'lucide-react';
+import { ArrowUpRight, Ban, Check, ChevronDown, Layers2, Plus, Server, Users, X } from 'lucide-react';
 
 import type { NetModel } from './network-model';
 import type { End, Line, Place, RoutingGraph } from './routing-graph';
 
+import { Name } from './panel-parts';
 import { StateMark } from './map-mark';
-import { DIRECT } from './routing-graph';
 import { useNodeState } from './use-node-state';
-import { RestIcon, SetIcon } from './routing-icons';
-import { kindColor, usePlaceMeta } from './topology-names';
+import { CLIENT, DIRECT, isEnd } from './routing-graph';
+import { ArrowIcon, ProxyIcon, RestIcon, SetIcon } from './routing-icons';
+import { inboundTitle, kindColor, usePlaceMeta, usePlaceName } from './topology-names';
 
 /** A tinted face in a kind's colour: a soft fill and a border toward it, stronger on the dark theme. */
 const tinted = 'border-[color-mix(in_oklab,var(--k)_42%,var(--color-border))] bg-[color-mix(in_oklab,var(--k)_9%,var(--color-popover))] dark:border-[color-mix(in_oklab,var(--k)_50%,var(--color-border))] dark:bg-[color-mix(in_oklab,var(--k)_17%,var(--color-popover))]';
@@ -63,11 +64,14 @@ export function Card({
 }) {
   const { t } = useTranslation();
   const metaOf = usePlaceMeta();
-  const name = place.kind === 'client' ? t('network.topology.kind.client') : place.name;
+  const placeName = usePlaceName();
+  const name = placeName(graph, place.id);
   const group = place.group;
   const mode = metaOf(model, place);
-  const meta = group ? t('network.topology.groupTrail', { count: group.members.length, mode }) : mode;
-  const kind = place.kind === 'client' || place.kind === 'imported' || group?.kind === 'imported' ? (place.kind === 'client' ? 'client' : 'imported') : null;
+  const meta = place.kind === 'fleet' && !place.issue && graph.lines(CLIENT).some(line => line.target === place.id)
+    ? t('network.topology.allInbounds')
+    : group ? t('network.topology.groupTrail', { count: group.members.length, mode }) : mode;
+  const kind = place.kind === 'fleet' || place.host ? null : place.kind;
   const node = !place.issue && model.nodes.get(place.id);
   const stateOf = useNodeState();
   return (
@@ -108,7 +112,7 @@ export function Card({
               : group
                 ? <Layers2 aria-hidden='true' className='size-5 flex-none text-[var(--k,var(--color-text-secondary))]' />
                 : place.kind === 'imported'
-                  ? <Globe aria-hidden='true' className='size-5 flex-none text-[var(--k)]' />
+                  ? <ProxyIcon className='size-5' manual={!!place.host} />
                   : (
                       <span className='relative flex-none'>
                         <Server aria-hidden='true' className='size-5 text-[var(--color-text-secondary)]' />
@@ -116,7 +120,7 @@ export function Card({
                       </span>
                     )}
             <span className='grid min-w-0 flex-1'>
-              <b className='truncate text-sm font-semibold' title={name}>{name}</b>
+              <b className='truncate text-sm font-semibold' title={name}>{place.host ? <Name>{inboundTitle(model, place.id, name)}</Name> : name}</b>
               <span className={cn('truncate text-xs/4 text-muted-foreground tabular-nums', place.issue && 'text-[var(--color-warning-text)]')}>{meta}</span>
             </span>
             {exit
@@ -148,15 +152,20 @@ export function Card({
                       const each = model.nodes.get(member);
                       const issue = graph.catalog.issues?.get(member);
                       const tone = issue ? 'warn' : each ? stateOf(each).tone : 'imported';
-                      const memberName = graph.nameOf(member);
+                      const memberName = placeName(graph, member);
+                      const manual = model.inbounds.has(member);
                       return (
                         <div
                           className={cn('flex h-6.5 items-center gap-2 px-3 text-xs whitespace-nowrap text-muted-foreground', first && 'text-foreground', tone === 'off' && 'text-[var(--color-text-faint)]')}
                           key={member}
                           title={issue ? t(`network.canvas.${issue}`) : first ? t('network.topology.memberDefault', { name: memberName }) : undefined}
                         >
-                          <StateMark className='size-2.5' tone={tone} />
-                          <span className='min-w-0 flex-1 truncate'>{memberName}</span>
+                          {isEnd(member)
+                            ? <ArrowIcon className='-mx-0.5 size-3.5' kind={member} />
+                            : group.kind === 'imported' && !issue
+                              ? <ProxyIcon className='-mx-0.5 size-3.5' manual={manual} />
+                              : <StateMark className='size-2.5' tone={tone} />}
+                          <span className='min-w-0 flex-1 truncate' title={memberName}>{manual ? <Name>{memberName}</Name> : memberName}</span>
                           {issue ? <span className='text-[var(--color-warning-text)]'>{t(`network.canvas.${issue}`)}</span> : first ? <Check aria-hidden='true' className='size-3 flex-none text-[var(--color-text-secondary)]' /> : null}
                         </div>
                       );

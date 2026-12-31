@@ -115,8 +115,9 @@ so manually refresh an existing subscription to see it immediately.
 
 The pool is the one list of nodes subscriptions publish: every inbound the
 fleet's nodes publish and every node a source's filter keeps. It has no manual
-nodes, enable switches or hidden flags. A node in the pool can be published, and
-the client's table in the routing chooses which nodes a subscription carries. The nodes window's imported tab shows the sources' nodes as cards in
+nodes, enable switches or hidden flags. Canvas placements and the client's
+routing table choose which pool nodes a subscription carries. The nodes
+window's imported tab shows the sources' nodes as cards in
 the pool's saved order, without pagination; dragging a card saves the new order
 and the fleet's nodes keep their places.
 
@@ -383,8 +384,14 @@ domain or an address, each with its first matching line.
 
 The rules window shows each set with its entry count. Dragging a set saves
 the order of the saved sets immediately. A failed or conflicting reorder
-returns to the saved order and keeps local edits. At the foot of the rail
-you can update lists or create a set from the library, a blank set or rule text.
+returns to the saved order and keeps local edits. Refresh at the foot of the rail
+updates every saved set’s subscriptions, regardless of which set is open.
+Sets that share a list download it once. Refresh in Sources updates one list.
+
+Adding from the library saves the selected sets together and opens the last
+one. The panel downloads new lists automatically and shows their entries as
+they arrive. Other drafts stay local. If saving fails, the library stays open
+with the available selections intact.
 
 Switching sets keeps the selected view and clears filters. In Entries and
 Sources, choose Add rules in the top bar to add rules or subscription references.
@@ -412,7 +419,7 @@ Searching across sets highlights a matching entry. Show route opens the set
 on the network topology.
 
 Save and Revert changes apply only to the open set, including its name, icon
-and source order. Each new or duplicated set stays local until saved. Deleting
+and source order. Blank sets, text imports and duplicates stay local until saved. Deleting
 a saved set leaves it selected until you save, undo the deletion or switch
 sets. The panel builds each write from the saved list and its version, keeping
 other sets’ drafts separate. A stale save keeps the draft and reloads the list.
@@ -429,12 +436,21 @@ and block STUN requests. Upgrading keeps the saved choices and their version.
 `GET` and `PUT /subscription/profile` read and replace it at its version, as the
 rules are.
 
-A client's subscription follows the client's table in the routing. It carries
-only the places the table sends traffic to: a fleet node as the inbounds it
-publishes, in a fastest-first group named after the node when it publishes
-several, where the node routes the traffic on by its own table; an imported
-node with the nodes of its source it dials through; and a group as one group of
-its members' nodes in its mode. Lines of a set without a remote list are written
+A subscription includes destinations in the client's table and the manual
+inbounds, imported exits and client groups placed on the saved canvas. Each
+manual entry publishes only its own credentials. An imported exit brings along
+the nodes of its source it dials through. A policy group keeps its name, mode
+and member order. A placement alone adds no rule and leaves the default route
+unchanged. Preview and download use the same saved selection.
+
+Placing a host or a group of hosts alone publishes no credentials. Existing
+client routes to a whole host or host group still publish all eligible
+inbounds of each targeted host. A standalone host with several inbounds
+becomes a fastest-first group named after that host. To restrict publication,
+replace the whole-host destination with the desired inbound or client group.
+In both cases traffic arriving on a host follows its own routing table.
+
+Lines of a set without a remote list are written
 into the configuration; a set with one is a rule set the client downloads from
 the panel under the key, so the client keeps it current without the panel
 re-rendering. STUN blocking leads, then the local addresses, the table's lines
@@ -459,24 +475,31 @@ Clients receive the changes on their next download.
 A managed node can relay after it reports an applied configuration whose
 revision and digest match the panel and has a usable peer address. A minimal
 `{}` base can receive inter-node traffic. It does not publish a client proxy.
-A direct client target, including every member of a client-facing fleet group,
-also needs a published manual proxy inbound and a client address. Imported
+A manual client entry needs a published proxy inbound and a client address.
+Other managed nodes connect to the host's dedicated network listener. Imported
 nodes are terminal exits and work even without a managed node.
 
 The client, each eligible fleet node outside
 a group and each group of fleet nodes has a table: lines tried top to bottom,
 each sending the traffic its rule sets match to one place, and where the rest
 goes. A place is `direct`, which leaves where the traffic is by that place's own
-routing, `reject`, a fleet node, an imported node, or a policy group. A group
-holds fleet nodes or imported nodes, up to 64, and takes the member chosen in
-the client and the first one at a node (`select`) or the fastest (`urltest`); a
-node in a group is reached only through it, and a fleet group's members share
-its table. A unit without a table sends everything direct, so a fleet node
+routing, `reject`, a fleet node, a manual entry, an imported node or a policy
+group. A group holds up to 64 members. A `fleet` group holds relay hosts that
+share its table. An `imported` group can mix manual entries and imported exits.
+Only the client can target a manual entry or a group containing one. A group
+takes the member chosen in the client and the first one at a node (`select`)
+or the fastest (`urltest`). Both modes accept `direct`. Only `select` accepts
+`reject`. These actions can occur once per group and in multiple groups.
+A unit without a table sends everything direct, so a fleet node
 without one is an exit, and with no routing at all clients go direct. The
 routing holds at most 64 groups and 512 tables of 64 lines each.
 
 `GET /routing` reads the effective routing. `PUT /routing` replaces it at its
-version. Each new reference must exist. A table goes to one place once and
+version. The optional `nodes` array holds the IDs of explicitly placed
+top-level hosts, manual entries, imported exits and groups. A placed group
+carries its members, so their IDs stay out of `nodes`. Omission keeps the
+original table-only publication behavior. Each new reference must exist.
+A table goes to one place once and
 names a set once. A node belongs to one group of its kind. No table
 may send traffic back to its unit through others, which answers 422 with
 `routing_loop`. Tables that send everything direct are dropped. A set or node
@@ -487,7 +510,7 @@ If the last exit disappears, a key can still download the resulting rejection
 policy. A fresh panel with an empty pool and no such policy still returns 503.
 
 When resolving the saved document hides references, the editor also gets
-`unresolved` with the original groups and tables, missing node and rule set IDs,
+`unresolved` with the original placements, groups and tables, missing node and rule set IDs,
 and nodes whose host or applied revision cannot currently be verified. The
 editor preserves existing routes to temporarily unavailable nodes while the
 runtime continues to reject traffic to unavailable exits. A cleanup save
@@ -599,17 +622,29 @@ the rest where the rest went; backups and exceptions are dropped.
 
 ### Topology
 
-The React Flow canvas opens on saved routes arranged by hop from the client. With
-no routes the sheet starts empty and traffic goes direct. The node library on
-the left separates cards on the canvas from those available to add. Within
-each section, servers mark managed nodes and globes mark imported exits.
+The React Flow canvas opens on saved cards and routes arranged by hop from
+the client. With no routes, traffic goes direct. The node library lists
+**On canvas** cards above **Available** items. Each section folds independently
+and counts matching cards, excluding headings. A policy group occupies one
+row with its member count and mode. Search for a member to find its group,
+then locate the group to inspect its members. Pressing a host or source row
+only expands or collapses its children. Clearing search restores the previous
+folds. Press Enter in search to focus the first matching action.
 Direct, reject and new group actions sit below the search. On a phone the
-library opens on demand. Drag a card onto the sheet or tap its name to place
-it. Picking a node or group already on the sheet locates it. The library
+library opens on demand.
+
+Drag a row onto the canvas or select the plus at its right edge. A host
+and each of its manual inbounds can be placed independently. The added card
+moves to **On canvas** with a locate button that opens its panel. If a host
+is already placed or grouped, its name still heads its remaining available
+inbounds. Unavailable cards stay locatable until removed. The panel shows how applying
+the draft affects the subscription and client routing. Removing a card
+also removes its connections and can be undone. The library
 header shows sync progress and pending work. Open it to see why a change
 has not applied and locate any affected card or group on the sheet. Card
-positions stay in the Network window across map and topology switches. Placing
-or moving a card alone leaves the routing unchanged.
+positions stay in the Network window across map and topology switches. Place
+a client entry to include it in the subscription after applying changes.
+Moving a card changes only its position.
 
 Drag from a card's output to a destination, or tap the output and then the
 destination. Choose a rule set or the rest of the traffic to finish the line.
@@ -641,9 +676,11 @@ including links to removed cards. The underlying nodes stay in the library.
 Escape clears the selection. Ctrl/Command+Z undoes a batch in one step,
 and adding Shift redoes it.
 
-Create a group in the library and add members in its panel or drag nodes of
-one kind onto it. To form a group from several cards, select nodes of the same
-kind and choose **More** → **Create group from selection**. A new or empty group can inherit one member's
+Create a group in the library and add members in its panel or drag compatible
+cards onto it. Drag **Direct** or **Reject** from the library or use an
+unconnected terminal on the canvas. New empty groups use manual selection.
+To form a group from several cards, select compatible cards and choose
+**More** → **Create group from selection**. A new or empty group can inherit one member's
 routing table. Resolve conflicting tables before grouping. A group needs at
 least one member before saving.
 
@@ -652,13 +689,14 @@ confirmed are invalid. A managed route with its own incoming proxy remains
 valid even when the client cannot reach it. Offline nodes and temporarily
 unverified inbounds retain their links. Cleanup removes missing members and
 rule sets, drops empty groups and preserves rejection for lost destinations.
-When it affects routing, review the counts and confirm to stage the change.
-Placement, grouping, routing and cleanup share one undo history. Layout and
-loose cards stay local to the Network window.
+Removing an isolated entry can also remove it from the subscription. Review
+the counts and confirm to stage changes to the saved document. Placement,
+grouping, routing and cleanup share one undo history. Positions, the loose
+client and unconnected terminals stay local to the Network window.
 
 The strip's search traces a domain or address or finds a node or group by
 name. Opening a set from Rules follows its path. **Apply changes** appears
-when routing or groups differ from the saved version. It saves these edits
+when placements, routing or groups differ from the saved version. It saves these edits
 together and queues the network update. If routing changed elsewhere, the
 draft stays open and applying again replaces the newer routing.
 
@@ -699,6 +737,8 @@ takes up to 128 comma-separated IDs to locate imported exits used in a draft.
 This returns only matching pool nodes, once each, without keys. The map retries
 failed IP.SB lookups after the one-minute failure cache expires.
 
+Each managed host has one location. Its details list its manual entries.
+Selecting an entry in Topology and switching to the map focuses its host.
 The map draws links between nodes. A short loop represents links whose ends
 share a marker. Select a line or loop to inspect the link, choosing a node
 pair if several share the line. Magenta arrows show reported upload towards

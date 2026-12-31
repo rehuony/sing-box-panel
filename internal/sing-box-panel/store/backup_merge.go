@@ -51,7 +51,7 @@ func effectsQuery(nodes, subscriptions, ruleSets, history string) string {
 ),
 present AS (
     SELECT id FROM %[1]s.nodes
-    UNION SELECT id FROM %[2]s.subscription_nodes WHERE source_id IS NOT NULL
+    UNION SELECT id FROM %[2]s.subscription_nodes WHERE id NOT IN (SELECT id FROM gone)
 ),
 tables AS (
     SELECT t.value AS value FROM %[3]s.routing AS r, json_each(r.document, '$.tables') AS t

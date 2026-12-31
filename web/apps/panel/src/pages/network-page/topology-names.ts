@@ -10,9 +10,16 @@ import { CLIENT, DIRECT, REJECT, stubOf } from './routing-graph';
 export const kindColor = {
   client: '[--k:var(--color-network-user)]',
   direct: '[--k:var(--color-node-direct)]',
+  group: '[--k:var(--primary)]',
   imported: '[--k:var(--color-node-imported)]',
   reject: '[--k:var(--color-node-reject)]',
 } as const;
+
+/** Omit the generated host prefix where the host is already shown. Keep custom names intact. */
+export function inboundTitle(model: NetModel, id: string, name: string): string {
+  const inbound = model.inbounds.get(id);
+  return inbound && name === `${inbound.origin.node_name} · ${inbound.origin_name}` ? inbound.origin_name : name;
+}
 
 /** A place's name as the sheet shows it: the client by its role. */
 export function usePlaceName() {
@@ -46,6 +53,7 @@ export function usePlaceMeta() {
     const node = model.nodes.get(place.id);
     if (place.kind === 'fleet' && !node?.online) return t('network.legend.offline');
     if (place.relayOnly) return t('network.topology.relayOnly');
+    if (place.host) return [place.protocol, model.nodes.get(place.host)?.name].filter(Boolean).join(' · ');
     if (place.kind === 'imported') return cityOf(node?.place, i18n.language) || (place.protocol ?? '');
     return cityOf(node?.place, i18n.language);
   };

@@ -3,13 +3,14 @@ import type { Routing } from '@/api/api-client';
 import type { Line, Plan } from './routing-graph';
 import type { Positions } from './topology-layout';
 
-import { REJECT, removedRest, RoutingGraph, stubOf, tidyPlan } from './routing-graph';
+import { CLIENT, REJECT, removedRest, RoutingGraph, stubOf, tidyPlan } from './routing-graph';
 
 /** One history entry, including cards that are not part of a saved route. */
 export interface Workspace {
   plan: Plan;
   cleanup: string[];
   kept: Positions | null;
+  /** Only the client and loose terminal cards are local to the editor. */
   keep: ReadonlySet<string>;
 }
 
@@ -21,12 +22,23 @@ export interface Placement {
 
 export function place(current: Workspace, { include = [], remove, positions = current.kept }: Placement): Workspace {
   const keep = new Set(current.keep);
-  for (const id of include) keep.add(id);
+  const nodes = new Set(current.plan.nodes);
+  for (const id of include) {
+    if (id === CLIENT || stubOf(id)) keep.add(id);
+    else nodes.add(id);
+  }
   if (remove?.size) {
-    for (const id of remove) keep.delete(id);
+    for (const id of remove) {
+      keep.delete(id);
+      nodes.delete(id);
+    }
     if (positions) positions = new Map([...positions].filter(([id]) => !remove.has(id)));
   }
-  return { ...current, keep, kept: positions };
+  const previous = current.plan.nodes ?? [];
+  const plan = nodes.size === previous.length && previous.every(id => nodes.has(id))
+    ? current.plan
+    : { ...current.plan, nodes: [...nodes] };
+  return { ...current, plan, keep, kept: positions };
 }
 
 export function addCard(current: Workspace, id: string): Workspace {
@@ -60,7 +72,7 @@ export function deleteSelection(
       rest: targets.has(table.rest) ? removedRest(table.rest) : table.rest,
     };
   });
-  const plan = tidyPlan({ groups, tables });
+  const plan = tidyPlan({ ...current.plan, groups, tables });
   return place({ ...current, plan }, { include: [...cuts.keys()], remove });
 }
 
@@ -68,7 +80,8 @@ export function hasMissingReferences(plan: Plan, refs: Routing['unresolved']) {
   if (!refs) return false;
   const missing = new Set(refs.missing_nodes);
   const missingSets = new Set(refs.missing_sets);
-  return plan.groups.some(group => group.members.some(id => missing.has(id)))
+  return plan.nodes?.some(id => missing.has(id))
+    || plan.groups.some(group => group.members.some(id => missing.has(id)))
     || plan.tables.some(table => missing.has(table.unit) || missing.has(table.rest)
       || table.lines.some(line => missing.has(line.target) || line.sets.some(id => missingSets.has(id))));
 }
@@ -115,7 +128,10 @@ export function cleanWorkspace(
     }));
     return [{ unit: table.unit, lines, rest: target(table.rest) }];
   });
-  const plan = invalid.size || removedSets.size ? tidyPlan({ groups, tables }) : current.plan;
+  for (const id of current.plan.nodes ?? []) {
+    if (missing.has(id)) invalid.add(id);
+  }
+  const plan = invalid.size || removedSets.size ? tidyPlan({ ...current.plan, groups, tables }) : current.plan;
   const guard = [...refs?.missing_nodes ?? [], ...refs?.missing_sets ?? []]
     .filter(id => invalid.has(id) || removedSets.has(id));
   const next = new RoutingGraph(plan, graph.catalog);
@@ -126,8 +142,8 @@ export function cleanWorkspace(
   const connected = new Set(lines.flatMap(line => [line.unit, line.to]));
   const remove = new Set(invalid);
   let islands = 0;
-  for (const id of current.keep) {
-    if (connected.has(id) || invalid.has(id)) continue;
+  for (const id of [...current.keep, ...plan.nodes ?? []]) {
+    if (connected.has(id) || invalid.has(id) || graph.catalog.issues?.get(id) === 'unavailable') continue;
     remove.add(id);
     if (on.has(id)) islands++;
   }

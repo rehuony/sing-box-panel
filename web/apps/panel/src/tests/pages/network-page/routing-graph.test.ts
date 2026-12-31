@@ -37,6 +37,22 @@ const plan: Plan = {
 };
 
 describe('routing graph', () => {
+  it('routes a selected client inbound through the host table but only relays to the host itself', () => {
+    const imported = new Map(catalog.imported).set('sn_entry', { name: 'Entry', host: 'hk', protocol: 'vless', source: 'HK' });
+    const graph = new RoutingGraph({
+      groups: [], tables: [
+        { unit: 'client', lines: [], rest: 'sn_entry' },
+        { unit: 'hk', lines: [], rest: 'sn_ai' },
+      ],
+    }, { ...catalog, imported });
+    expect(graph.why('client', 'hk')).toBe('entry');
+    expect(graph.why('jp', 'sn_entry')).toBe('inbound');
+    expect(graph.why('jp', 'hk')).toBe('');
+    expect(graph.traceOf([]).routes).toEqual([[
+      { id: 'client' }, { from: 'client', id: 'sn_entry', rest: true }, { from: 'hk', id: 'sn_ai', rest: true },
+    ]]);
+  });
+
   it('only offers relay nodes and relay groups to other nodes', () => {
     const fleet = new Map(catalog.fleet).set('us', { name: 'US', relayOnly: true });
     const entry = { id: 'group_a', kind: 'fleet' as const, members: ['jp'], name: 'Entry', mode: 'select' as const };
@@ -117,6 +133,18 @@ describe('routing graph', () => {
     const occupied = groupNodes(plan, catalog, ['de', 'us'], 'group_far', 'Far')!;
     expect(groupNodes(occupied, catalog, ['hk'], 'group_far', 'Far')).toBeNull();
     expect(occupied.tables).toEqual(plan.tables);
+  });
+
+  it('groups loose terminals without taking over any direct or reject routes', () => {
+    const builtins = groupNodes(plan, catalog, ['pending:1~direct', 'pending:2~reject'], 'group_far', 'Far')!;
+    expect(builtins.groups[0]).toMatchObject({ kind: 'imported', mode: 'select', members: ['direct', 'reject'] });
+    expect(builtins.tables).toEqual(plan.tables);
+    const joined = groupNodes(builtins, catalog, ['jp'], 'group_far', 'Far')!;
+    const graph = new RoutingGraph(joined, catalog);
+    expect(graph.groupOf('direct')).toBeUndefined();
+    expect(graph.groupOf('jp')?.kind).toBe('fleet');
+    expect(graph.accepts(joined.groups[0]!, 'direct')).toBe(false);
+    expect(ungroup(joined, 'group_far')).toEqual({ first: 'jp', plan });
   });
 
   it('sends a removed line\'s sets the rest\'s way, and drops tables that send everything direct', () => {

@@ -160,7 +160,7 @@ func (input networkInput) buildLinks() []networkLink {
 		seen := map[string]bool{}
 		for _, target := range input.table(node.ID).targets() {
 			for _, member := range input.router.members(target) {
-				if member == node.ID || seen[member] {
+				if builtinTarget(member) || member == node.ID || seen[member] {
 					continue
 				}
 				seen[member] = true
@@ -173,6 +173,9 @@ func (input networkInput) buildLinks() []networkLink {
 
 // unreachable is why a node has no way to node, empty when it has one.
 func (input networkInput) unreachable(node string) string {
+	if builtinTarget(node) {
+		return ""
+	}
 	if host, fleet := input.hosts[node]; fleet {
 		if host == "" {
 			return UnreachableAddress
@@ -234,6 +237,7 @@ func (input networkInput) linkTargets() map[string]bool {
 type networkOverlay struct {
 	inbounds  []any
 	outbounds []any
+	direct    bool // A group needs the generated direct dialer.
 	rules     []any
 	ruleSets  []any
 }
@@ -361,6 +365,15 @@ func (input networkInput) outboundTag(target, node string, added map[string]bool
 func (input networkInput) nodeOutbound(source, node string, added map[string]bool, inbounds map[string]store.NetworkInbound, overlay *networkOverlay) string {
 	tag := networkTagPrefix + node
 	if added[node] {
+		return tag
+	}
+	switch node {
+	case TargetDirect:
+		overlay.direct = true
+		return tag
+	case TargetReject:
+		added[node] = true
+		overlay.outbounds = append(overlay.outbounds, map[string]any{"type": "block", "tag": tag})
 		return tag
 	}
 	if host, fleet := input.hosts[node]; fleet {
@@ -559,8 +572,9 @@ func composeNetwork(document []byte, overlay networkOverlay) ([]byte, error) {
 	// node has multiple DNS servers. Make that dialer explicit as well.
 	dns, _ := root["dns"].(map[string]any)
 	servers, _ := dns["servers"].([]any)
-	if (len(overlay.outbounds) > 0 || len(servers) > 1 && route["default_domain_resolver"] == nil) && len(existing) == 0 && final == "" {
-		overlay.outbounds = append([]any{map[string]any{"type": "direct", "tag": networkTagPrefix + "direct"}}, overlay.outbounds...)
+	implicit := len(existing) == 0 && final == ""
+	if overlay.direct || implicit && (len(overlay.outbounds) > 0 || len(servers) > 1 && route["default_domain_resolver"] == nil) {
+		overlay.outbounds = append([]any{map[string]any{"type": "direct", "tag": networkTagPrefix + TargetDirect}}, overlay.outbounds...)
 	}
 	if err := overlay.setResolver(root, route); err != nil {
 		return nil, err

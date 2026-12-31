@@ -58,14 +58,15 @@ function SetItem({ count, current, onPick, set }: {
  * a new set, blank, from the library or from pasted rule text.
  */
 export function RuleSetRail({
-  count, current, failed, lastFetched, listCount, onBlank, onImport, onLibrary, onMove, onPick, onRefresh, refreshing,
-  saving, sets,
+  count, current, downloading, failed, lastFetched, listCount, onBlank, onImport, onLibrary, onMove, onPick,
+  onRefresh, refreshing, saving, sets,
 }: {
   sets: readonly DraftSet[];
   current: string | null;
   count: (set: DraftSet) => number;
   /** The lists the saved sets name, which an update downloads. */
   listCount: number;
+  downloading: number;
   /** When the lists were last downloaded. */
   lastFetched: string | undefined;
   /** The lists whose last download failed. */
@@ -91,9 +92,11 @@ export function RuleSetRail({
     refreshLabel = lastFetched
       ? t('rules.refreshOf', { count: listCount, time: formatDateTime(lastFetched, locale) })
       : t('rules.refreshNever', { count: listCount });
-    status = lastFetched
-      ? t('rules.listStatus', { count: listCount, time: formatShortDateTime(lastFetched, locale) })
-      : t('rules.listStatusNever', { count: listCount });
+    status = downloading
+      ? t('rules.downloading', { count: downloading })
+      : lastFetched
+        ? t('rules.listStatus', { count: listCount, time: formatShortDateTime(lastFetched, locale) })
+        : t('rules.listStatusNever', { count: listCount });
   }
   const failure = failed > 0 && !refreshing ? t('rules.listsFailed', { count: failed }) : '';
   const bottom = (

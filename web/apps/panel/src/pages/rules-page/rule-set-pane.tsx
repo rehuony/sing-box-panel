@@ -409,6 +409,7 @@ export function RuleSetPane({
               analysis={analysis}
               clearFilters={clearFilters}
               counts={counts}
+              downloadError={lists.map(source => statuses.get(source)?.last_error).find(Boolean)}
               filter={filter}
               filteredCount={filtered && analysis && !loading ? t('rules.entries.shown', { shown: rows.length.toLocaleString(), total }) : null}
               lines={set.lines}

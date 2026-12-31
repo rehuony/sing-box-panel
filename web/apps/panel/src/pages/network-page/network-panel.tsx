@@ -22,6 +22,7 @@ import { LinkRoute } from './link-route';
 import { placeOf } from './network-model';
 import { byNeed } from './use-link-state';
 import { TracePanel } from './trace-panel';
+import { ProxyIcon } from './routing-icons';
 import { LatencyChart } from './latency-chart';
 import { NodeDetails, NodeHead } from './node-parts';
 import { faint, panelRow, rowClass } from './panel-text';
@@ -36,6 +37,7 @@ function NodePanel({ model, node, onFocus }: {
   const { t } = useTranslation();
   const { imported, online, pool, status } = node;
   const links = model.links.filter(link => link.from === node.id || link.to === node.id).sort(byNeed);
+  const inbounds = [...model.inbounds.values()].filter(entry => entry.origin.node_id === node.id);
   const rates = status && online ? nodeRates(status) : undefined;
   return (
     <>
@@ -48,12 +50,25 @@ function NodePanel({ model, node, onFocus }: {
             </Headline>
           )
         : null}
-      <PanelBody rows={links.length > 0}>
+      <PanelBody rows={links.length + inbounds.length > 0}>
         <NodeDetails
           className={rates ? 'pt-1' : 'pt-2'}
           imported={pool && { protocol: pool.protocol, source: pool.origin.source_name ?? '' }}
           node={node}
         />
+        {inbounds.length > 0 && (
+          <Part end={inbounds.length} title={t('network.topology.kind.inbound')}>
+            <div className='px-1'>
+              {inbounds.map(entry => (
+                <div className={`grid h-8 items-center text-compact ${panelRow}`} key={entry.id} title={entry.display_name}>
+                  <ProxyIcon manual />
+                  <Name>{entry.display_name}</Name>
+                  <span className='text-xs text-muted-foreground'>{entry.protocol}</span>
+                </div>
+              ))}
+            </div>
+          </Part>
+        )}
         {links.length > 0
           ? (
               <Part end={links.length} title={t('network.panel.links')}>

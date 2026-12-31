@@ -1314,8 +1314,8 @@ paths:
         each group of fleet nodes has a table: lines tried top to bottom, each
         sending the traffic its rule sets match to one place, and where the
         rest goes. A place is direct, which leaves where the traffic is by
-        that place's own routing, reject, a fleet node, an imported node, or a
-        policy group of either kind; a node in a group is reached only through
+        that place's own routing, reject, a fleet node, an imported node,
+        a manual inbound or a policy group. A node in a group is reached only through
         it. A unit without a table sends everything direct. Missing sets are
         skipped and missing destinations reject their traffic, including the
         default destination. The editor also receives unresolved references
@@ -1331,12 +1331,15 @@ paths:
         Replaces the routing at the version If-Match names. New references must
         exist. Existing links to temporarily unavailable nodes may be retained.
         If a missing ID listed in cleanup has recovered, the save returns 409.
-        A table goes to one place once and names a set once. A group holds
-        nodes of its kind, each in one group. No table
+        A table goes to one place once and names a set once. A node belongs
+        to at most one group. The built-in direct and reject actions can be
+        reused across groups. Only select groups accept reject. No table
         may send traffic back to its unit through others, which answers 422
         subscription_invalid at tables with routing_loop. Tables that send
-        everything direct are dropped. Managed nodes require a published manual
-        proxy inbound. Imported nodes are terminal destinations. Saving queues
+        everything direct are dropped. Only clients can target a manual
+        inbound or an imported group that contains one. A client targeting
+        a fleet node requires a published manual proxy inbound and receives
+        all of the node's published inbounds. Imported nodes are terminal destinations. Saving queues
         automatic application to affected running cores, preserving manual drafts.
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -4005,11 +4008,12 @@ components:
       additionalProperties: false
       required: [id, name, kind, mode, members]
       description: >-
-        Fleet nodes, or imported nodes, that traffic reaches as one. A client
-        offers the members' inbounds, or the imported nodes, in one group; a
-        node takes the members it reaches. select takes the member chosen in
-        the client and the first one at a node; urltest takes the fastest. A
-        fleet group's members follow its table.
+        A fleet group holds managed hosts that share its table. An imported
+        group holds pool IDs for imported proxies and individual manual
+        inbounds. A group containing a manual inbound is a client-only
+        destination. Both kinds may also include direct and, in select mode,
+        reject, each at most once. select uses the client's choice or the
+        first member at a managed node. urltest takes the fastest member.
       properties:
         id: {type: string, pattern: "^group_[A-Za-z0-9_:-]{1,122}$", description: Chosen by the client that creates the group.}
         name: {type: string, minLength: 1, maxLength: 64, description: Unique ignoring case; the clients show it.}
@@ -4036,12 +4040,24 @@ components:
         rest: {$ref: "#/components/schemas/RoutingTarget"}
     RoutingTarget:
       type: string
-      description: "direct, reject, a fleet node, an imported node or a group; never the table's own unit."
+      description: "direct, reject, a fleet node, an imported node, an individual manual inbound or a group. Never the table's own unit."
+    RoutingNodes:
+      type: array
+      maxItems: 10000
+      uniqueItems: true
+      items: {type: string}
+      description: >-
+        Top-level node and group IDs placed on the topology canvas. Imported
+        nodes, manual inbound pool IDs, imported groups and groups of only
+        built-in actions are included even without a client route. Placing
+        a fleet node or fleet group alone publishes no inbounds. Omission keeps publication
+        limited to client route destinations.
     Routing:
       type: object
       additionalProperties: false
       required: [groups, tables, updated_at]
       properties:
+        nodes: {$ref: "#/components/schemas/RoutingNodes"}
         groups: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/RoutingGroup"}}
         tables:
           type: array
@@ -4052,11 +4068,12 @@ components:
           type: object
           additionalProperties: false
           description: >-
-            Original groups and tables for editing when the effective routing
+            Original placements, groups and tables for editing when the effective routing
             excludes references. Unavailable nodes have temporarily lost their
             host or applied revision and must not be cleaned up.
           required: [groups, tables, missing_nodes, missing_sets, unavailable]
           properties:
+            nodes: {$ref: "#/components/schemas/RoutingNodes"}
             groups: {type: array, items: {$ref: "#/components/schemas/RoutingGroup"}}
             tables: {type: array, items: {$ref: "#/components/schemas/RoutingTable"}}
             missing_nodes: {type: array, items: {type: string}}
@@ -4067,6 +4084,7 @@ components:
       additionalProperties: false
       required: [groups, tables]
       properties:
+        nodes: {$ref: "#/components/schemas/RoutingNodes"}
         groups: {type: array, maxItems: 64, items: {$ref: "#/components/schemas/RoutingGroup"}}
         tables: {type: array, maxItems: 512, items: {$ref: "#/components/schemas/RoutingTable"}}
         cleanup:
